@@ -45,7 +45,7 @@ function publicModuleShape(row) {
     description: row.description,
     position: row.position,
     status: row.status,
-    lessons_count: row.lessons_count ?? 0, // populado quando Slice 5 entrar
+    lessons_count: row.lessons_count ?? 0,
     created_at: row.created_at,
     updated_at: row.updated_at,
   };
