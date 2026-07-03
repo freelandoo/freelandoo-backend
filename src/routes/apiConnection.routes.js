@@ -9,6 +9,10 @@ const asyncHandler = require("../utils/asyncHandler");
 const router = Router();
 
 router.use(requireFeature("atendimento_api"));
+router.use((req, _res, next) => {
+  req.connectionKind = "atendimento";
+  next();
+});
 
 router.get("/", authMiddleware, asyncHandler(ApiConnectionController.list));
 router.post("/", authMiddleware, asyncHandler(ApiConnectionController.create));
