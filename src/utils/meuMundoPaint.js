@@ -68,8 +68,15 @@ const TUNING = {
   fireRate: [7, 6, 3.5, 4]                     ,
   /** Custo em munição de cada tiro (índice = cor). */
   cost: [1, 1, 2, 1]                     ,
-  /** Alcance (m) do raio de cada cor. */
-  range: [48, 24, 48, 48]                     , // mm3d-63: ponte e cama elástica vão longe como o muro
+  /**
+   * Alcance (m) do raio de cada cor. mm3d-63: ponte, cama elástica e muro vão
+   * longe (48 m). Pedido do Alex (29/11): a PRETA é a de MAIOR alcance — 340 m
+   * cobre de uma borda à outra de todos os mapas (o mais largo, a Cidade, tem
+   * 328 m). Antes eram 24 m e o rastro ia até a mira: a bolinha "chegava" no
+   * adversário e não acertava. A troca é a pontaria: o raio é instantâneo e o
+   * alvo (cápsula de 1,1 m) fica pequeno de longe; dano e cadência ficaram.
+   */
+  range: [48, 340, 48, 48]                     ,
 
   /**
    * Ponte (laranja): placa QUADRADA (mm3d-62c, pedido do Alex: laranja,
@@ -3195,7 +3202,10 @@ class PaintMatch {
       o,
       dir,
     )
-    let to       = { x: o.x + dir.x * 6, y: o.y + dir.y * 6, z: o.z + dir.z * 6 }
+    // errou tudo: o rastro vai até o fim do alcance da cor (a mira não é unitária)
+    const dl = Math.hypot(dir.x, dir.y, dir.z) || 1
+    const reach = TUNING.range[c]
+    let to       = { x: o.x + (dir.x / dl) * reach, y: o.y + (dir.y / dl) * reach, z: o.z + (dir.z / dl) * reach }
     if (res.kind === "blob" || res.kind === "shove") {
       const id = this.blobSeq++
       const solid = blobSolid(res.blob, id, p.team)

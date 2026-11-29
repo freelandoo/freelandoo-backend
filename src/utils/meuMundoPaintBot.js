@@ -18,6 +18,8 @@
 const P = require("./meuMundoPaint");
 
 const { TUNING: T, PAINT } = P;
+/** Até onde o computador atira a preta (m). */
+const BOT_HARM_REACH = 21.6;
 const IDLE = Object.freeze({ mx: 0, mz: 0, run: false, jump: false });
 
 /**
@@ -153,7 +155,9 @@ class PaintBot {
       this.m.punch(this.slot);
       return;
     }
-    if (bd > T.range[PAINT.HARM] * 0.9 || this.p.ammo[PAINT.HARM] < T.cost[PAINT.HARM] || this.m.time < this.p.nextFire[PAINT.HARM]) return;
+    // a preta vai a 320 m (pedido do Alex, 29/11), mas o computador não confere a visada:
+    // ele só atira de perto (a distância de antes, 90% dos 24 m), senão vira franco-atirador.
+    if (bd > BOT_HARM_REACH || this.p.ammo[PAINT.HARM] < T.cost[PAINT.HARM] || this.m.time < this.p.nextFire[PAINT.HARM]) return;
     // nem sempre atira (os fracos hesitam mais)
     if (this.rnd() > 0.45 + 0.5 * this.skill) return;
     me.facing = Math.atan2(best.pose.x - me.x, best.pose.z - me.z);

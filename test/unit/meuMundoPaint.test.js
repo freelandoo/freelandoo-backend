@@ -1004,3 +1004,21 @@ test("paint mm3d-62c — muro fica NO AR onde a mira aponta; ponte e cama elást
   assert.equal(s.k, 2);
   assert.equal(s.hx, s.hz, "cama elástica quadrada");
 });
+
+test("preta — a de MAIOR alcance: acerta o adversário do outro lado de qualquer mapa (Alex, 29/11)", () => {
+  const harm = T.range[PAINT.HARM];
+  for (const c of [PAINT.BRIDGE, PAINT.STEP, PAINT.WALL]) assert.ok(harm > T.range[c], `preta (${harm}) > cor ${c} (${T.range[c]})`);
+  // borda a borda de cada mapa (sem a ilha do chefão) cabe no alcance
+  for (const id of ["cidade", ...P.PAINT_MAPS.map((d) => d.id)]) {
+    const m = P.buildPaintMap("solo", id);
+    const isl = m.islands.filter((i) => i.kind !== "boss");
+    let far = 0;
+    for (const a of isl) for (const b of isl) far = Math.max(far, Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) + a.r + b.r);
+    assert.ok(far < harm, `${id}: ${far.toFixed(0)} m de borda a borda > alcance da preta`);
+  }
+  const s = { slot: 0, team: 0, x: 0, y: 0, z: 0, ground: true, gy: 0, facing: 0 };
+  const o = P.muzzleOf(s, 0);
+  const shot = (z) => P.resolveShot({ solids: [], bodies: [{ slot: 1, team: 1, x: 0, y: 0, z }], boss: null }, s, PAINT.HARM, o, { x: 0, y: 0, z: 1 }).kind;
+  assert.equal(shot(300), "player");
+  assert.equal(shot(harm + 5), "miss");
+});
