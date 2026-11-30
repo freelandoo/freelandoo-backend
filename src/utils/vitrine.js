@@ -11,11 +11,11 @@ const { isTerritorialKind } = require("./territorialCommunity");
  * Nelas qualquer conta logada vê e publica nas abas, e Empregos/Dívidas mostram
  * o Brasil todo (não há "participantes" para recortar).
  */
-const OPEN_KINDS = Object.freeze(["pet", "car", "games", "finance", "fitness"]);
+const OPEN_KINDS = Object.freeze(["pet", "car", "games", "finance", "fitness", "politics"]);
 
 /** Todas as modalidades que ganham as quatro abas (A4). */
 const VITRINE_KINDS = Object.freeze([
-  "common", "academy", "condo", "neighborhood", "pet", "car", "games", "finance", "fitness",
+  "common", "academy", "condo", "neighborhood", "pet", "car", "games", "finance", "fitness", "politics",
 ]);
 
 /**

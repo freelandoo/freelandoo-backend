@@ -16,6 +16,22 @@ const CommunityPolicy = require("../utils/communityPolicy");
 const AuthStorage = require("../storages/AuthStorage");
 const { PLATFORM_KINDS } = require("../utils/gamesScore");
 const { parseSport } = require("../utils/sports");
+const { parseTopic } = require("../utils/politicsTopics");
+
+/**
+ * As marcas da PLATAFORMA POLÍTICA num post/recado (mig 474): o tema escolhido
+ * no composer e a cidade de residência do autor NA HORA de publicar (é o
+ * recorte "Minha cidade"; trocar de cidade depois não reescreve o passado).
+ * Fora da Política, nada.
+ */
+async function politicsTagsFor(community, id_user, body) {
+  if (community?.kind !== "politics") return {};
+  const r = await pool.query(
+    `SELECT cod_municipio FROM public.tb_user_municipio WHERE id_user = $1`,
+    [id_user]
+  );
+  return { topic: parseTopic(body?.topic), cod_municipio: r.rows[0]?.cod_municipio ?? null };
+}
 const SubjectCommunityStorage = require("../storages/SubjectCommunityStorage");
 const Subject = require("../utils/subjectCommunities");
 const SpaceCaps = require("../utils/spaceCaps");
@@ -776,6 +792,8 @@ class CommunityService {
         let feedScope = params.id_profile;
         let author_game_key = null;
         let sport = null;
+        let topic = null;
+        let cod_municipio = null;
         const scopeInfo = {};
         const empty = (extra) => ({ items: [], next_cursor: null, has_more: false, ...scopeInfo, ...extra });
         const kind = gate.community?.kind;
@@ -820,6 +838,21 @@ class CommunityService {
             if (!sport) return empty({ needs_sport: true });
             scopeInfo.sport = sport;
           }
+        } else if (kind === "politics") {
+          // POLÍTICA (mig 474): dois recortes que se somam — o TEMA do post
+          // (`?topic=`) e "Minha cidade" (`?scope=my_city`: posts publicados por
+          // quem morava na mesma cidade de quem olha). Tema inválido = todos.
+          topic = parseTopic(query?.topic);
+          scopeInfo.topic = topic;
+          const scope = query?.scope === "my_city" ? "my_city" : "all";
+          scopeInfo.city_scope = scope;
+          if (scope === "my_city") {
+            if (!viewer?.id_user) return empty({ needs_municipio: true });
+            const r = await pool.query(`SELECT cod_municipio FROM public.tb_user_municipio WHERE id_user = $1`, [viewer.id_user]);
+            cod_municipio = r.rows[0]?.cod_municipio ?? null;
+            if (!cod_municipio) return empty({ needs_municipio: true });
+            scopeInfo.cod_municipio = cod_municipio;
+          }
         }
 
         const [postRows, recadoRows] = await Promise.all([
@@ -831,6 +864,8 @@ class CommunityService {
             author_id_user,
             author_game_key,
             sport,
+            topic,
+            cod_municipio,
           }),
           CommunityStorage.listCommunityRecados(pool, feedScope, {
             limit: limit + 1,
@@ -839,6 +874,8 @@ class CommunityService {
             author_id_user,
             author_game_key,
             sport,
+            topic,
+            cod_municipio,
           }),
         ]);
 
@@ -945,6 +982,7 @@ class CommunityService {
           body: text,
           id_author_user: id_user,
           sport: community.kind === "fitness" ? parseSport(body?.sport) : null,
+          ...(await politicsTagsFor(community, id_user, body)),
         });
         return { ok: true, id };
       }
@@ -1094,7 +1132,8 @@ class CommunityService {
           params.id_profile,
           id_portfolio_item,
           id_user,
-          community.kind === "fitness" ? parseSport(body?.sport) : null
+          community.kind === "fitness" ? parseSport(body?.sport) : null,
+          await politicsTagsFor(community, id_user, body)
         );
         if (isExclusive) {
           await CommunityStorage.setItemExclusiveCommunity(pool, id_portfolio_item, params.id_profile);

@@ -645,7 +645,7 @@ class CommunityStorage {
 
   // ─── Feed estilo grupo (posts dos membros) ──────────────────────────────────
   // Liga um post/bee (portfolio-item de um membro) ao feed da comunidade.
-  static async linkFeedItem(conn, id_community, id_portfolio_item, id_author_user, sport = null) {
+  static async linkFeedItem(conn, id_community, id_portfolio_item, id_author_user, sport = null, { topic = null, cod_municipio = null } = {}) {
     const r = await conn.query(
       // kind herda o DEFAULT 'post' (mig 162). O índice único virou PARCIAL na
       // mig 162 (WHERE id_portfolio_item IS NOT NULL), então o ON CONFLICT
@@ -653,13 +653,14 @@ class CommunityStorage {
       // estoura 42P10 ("no unique or exclusion constraint matching"), quebrando
       // todo link de post no feed da comunidade.
       // `sport` (mig 306): só a plataforma Esportes manda; nas outras é NULL.
+      // `topic`/`cod_municipio` (mig 474): só a plataforma Política manda.
       `INSERT INTO public.tb_community_feed_item
-         (id_community_profile, id_portfolio_item, id_author_user, sport)
-       VALUES ($1, $2, $3, $4)
+         (id_community_profile, id_portfolio_item, id_author_user, sport, topic, cod_municipio)
+       VALUES ($1, $2, $3, $4, $5, $6)
        ON CONFLICT (id_community_profile, id_portfolio_item)
          WHERE id_portfolio_item IS NOT NULL DO NOTHING
        RETURNING id`,
-      [id_community, id_portfolio_item, id_author_user || null, sport || null]
+      [id_community, id_portfolio_item, id_author_user || null, sport || null, topic || null, cod_municipio || null]
     );
     return r.rowCount > 0;
   }
@@ -719,7 +720,7 @@ class CommunityStorage {
    * os posts de todas as comunidades de carro — ou só as do mesmo modelo — na
    * MESMA consulta do mural, em vez de uma segunda que divergiria dela.
    */
-  static async listCommunityFeedPosts(conn, id_community, { viewer_id_user, limit, before_ts, before_key, author_id_user, author_game_key = null, sport = null }) {
+  static async listCommunityFeedPosts(conn, id_community, { viewer_id_user, limit, before_ts, before_key, author_id_user, author_game_key = null, sport = null, topic = null, cod_municipio = null }) {
     const lim = Math.min(Math.max(Number(limit) || 12, 1), 24);
     const r = await conn.query(
       `SELECT
@@ -763,6 +764,9 @@ class CommunityStorage {
             AND id_portfolio_item IS NOT NULL
             -- "Meu esporte" (mig 306): o esporte escolhido ao publicar.
             AND ($8::text IS NULL OR sport = $8::text)
+            -- Política (mig 474): tema do post e cidade do autor ao publicar.
+            AND ($9::text IS NULL OR topic = $9::text)
+            AND ($10::int IS NULL OR cod_municipio = $10::int)
        ) cfi
        JOIN public.tb_profile_portfolio_item ppi ON ppi.id_portfolio_item = cfi.id_portfolio_item
        JOIN public.tb_profile pro ON pro.id_profile = ppi.id_profile
@@ -828,6 +832,8 @@ class CommunityStorage {
         author_id_user || null,
         author_game_key || null,
         sport || null,
+        topic || null,
+        cod_municipio || null,
       ]
     );
     return r.rows;
@@ -837,13 +843,13 @@ class CommunityStorage {
   // Cria um recado. Aliases das colunas seguem o shape que PortfolioFeedService
   // .shapeRow espera (post_id 'r<id>', description=body, contadores zerados etc.),
   // para reusar o mesmo cartão FeedPost do /feed sem código de shape duplicado.
-  static async createRecado(conn, id_community, { body, id_author_user, sport = null }) {
+  static async createRecado(conn, id_community, { body, id_author_user, sport = null, topic = null, cod_municipio = null }) {
     const r = await conn.query(
       `INSERT INTO public.tb_community_feed_item
-         (id_community_profile, id_portfolio_item, id_author_user, kind, body, sport)
-       VALUES ($1, NULL, $2, 'recado', $3, $4)
+         (id_community_profile, id_portfolio_item, id_author_user, kind, body, sport, topic, cod_municipio)
+       VALUES ($1, NULL, $2, 'recado', $3, $4, $5, $6)
        RETURNING id`,
-      [id_community, id_author_user, body, sport || null]
+      [id_community, id_author_user, body, sport || null, topic || null, cod_municipio || null]
     );
     return r.rows[0].id;
   }
@@ -873,7 +879,7 @@ class CommunityStorage {
   // unificada com os posts via chave textual ('r' || id) na MESMA stream.
   // O mesmo recorte por autor do `listCommunityFeedPosts` — sem ele, a vitrine
   // "meus posts" traria os recados de todo mundo no meio dos posts do dono.
-  static async listCommunityRecados(conn, id_community, { limit, before_ts, before_key, author_id_user, author_game_key = null, sport = null }) {
+  static async listCommunityRecados(conn, id_community, { limit, before_ts, before_key, author_id_user, author_game_key = null, sport = null, topic = null, cod_municipio = null }) {
     const lim = Math.min(Math.max(Number(limit) || 12, 1), 25);
     const r = await conn.query(
       `SELECT
@@ -919,6 +925,8 @@ class CommunityStorage {
            WHERE ucg.id_user = cfi.id_author_user AND ucg.game_key = $6::text
         ))
         AND ($7::text IS NULL OR cfi.sport = $7::text)
+        AND ($8::text IS NULL OR cfi.topic = $8::text)
+        AND ($9::int IS NULL OR cfi.cod_municipio = $9::int)
       ORDER BY cfi.created_at DESC, cfi.id DESC
       LIMIT $4`,
       [
@@ -929,6 +937,8 @@ class CommunityStorage {
         author_id_user || null,
         author_game_key || null,
         sport || null,
+        topic || null,
+        cod_municipio || null,
       ]
     );
     return r.rows;

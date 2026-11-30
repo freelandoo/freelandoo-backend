@@ -27,6 +27,7 @@ const log = createLogger("PlatformStorage");
 const FINANCE_KIND = "finance";
 const GAMES_KIND = "games";
 const FITNESS_KIND = "fitness";
+const POLITICS_KIND = "politics";
 
 /**
  * O que uma plataforma é quando ela ainda não existe.
@@ -52,6 +53,12 @@ const PLATFORM_SEED = Object.freeze({
     name: "Esportes",
     bio: "A plataforma de esportes da Freelandoo. Todo mundo lê, todo mundo publica.",
   },
+  [POLITICS_KIND]: {
+    // Mig 474.
+    slug: "politica",
+    name: "Política",
+    bio: "A plataforma de política da Freelandoo: discussão, dados públicos e transparência. Todo mundo lê, todo mundo publica.",
+  },
 });
 
 const SELECT_PLATFORM = `
@@ -72,6 +79,7 @@ module.exports = {
   FINANCE_KIND,
   GAMES_KIND,
   FITNESS_KIND,
+  POLITICS_KIND,
   PLATFORM_SEED,
 
   /** A plataforma daquele ambiente, ou null se ela ainda não existe. */

@@ -90,7 +90,8 @@ const TERRITORIAL_KINDS = new Set(["condo", "neighborhood"]);
 // como não existe membresia ali, a tela ficaria vazia para todo mundo, para
 // sempre, sem erro nenhum aparecer.
 // `fitness` (mig 276) idem: plataforma do site inteiro, feed de todo mundo.
-const SUBJECT_KINDS = new Set(["pet", "car", "games", "finance", "fitness"]);
+// `politics` (mig 474) idem: a plataforma nacional de política.
+const SUBJECT_KINDS = new Set(["pet", "car", "games", "finance", "fitness", "politics"]);
 
 /**
  * Política da comunidade. Modalidade desconhecida cai na MAIS RESTRITIVA de
