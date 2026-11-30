@@ -22,6 +22,8 @@ const QUICK_PILL_KEYS = [
   // `city` (ver LEGACY_ALIAS) — nunca dois pills para o mesmo ambiente.
   "city",
   "children",
+  // Política (mig 474): a plataforma nacional — da pessoa só a porta.
+  "politica",
 ];
 
 /** Chaves antigas que hoje abrem outro pill. */
