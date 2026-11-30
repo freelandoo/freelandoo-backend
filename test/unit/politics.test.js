@@ -1,0 +1,230 @@
+// Plataforma Política (migs 474/475): as contas que não podem errar em silêncio.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+
+const { pct, classify, areaColor, overallColor, buildStatus, validateRule } = require("../../src/utils/politicsStatus");
+const { deriveFiscal } = require("../../src/integrations/politics/siconfi");
+const { parseSidra } = require("../../src/integrations/politics/sidra");
+const T = require("../../src/integrations/politics/transparencia");
+const { canChangeResidence, parseIbge, CHANGE_COOLDOWN_DAYS } = require("../../src/utils/politicsResidence");
+const { parseTopic } = require("../../src/utils/politicsTopics");
+const { canExecute, LEVELS } = require("../../src/politics/simulator/contracts");
+const Catalog = require("../../src/utils/politicsCatalog");
+
+const REC = "Receitas Brutas Realizadas";
+const LIQ = "Despesas Liquidadas";
+const ic = (cod_conta, valor, coluna = REC) => ({ cod_conta, valor, coluna, conta: cod_conta });
+const ie = (conta, valor) => ({ cod_conta: "TotalDespesas", conta, valor, coluna: LIQ });
+const id = (cod_conta, valor) => ({ cod_conta, conta: cod_conta, valor, coluna: LIQ });
+const get = (rows, key) => rows.find((r) => r.key === key)?.value ?? null;
+
+test("pct: denominador zero ou ausente não vira número", () => {
+  assert.equal(pct(85, 0), null);
+  assert.equal(pct(null, 100), null);
+  assert.equal(pct(30, 85), 35.29);
+  assert.equal(pct(3, 85), 3.53);
+});
+
+test("exemplo do pedido: emendas por área somam 100%", () => {
+  const parts = [30, 20, 15, 12, 5, 3];
+  const ps = parts.map((p) => pct(p, 85));
+  assert.deepEqual(ps, [35.29, 23.53, 17.65, 14.12, 5.88, 3.53]);
+  assert.ok(Math.abs(ps.reduce((a, b) => a + b, 0) - 100) < 0.05);
+});
+
+test("classify: maior-é-melhor, menor-é-melhor, sem dado = cinza, descritivo = sem cor", () => {
+  assert.equal(classify(96, "higher", { green: 95, yellow: 90 }), "green");
+  assert.equal(classify(92, "higher", { green: 95, yellow: 90 }), "yellow");
+  assert.equal(classify(80, "higher", { green: 95, yellow: 90 }), "red");
+  assert.equal(classify(25, "lower", { green: 25, yellow: 50 }), "green");
+  assert.equal(classify(50.01, "lower", { green: 25, yellow: 50 }), "red");
+  assert.equal(classify(null, "lower", { green: 25, yellow: 50 }), "gray");
+  assert.equal(classify(10, "none", null), null);
+});
+
+test("área e nota geral: cinza com pouco dado, vermelho não se esconde na média", () => {
+  assert.equal(areaColor([null, "gray"]), "gray");
+  assert.equal(areaColor(["green", "yellow"]), "green");
+  assert.equal(areaColor(["green", "red"]), "yellow");
+  assert.equal(overallColor(["green", "green", "gray"]).color, "gray");
+  assert.equal(overallColor(["green", "green", "yellow"]).color, "green");
+  assert.equal(overallColor(["green", "green", "red", "yellow"]).color, "yellow");
+  assert.equal(overallColor(["red", "red", "green", "yellow"]).color, "red");
+});
+
+test("dependência financeira NÃO entra na nota geral", () => {
+  const obs = [
+    { key: "dep.total", year: 2025, value: 90 }, // vermelho
+    { key: "edu.alfabetizacao", year: 2022, value: 99 },
+    { key: "san.agua", year: 2022, value: 99.5 },
+    { key: "san.esgoto", year: 2022, value: 95 },
+    { key: "san.lixo", year: 2022, value: 99 },
+    { key: "fis.resultado", year: 2025, value: 4 },
+  ];
+  const s = buildStatus({ observations: obs, rules: {} });
+  const dep = s.areas.find((a) => a.key === "dependencia");
+  assert.equal(dep.color, "red");
+  assert.equal(dep.in_overall, false);
+  assert.equal(s.overall.color, "green");
+});
+
+test("SICONFI: intra fora, emenda Pix dentro da União (sem somar de novo), FUNDEB à parte", () => {
+  const rows = deriveFiscal({
+    ic: [
+      ic("ReceitasExcetoIntraOrcamentarias", 1000),
+      ic("TotalReceitas", 1300), // inclui intra — NÃO é o denominador
+      ic("RO1.1.0.0.00.0.0", 300),
+      ic("RO1.7.0.0.00.0.0", 500),
+      ic("RO1.7.1.0.00.0.0", 100),
+      ic("RO1.7.2.0.00.0.0", 250),
+      ic("RO1.7.5.0.00.0.0", 150),
+      ic("RO2.4.0.0.00.0.0", 100),
+      ic("RO2.4.1.0.00.0.0", 60),
+      ic("RO2.4.2.0.00.0.0", 40),
+      ic("RO2.4.1.9.51.0.0", 20), // transferência especial: parte dos 60 acima
+      ic("RO1.7.0.0.00.0.0", 999, "Deduções - FUNDEB"), // outra coluna: ignorada
+    ],
+    ie: [ie("Despesas Exceto Intraorçamentárias", 950), ie("12 - Educação", 300), ie("12.365 - Educação Infantil", 120), ie("13.392 - Difusão Cultural", 7), ie("04.131 - Comunicação Social", 2), ie("24.131 - Comunicação Social", 3)],
+    id: [
+      id("DO3.1.00.00.00.00", 400),
+      id("DO3.2.00.00.00.00", 10),
+      id("DO4.4.00.00.00.00", 80),
+      id("DO4.6.00.00.00.00", 30),
+      id("DO3.3.90.35.00.00", 5),
+      id("DO4.4.90.35.00.00", 2),
+      id("DO3.3.90.00.00.00", 999), // agregado da modalidade: não entra no elemento
+      id("DI3.3.90.35.00.00", 50), // intra: fora
+    ],
+    rgf: [
+      { cod_conta: "RGF2ReceitaCorrenteLiquida", coluna: "Até o 3º Quadrimestre", valor: 800 },
+      { cod_conta: "PercentualDaDCLSobreARCL", coluna: "Até o 3º Quadrimestre", valor: 12.5 },
+    ],
+  });
+  assert.equal(get(rows, "fis.receita_total"), 1000);
+  assert.equal(get(rows, "fis.transf_total"), 600);
+  assert.equal(get(rows, "fis.transf_uniao"), 160);
+  assert.equal(get(rows, "fis.transf_estado"), 290);
+  assert.equal(get(rows, "fis.transf_fundeb"), 150);
+  assert.equal(get(rows, "fis.emendas_especiais"), 20);
+  // União + Estado + FUNDEB = total; a emenda NÃO é uma quarta parcela.
+  assert.equal(160 + 290 + 150, get(rows, "fis.transf_total"));
+  assert.equal(get(rows, "fis.receita_propria"), 400);
+  assert.equal(get(rows, "dep.total"), 60);
+  assert.equal(get(rows, "dep.emendas"), 2);
+  assert.equal(get(rows, "fis.resultado"), 5);
+  assert.equal(get(rows, "edu.gasto"), 300); // função, não subfunção somada junto
+  assert.equal(get(rows, "spend.shows"), 7);
+  assert.equal(get(rows, "spend.publicidade"), 5);
+  assert.equal(get(rows, "spend.consultorias"), 7);
+  assert.equal(get(rows, "spend.investimentos"), 80);
+  assert.equal(get(rows, "fis.pessoal_rcl"), 50);
+  assert.equal(get(rows, "fis.investimento_pct"), 8);
+  assert.equal(get(rows, "fis.obrigatorias_pct"), 44);
+  assert.equal(get(rows, "fis.dcl_rcl"), 12.5);
+  // Sem lançamento na fonte = chave ausente (cinza), nunca zero.
+  assert.equal(get(rows, "spend.turismo"), null);
+});
+
+test("radar: emenda por categoria é 'sem evidência', nunca presumida", () => {
+  const s = buildStatus({
+    observations: [
+      { key: "fis.receita_total", year: 2025, value: 1000 },
+      { key: "spend.shows", year: 2025, value: 50 },
+      { key: "fis.emendas_especiais", year: 2025, value: 20 },
+      { key: "fis.transf_uniao", year: 2025, value: 160 },
+    ],
+    rules: {},
+  });
+  const shows = s.spending.items.find((i) => i.key === "spend.shows");
+  assert.equal(shows.pct_receita, 5);
+  assert.equal(shows.emendas.value, null);
+  assert.equal(shows.emendas.reason, "sem_evidencia");
+  assert.equal(s.amendments.pct_das_transferencias_uniao, 12.5);
+  assert.equal(s.amendments.pct_da_receita, 2);
+  const gab = s.spending.items.find((i) => i.key === "spend.gabinetes");
+  assert.equal(gab.available, false);
+  assert.equal(gab.value, null);
+});
+
+test("derivações entre fontes usam a população do ano (ou do anterior mais próximo)", () => {
+  const s = buildStatus({
+    observations: [
+      { key: "pop", year: 2023, value: 1000 },
+      { key: "pop", year: 2026, value: 2000 },
+      { key: "eco.pib", year: 2023, value: 5_000_000 },
+    ],
+    rules: {},
+  });
+  assert.equal(s.header.pib_pc.value, 5000);
+  assert.equal(s.header.pib_pc.year, 2023);
+});
+
+test("regra nova: direção coerente e indicador descritivo recusado", () => {
+  assert.ok(validateRule("dep.total", { green: 20, yellow: 40 }).green === 20);
+  assert.ok(validateRule("dep.total", { green: 50, yellow: 20 }).error);
+  assert.ok(validateRule("edu.alfabetizacao", { green: 80, yellow: 90 }).error);
+  assert.ok(validateRule("eco.pib", { green: 1, yellow: 0 }).error);
+  assert.ok(validateRule("nao.existe", { green: 1, yellow: 0 }).error);
+});
+
+test("SIDRA: '...', '-' e 'X' são ausência, nunca zero", () => {
+  const head = { V: "Valor", D1C: "Município (Código)", D3C: "Ano (Código)" };
+  const rows = parseSidra([
+    head,
+    { V: "11911337", D1C: "3550308", D3C: "2026" },
+    { V: "...", D1C: "3550308", D3C: "2025" },
+    { V: "X", D1C: "1100015", D3C: "2026" },
+    { V: "97.42", D1C: "1100015", D3C: "2022" },
+  ]);
+  assert.deepEqual(rows, [
+    { cod: 3550308, year: 2026, value: 11911337 },
+    { cod: 1100015, year: 2022, value: 97.42 },
+  ]);
+});
+
+test("Portal da Transparência: valor em texto e localidade", () => {
+  assert.equal(T.parseBrl("1.234.567,89"), 1234567.89);
+  assert.equal(T.parseBrl(""), null);
+  assert.deepEqual(T.parseLocalidade("SÃO PAULO - SP"), { norm: "sao paulo", uf: "SP" });
+  assert.equal(T.parseLocalidade("NACIONAL"), null);
+  assert.equal(T.areaOfFuncao("Saúde"), "saude");
+  delete process.env.PORTAL_TRANSPARENCIA_API_KEY;
+  assert.equal(T.status(), "needs_key");
+});
+
+test("residência: primeiro livre, mesma cidade não conta, troca respeita o intervalo", () => {
+  const now = new Date("2026-11-30T12:00:00Z");
+  assert.deepEqual(canChangeResidence({ current: null, next: 3550308, now }), { ok: true, kind: "first" });
+  const current = { cod_municipio: 3550308, changed_at: "2026-10-01T00:00:00Z" };
+  assert.equal(canChangeResidence({ current, next: 3550308, now }).kind, "same");
+  const blocked = canChangeResidence({ current, next: 3304557, now });
+  assert.equal(blocked.ok, false);
+  assert.ok(blocked.next_change_at > now.toISOString());
+  const later = new Date(new Date(current.changed_at).getTime() + CHANGE_COOLDOWN_DAYS * 86400000);
+  assert.equal(canChangeResidence({ current, next: 3304557, now: later }).ok, true);
+});
+
+test("parseIbge e temas", () => {
+  assert.equal(parseIbge("3550308"), 3550308);
+  assert.equal(parseIbge("355030"), null);
+  assert.equal(parseIbge("9950308"), null);
+  assert.equal(parseIbge("35503O8"), null);
+  assert.equal(parseTopic("SAUDE"), "saude");
+  assert.equal(parseTopic("partido_x"), null);
+});
+
+test("simulador: competência fora do nível é recusada", () => {
+  assert.equal(LEVELS.length, 5);
+  assert.equal(canExecute(1, { minLevel: 1, competence: "iptu_iss_taxas" }), true);
+  assert.equal(canExecute(1, { minLevel: 3, competence: "icms_ipva" }), false);
+  assert.equal(canExecute(3, { minLevel: 3, competence: "iptu_iss_taxas" }), false);
+});
+
+test("catálogo: toda fonte citada existe; regra só em indicador com direção", () => {
+  for (const i of Catalog.INDICATORS) {
+    assert.ok(Catalog.SOURCES[i.source], `fonte ${i.source} de ${i.key}`);
+    if (i.rule) assert.notEqual(i.direction, "none", i.key);
+  }
+  for (const s of Catalog.SPENDING) if (!s.match) assert.ok(Catalog.SOURCES[s.source], s.key);
+  assert.equal(new Set(Catalog.INDICATORS.map((i) => i.key)).size, Catalog.INDICATORS.length);
+});

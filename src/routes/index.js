@@ -160,6 +160,7 @@ const academyRoutes = require("./academy.routes");
 const partnerRoutes = require("./partner.routes");
 const academyOnboardingRoutes = require("./academyOnboarding.routes");
 const fitnessRoutes = require("./fitness.routes");
+const politicsRoutes = require("./politics.routes");
 const workoutRoutes = require("./workout.routes");
 const functionStoreRoutes = require("./functionStore.routes");
 const functionStoreAdminRoutes = require("./functionStoreAdmin.routes");
@@ -189,6 +190,11 @@ module.exports = (app) => {
   // (mig 296). CEDO pelo mesmo motivo das rotas acima: o academyRoutes, em
   // "/", intercepta tudo com a flag fitness_academias — e estas duas portas
   // não dependem dela (ver middlewares/partnerAuth.js).
+  // Plataforma Política (migs 474/475). CEDO pelo mesmo motivo: o academyRoutes
+  // em "/" interceptaria /politics com a flag fitness_academias desligada.
+  // O feed é a máquina de comunidade; aqui moram residência, observatório,
+  // ranking de indicadores e o simulador.
+  app.use("/politics", politicsRoutes);
   app.use("/partner/v1", partnerRoutes);
   app.use("/academy-onboarding", academyOnboardingRoutes);
   app.use("/admin/message-reports", socialSafetyRoutes.adminReports);

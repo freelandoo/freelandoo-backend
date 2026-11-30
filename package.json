@@ -108,7 +108,8 @@
     "test:authz:admin-dados": "node test/authz-admin-dados.e2e.js",
     "test:authz:meu-mundo": "node test/authz-meu-mundo.e2e.js",
     "check:compromised": "node scripts/check-compromised.js .",
-    "audit:prod": "npm audit --omit=dev"
+    "audit:prod": "npm audit --omit=dev",
+    "test:politics": "node test/politics.e2e.js"
   },
   "repository": {
     "type": "git",

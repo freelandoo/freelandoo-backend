@@ -86,6 +86,12 @@ const server = app.listen(PORT, () => {
   const CompanyWorker = require("./src/services/CompanyWorker");
   CompanyWorker.start();
 
+  // Política (mig 475): importa os dados oficiais (SIDRA em lote, SICONFI
+  // cidade a cidade), recalcula retratos e aplica a janela de 5 anos. Sem
+  // esta linha a página do município ainda busca sob demanda, mas o ranking
+  // fica parado. POLITICS_SWEEPER=off desliga.
+  require("./src/services/PoliticsService").startSweeper();
+
   // Fitness & Academias: sync pull das Gym Provider APIs (catraca+pagamentos,
   // ~10min, cursores em tb_academy). Idempotente por external_id; erro marca
   // sync_status da academia e nunca derruba o boot.

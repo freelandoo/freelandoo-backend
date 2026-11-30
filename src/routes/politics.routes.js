@@ -1,0 +1,41 @@
+// src/routes/politics.routes.js
+// Plataforma POLÍTICA (migs 474/475). Montado em /politics.
+//
+// Leitura do observatório é PÚBLICA (qualquer pessoa consulta qualquer
+// município) e passa pelo limitador `politics`, porque abrir uma cidade pode
+// disparar busca no SICONFI/SIDRA. Residência e área do simulador são da
+// pessoa (login). Regras e importação são do admin.
+
+const { Router } = require("express");
+const authMiddleware = require("../middlewares/authMiddleware");
+const optionalAuthMiddleware = require("../middlewares/optionalAuthMiddleware");
+const roleMiddleware = require("../middlewares/roleMiddleware");
+const requireFeature = require("../middlewares/requireFeature");
+const rateLimit = require("../middlewares/rateLimit");
+const asyncHandler = require("../utils/asyncHandler");
+const { sendServiceResult } = require("../utils/sendServiceResult");
+const PoliticsService = require("../services/PoliticsService");
+
+const router = Router();
+const admin = [authMiddleware, roleMiddleware("Administrator")];
+const send = (fn) => asyncHandler(async (req, res) => sendServiceResult(res, await fn(req)));
+
+router.use(requireFeature("politica"));
+
+router.get("/platform", authMiddleware, send(() => PoliticsService.getPlatform()));
+router.get("/topics", send(() => PoliticsService.topics()));
+
+router.get("/me/municipio", authMiddleware, send((req) => PoliticsService.getResidence(req.user)));
+router.put("/me/municipio", authMiddleware, send((req) => PoliticsService.setResidence(req.user, req.body || {})));
+
+router.get("/municipios", rateLimit.politics, send((req) => PoliticsService.searchMunicipios(req.query)));
+router.get("/municipios/:ibge", rateLimit.politics, send((req) => PoliticsService.getMunicipio(req.params.ibge)));
+router.get("/ranking", rateLimit.politics, send((req) => PoliticsService.ranking(req.query)));
+router.get("/sources", send(() => PoliticsService.sources()));
+router.get("/simulator", optionalAuthMiddleware, send((req) => PoliticsService.simulator(req.user)));
+
+router.get("/admin/rules", ...admin, send(() => PoliticsService.listRules()));
+router.put("/admin/rules/:key", ...admin, send((req) => PoliticsService.setRule(req.user, req.params.key, req.body || {})));
+router.post("/admin/import", ...admin, send((req) => PoliticsService.adminImport(req.body || {})));
+
+module.exports = router;

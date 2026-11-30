@@ -89,6 +89,15 @@ const mmItems = makeLimiter({
   max: 90,
 });
 
+// Política (mig 475): abrir a página de um município pode disparar busca no
+// SICONFI/SIDRA. 30 páginas/min por IP cobre quem navega de verdade e corta a
+// varredura das 5.571 cidades por uma máquina só.
+const politics = makeLimiter({
+  name: "politics",
+  windowMs: 60 * 1000,
+  max: 30,
+});
+
 const checkout = makeLimiter({
   name: "checkout",
   windowMs: 60 * 1000,
@@ -113,4 +122,4 @@ const global = rateLimit({
   skip: (req) => isDev || req.method === "OPTIONS" || req.path === "/health",
 });
 
-module.exports = { auth, lookup, upload, chat, checkout, mmItems, global };
+module.exports = { auth, lookup, upload, chat, checkout, mmItems, politics, global };
