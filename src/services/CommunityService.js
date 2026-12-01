@@ -17,20 +17,17 @@ const AuthStorage = require("../storages/AuthStorage");
 const { PLATFORM_KINDS } = require("../utils/gamesScore");
 const { parseSport } = require("../utils/sports");
 const { parseTopic } = require("../utils/politicsTopics");
+const PoliticsStorage = require("../storages/PoliticsStorage");
 
 /**
  * As marcas da PLATAFORMA POLÍTICA num post/recado (mig 474): o tema escolhido
- * no composer e a cidade de residência do autor NA HORA de publicar (é o
+ * no composer e a cidade do PERFIL do autor NA HORA de publicar (é o
  * recorte "Minha cidade"; trocar de cidade depois não reescreve o passado).
  * Fora da Política, nada.
  */
 async function politicsTagsFor(community, id_user, body) {
   if (community?.kind !== "politics") return {};
-  const r = await pool.query(
-    `SELECT cod_municipio FROM public.tb_user_municipio WHERE id_user = $1`,
-    [id_user]
-  );
-  return { topic: parseTopic(body?.topic), cod_municipio: r.rows[0]?.cod_municipio ?? null };
+  return { topic: parseTopic(body?.topic), cod_municipio: await PoliticsStorage.cityCodeOfUser(pool, id_user) };
 }
 const SubjectCommunityStorage = require("../storages/SubjectCommunityStorage");
 const Subject = require("../utils/subjectCommunities");
@@ -848,8 +845,8 @@ class CommunityService {
           scopeInfo.city_scope = scope;
           if (scope === "my_city") {
             if (!viewer?.id_user) return empty({ needs_municipio: true });
-            const r = await pool.query(`SELECT cod_municipio FROM public.tb_user_municipio WHERE id_user = $1`, [viewer.id_user]);
-            cod_municipio = r.rows[0]?.cod_municipio ?? null;
+            // A cidade do PERFIL de quem olha (Estado + Município do Editar perfil).
+            cod_municipio = await PoliticsStorage.cityCodeOfUser(pool, viewer.id_user);
             if (!cod_municipio) return empty({ needs_municipio: true });
             scopeInfo.cod_municipio = cod_municipio;
           }

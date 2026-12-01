@@ -11,7 +11,7 @@ const pool = require("../databases");
 const PlatformStorage = require("../storages/PlatformStorage");
 const PoliticsStorage = require("../storages/PoliticsStorage");
 const { TOPICS } = require("../utils/politicsTopics");
-const { canChangeResidence, parseIbge, CHANGE_COOLDOWN_DAYS } = require("../utils/politicsResidence");
+const { parseIbge } = require("../utils/politicsResidence");
 const Catalog = require("../utils/politicsCatalog");
 const { buildStatus, validateRule } = require("../utils/politicsStatus");
 const sidra = require("../integrations/politics/sidra");
@@ -60,51 +60,9 @@ class PoliticsService {
     return { topics: TOPICS };
   }
 
-  // ─── Residência ────────────────────────────────────────────────────────────
+  // ─── Minha cidade (a do perfil) ────────────────────────────────────────────
   static async getResidence(user) {
-    const residence = await PoliticsStorage.getResidence(pool, user.id_user);
-    const verdict = residence ? canChangeResidence({ current: residence, next: -1 }) : { ok: true };
-    return {
-      residence,
-      can_change: verdict.ok,
-      next_change_at: verdict.ok ? null : verdict.next_change_at,
-      cooldown_days: CHANGE_COOLDOWN_DAYS,
-    };
-  }
-
-  static async setResidence(user, body) {
-    return runWithLogs(log, "setResidence", () => ({ id_user: user?.id_user }), async () => {
-      const cod = parseIbge(body?.cod_municipio);
-      if (!cod) return { error: "Escolha um município da lista." };
-      const muni = await PoliticsStorage.getMunicipio(pool, cod);
-      if (!muni) return { error: "Município não encontrado.", statusCode: 404 };
-      const client = await pool.connect();
-      try {
-        await client.query("BEGIN");
-        // Trava a linha da pessoa: duas trocas simultâneas não driblam o intervalo.
-        await client.query(`SELECT pg_advisory_xact_lock(hashtext('pol_res:' || $1::text))`, [user.id_user]);
-        const current = await PoliticsStorage.getResidence(client, user.id_user);
-        const verdict = canChangeResidence({ current, next: cod });
-        if (!verdict.ok) {
-          await client.query("ROLLBACK");
-          return {
-            error: `Você poderá trocar de município a partir de ${verdict.next_change_at.slice(0, 10)}.`,
-            statusCode: 409,
-            next_change_at: verdict.next_change_at,
-          };
-        }
-        if (verdict.kind !== "same") {
-          await PoliticsStorage.setResidence(client, user.id_user, current?.cod_municipio ?? null, cod);
-        }
-        await client.query("COMMIT");
-      } catch (e) {
-        await client.query("ROLLBACK").catch(() => {});
-        throw e;
-      } finally {
-        client.release();
-      }
-      return this.getResidence(user);
-    });
+    return PoliticsStorage.cityOfUser(pool, user.id_user);
   }
 
   // ─── Municípios ────────────────────────────────────────────────────────────
@@ -268,7 +226,7 @@ class PoliticsService {
   }
 
   static async simulator(user) {
-    const residence = user?.id_user ? await PoliticsStorage.getResidence(pool, user.id_user) : null;
+    const residence = user?.id_user ? (await PoliticsStorage.cityOfUser(pool, user.id_user)).residence : null;
     return {
       status: "em_preparacao",
       name: "Freelandoo — Simulador de Governo",

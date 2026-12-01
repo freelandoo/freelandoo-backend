@@ -5,7 +5,7 @@
 // O que importa:
 //   1. migrations idempotentes; a plataforma é UMA (singleton) e aceita a
 //      vitrine nativa (Serviços/Produtos) sem membresia;
-//   2. residência: primeira livre, troca dentro do intervalo = 409, histórico;
+//   2. "minha cidade" = Estado + Município do perfil, casados com o IBGE;
 //   3. o post/recado leva o tema e a cidade do autor; os recortes funcionam;
 //   4. importar o mesmo ano duas vezes NÃO duplica observação;
 //   5. o status sai dos dados (cinza sem dado) e o ranking lê o retrato;
@@ -131,35 +131,30 @@ async function main() {
       assert.strictEqual(flag.rows[0]?.is_enabled, true);
     });
 
-    console.log("━━━ residência ━━━");
-    await check("primeira declaração livre; inválido recusado", async () => {
-      const bad = await PoliticsService.setResidence(ana, { cod_municipio: "123" });
-      assert.ok(bad.error);
-      const ok = await PoliticsService.setResidence(ana, { cod_municipio: SP });
+    console.log("━━━ minha cidade = a do perfil ━━━");
+    const setProfileCity = (u, estado, municipio) =>
+      db.query(`UPDATE tb_user SET estado=$2, municipio=$3 WHERE id_user=$1`, [u.id_user, estado, municipio]);
+    await check("sem cidade no perfil = null; com cidade casa o IBGE (acento/caixa)", async () => {
+      await setProfileCity(ana, null, null);
+      const none = await PoliticsService.getResidence(ana);
+      assert.strictEqual(none.residence, null);
+      await setProfileCity(ana, "sp", "sao paulo");
+      const ok = await PoliticsService.getResidence(ana);
       assert.strictEqual(ok.residence.cod_municipio, SP);
-      assert.strictEqual(ok.can_change, false);
+      assert.strictEqual(ok.profile.municipio, "sao paulo");
+      await setProfileCity(ana, "SP", "São Paulo");
+      assert.strictEqual((await PoliticsService.getResidence(ana)).residence.cod_municipio, SP);
     });
-    await check("troca dentro do intervalo = 409; mesma cidade passa", async () => {
-      const same = await PoliticsService.setResidence(ana, { cod_municipio: SP });
-      assert.ok(!same.error);
-      const r = await PoliticsService.setResidence(ana, { cod_municipio: RIO });
-      assert.strictEqual(r.statusCode, 409);
-      const log = await db.query(`SELECT COUNT(*)::int AS n FROM tb_user_municipio_log WHERE id_user=$1`, [ana.id_user]);
-      assert.strictEqual(log.rows[0].n, 1);
-    });
-    await check("depois do intervalo a troca entra no histórico", async () => {
-      await db.query(`UPDATE tb_user_municipio SET changed_at = NOW() - INTERVAL '181 days' WHERE id_user=$1`, [ana.id_user]);
-      const r = await PoliticsService.setResidence(ana, { cod_municipio: RIO });
-      assert.strictEqual(r.residence.cod_municipio, RIO);
-      await db.query(`UPDATE tb_user_municipio SET changed_at = NOW() - INTERVAL '181 days' WHERE id_user=$1`, [ana.id_user]);
-      await PoliticsService.setResidence(ana, { cod_municipio: SP });
-      const log = await db.query(`SELECT cod_from, cod_to FROM tb_user_municipio_log WHERE id_user=$1 ORDER BY id`, [ana.id_user]);
-      assert.deepStrictEqual(log.rows.map((x) => [x.cod_from, x.cod_to]), [[null, SP], [SP, RIO], [RIO, SP]]);
+    await check("cidade que não existe na UF = null (sem chute)", async () => {
+      await setProfileCity(bia, "SP", "Rio de Janeiro");
+      assert.strictEqual((await PoliticsService.getResidence(bia)).residence, null);
+      const sim = await PoliticsService.simulator(bia);
+      assert.strictEqual(sim.starting_municipio, null);
     });
 
     console.log("━━━ feed: tema e cidade ━━━");
     await check("recado leva tema + cidade; recortes filtram", async () => {
-      await PoliticsService.setResidence(bia, { cod_municipio: RIO });
+      await setProfileCity(bia, "RJ", "Rio de Janeiro");
       const r1 = await CommunityService.createRecado(ana, { id_profile: platform.id_profile }, { body: `saúde SP ${stamp}`, topic: "saude" });
       assert.ok(r1.ok, JSON.stringify(r1));
       const r2 = await CommunityService.createRecado(bia, { id_profile: platform.id_profile }, { body: `eco RIO ${stamp}`, topic: "economia" });

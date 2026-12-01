@@ -45,33 +45,34 @@ module.exports = {
     return m;
   },
 
-  // ─── Residência ────────────────────────────────────────────────────────────
-  async getResidence(db, id_user) {
+  // ─── Minha cidade ──────────────────────────────────────────────────────────
+  // ⚠️ A CIDADE DA PESSOA É A DO PERFIL (pedido do Alex, 2026-12-01): Estado +
+  // Município do "Editar perfil" (`tb_user.estado` = UF, `tb_user.municipio`
+  // = nome do IBGE). Não existe mais escolha separada na Política — a
+  // `tb_user_municipio` da mig 474 ficou sem uso (tabela aplicada não se apaga).
+  // Casamento por `fl_norm_city`, o mesmo de academias e regiões.
+  /** @returns {Promise<{ residence: {cod_municipio:number,nome:string,uf:string}|null, profile: {estado:string|null,municipio:string|null} }>} */
+  async cityOfUser(db, id_user) {
     const r = await db.query(
-      `SELECT um.cod_municipio, um.declared_at, um.changed_at, um.change_count, m.nome, m.uf
-         FROM public.tb_user_municipio um
-         JOIN public.tb_ibge_municipio m ON m.cod_municipio = um.cod_municipio
-        WHERE um.id_user = $1`,
+      `SELECT u.estado, u.municipio, m.cod_municipio, m.nome, m.uf
+         FROM public.tb_user u
+         LEFT JOIN public.tb_ibge_municipio m
+           ON m.uf = UPPER(TRIM(u.estado)) AND m.municipio_norm = fl_norm_city(TRIM(u.municipio))
+        WHERE u.id_user = $1
+        LIMIT 1`,
       [id_user]
     );
-    return r.rows[0] || null;
+    const row = r.rows[0];
+    if (!row) return { residence: null, profile: { estado: null, municipio: null } };
+    return {
+      residence: row.cod_municipio ? { cod_municipio: row.cod_municipio, nome: row.nome, uf: row.uf } : null,
+      profile: { estado: row.estado || null, municipio: row.municipio || null },
+    };
   },
 
-  /** Grava a residência e a linha do histórico NA MESMA transação de quem chama. */
-  async setResidence(client, id_user, cod_from, cod_to) {
-    await client.query(
-      `INSERT INTO public.tb_user_municipio (id_user, cod_municipio)
-       VALUES ($1, $2)
-       ON CONFLICT (id_user) DO UPDATE
-         SET cod_municipio = EXCLUDED.cod_municipio,
-             changed_at = NOW(),
-             change_count = public.tb_user_municipio.change_count + 1`,
-      [id_user, cod_to]
-    );
-    await client.query(
-      `INSERT INTO public.tb_user_municipio_log (id_user, cod_from, cod_to) VALUES ($1, $2, $3)`,
-      [id_user, cod_from, cod_to]
-    );
+  /** Só o código IBGE da cidade do perfil (recorte do feed e carimbo do post). */
+  async cityCodeOfUser(db, id_user) {
+    return (await this.cityOfUser(db, id_user)).residence?.cod_municipio ?? null;
   },
 
   // ─── Regras ────────────────────────────────────────────────────────────────

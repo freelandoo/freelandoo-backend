@@ -3,7 +3,7 @@
 //
 // Leitura do observatório é PÚBLICA (qualquer pessoa consulta qualquer
 // município) e passa pelo limitador `politics`, porque abrir uma cidade pode
-// disparar busca no SICONFI/SIDRA. Residência e área do simulador são da
+// disparar busca no SICONFI/SIDRA. "Minha cidade" (a do perfil) e o simulador são da
 // pessoa (login). Regras e importação são do admin.
 
 const { Router } = require("express");
@@ -26,7 +26,6 @@ router.get("/platform", authMiddleware, send(() => PoliticsService.getPlatform()
 router.get("/topics", send(() => PoliticsService.topics()));
 
 router.get("/me/municipio", authMiddleware, send((req) => PoliticsService.getResidence(req.user)));
-router.put("/me/municipio", authMiddleware, send((req) => PoliticsService.setResidence(req.user, req.body || {})));
 
 router.get("/municipios", rateLimit.politics, send((req) => PoliticsService.searchMunicipios(req.query)));
 router.get("/municipios/:ibge", rateLimit.politics, send((req) => PoliticsService.getMunicipio(req.params.ibge)));
