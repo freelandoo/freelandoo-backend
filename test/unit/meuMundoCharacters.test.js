@@ -190,3 +190,49 @@ test("mistura do laboratório (09/11): resultado fixo — o primeiro passa 20% d
   // sem sorteio na regra
   for (const k of ["mixOdds", "mixPick", "mixTemper"]) assert.equal(C[k], undefined);
 });
+
+test("mistura (03/12/2026): entra quem treinou 1 dia; a chegada com 15 anos não conta como treino", () => {
+  const DAY = 86400000;
+  const t0 = Date.UTC(2026, 11, 3);
+  const g = C.arrivalGrowth({ stage: "young", from: t0 }, t0);
+  assert.equal(C.activeDays(g, t0), 30, "chega com 15 anos");
+  assert.equal(C.trainedDays(g, t0), 0, "mas nenhum dia treinado");
+  assert.equal(C.canMix(g, t0 + DAY - 1), false);
+  assert.equal(C.trainedDays(g, t0 + DAY), 1);
+  assert.equal(C.canMix(g, t0 + DAY), true);
+  assert.equal(C.canMix({ stage: "young", from: t0 - 3 * DAY }, t0), true, "quem nasceu aqui conta a vida ativa toda");
+  assert.equal(C.FUSION.MIN_DAYS, 1);
+});
+
+test("mistura (03/12/2026): o padrão é a faixa da vida e o % acima dele é o esperado de max(padrão, herança)", () => {
+  const Life = require("../../src/utils/meuMundoLife");
+  // a faixa BIRTH_ATTRS é a de meuMundoLife.birth
+  const seen = {};
+  for (let seed = 1; seed < 4000; seed += 7) {
+    const b = Life.birth(seed, 0);
+    for (const k of C.FUSION_ATTRS) {
+      const [lo, hi] = C.BIRTH_ATTRS[k];
+      assert.ok(b[k] >= lo && b[k] <= hi, `${k}=${b[k]} fora de ${lo}–${hi}`);
+      seen[k] = seen[k] || [Infinity, -Infinity];
+      seen[k] = [Math.min(seen[k][0], b[k]), Math.max(seen[k][1], b[k])];
+    }
+  }
+  for (const k of C.FUSION_ATTRS) {
+    const [lo, hi] = C.BIRTH_ATTRS[k];
+    assert.ok(seen[k][0] - lo < 1.5 && hi - seen[k][1] < 1.5, `${k}: faixa ${lo}–${hi}, visto ${seen[k]}`);
+  }
+  const zero = C.mixOutlook(null);
+  assert.equal(zero.total.pct, 0, "sem herança = o padrão");
+  assert.equal(zero.attrs.strength.chance, 0);
+  const o = C.mixOutlook({ strength: 100, intelligence: 22.5, dexterity: 10, speed: 35, accuracy: 4 });
+  assert.equal(o.attrs.strength.expected, 100);
+  assert.equal(o.attrs.strength.pct, 3.44);
+  assert.equal(o.attrs.strength.chance, 1);
+  assert.equal(o.attrs.intelligence.chance, 0.5);
+  assert.ok(o.attrs.intelligence.expected > 22.5 && o.attrs.intelligence.expected < 30);
+  assert.equal(o.attrs.dexterity.pct, 0, "herança abaixo do padrão não soma");
+  assert.equal(o.attrs.speed.expected, 35);
+  assert.equal(o.attrs.accuracy.pct, null, "padrão 0: sem %");
+  assert.equal(o.attrs.accuracy.min, 4);
+  assert.ok(o.total.pct > 0);
+});

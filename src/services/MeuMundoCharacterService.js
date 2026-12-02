@@ -35,6 +35,7 @@ const ERRORS = {
   pair: ["Escolha dois personagens diferentes", 400],
   alive: ["Só personagens vivos podem fundir", 409],
   adult: ["Só dois adultos podem fundir", 409],
+  untrained: ["Só entra na mistura quem você já treinou pelo menos 1 dia", 409],
   species: ["A espécie do filho tem que ser a de um dos pais", 400],
   sex: ["Sexo inválido", 400],
   full: ["A cápsula está cheia", 409],
@@ -98,6 +99,19 @@ function legacyGenetics(row) {
   return { ...geneticsOf(b), birthHeight: 1.4, legacy: true };
 }
 
+/**
+ * Quem chegou com 15 anos (arrivalGrowth) entre a entrega de 02/12/2026 e a marca `head`: os 30 dias
+ * que ele trouxe não são treino. Depois disso o próprio crescimento traz `head`.
+ */
+const ARRIVAL_SINCE = Date.parse("2026-12-02T22:00:00Z");
+const NOT_ARRIVAL = new Set(["hospede", "heir"]);
+function growthOf(row, s) {
+  const g = s && s.growth;
+  if (!g || g.head != null) return g;
+  if (!NOT_ARRIVAL.has(row.origin) && ms(row.born_at) >= ARRIVAL_SINCE) return { ...g, head: Chars.GROW.YOUNG_DAYS };
+  return g;
+}
+
 /** Clã e sexo do jogador (a espécie de quem não tem segue a classe). */
 async function clanOf(db, idUser) {
   const r = await db.query(`SELECT clan, sex FROM tb_mm_clan WHERE id_user = $1`, [idUser]);
@@ -125,6 +139,8 @@ function summary(row, s, k, now) {
     stage,
     adult: stage === "adult",
     activeDays: Chars.activeDays(s.growth, t),
+    // 03/12/2026: dias treinados com a pessoa (a mistura pede FUSION.MIN_DAYS)
+    trainedDays: Chars.trainedDays(growthOf(row, s), t),
     lifeLeftDays: Math.max(0, Math.round(Life.LIFE.DAYS - (s.wearDays || 0))),
     lineage: row.lineage_gen,
     origin: row.origin,
@@ -299,7 +315,7 @@ class MeuMundoCharacterService {
   /**
    * POST /characters/fuse { a, b, species } — a MISTURA do Laboratório de Criogenia (pedido do
    * Alex, 09/11; refeita em 02/12/2026; regra em characters/rules.ts). `a` é o PRIMEIRO e `b` o
-   * segundo, dois personagens adultos da pessoa (o ativo ou do freezer). RESULTADO FIXO, sem
+   * segundo, dois personagens da pessoa com 1 dia treinado ou mais (o ativo ou do freezer). RESULTADO FIXO, sem
    * sorteio: o filho tem a personalidade do primeiro e 20% de cada atributo dele; a espécie é a
    * que a pessoa escolheu entre as dos dois. Os dois somem (histórico 'fused'). O filho SEMPRE
    * sai andando, com 15 anos (arrivalGrowth): o ativo que não for um dos pais vai para o freezer
@@ -321,7 +337,8 @@ class MeuMundoCharacterService {
         if (!row) return fail("notFound");
         const st = id === activeId ? s : rowToState(row);
         if (!(row.status === "alive" || row.status === "capsule") || st.status === "dead") return fail("alive");
-        if (!(st.growth && st.growth.stage === "adult")) return fail("adult");
+        // 03/12/2026 (Alex): entra quem já treinou pelo menos 1 dia (jovem também); congelado conta até onde parou
+        if (!Chars.canMix(growthOf(row, st), id === activeId ? ctx.now : st.simAt)) return fail("untrained");
         if (id === activeId && (st.activity.kind === "hospital" || st.activity.kind === "jail")) return fail("busy");
         Soul.soulOf(st);
         const species = speciesOf(row.species, k.clan);

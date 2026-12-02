@@ -747,7 +747,8 @@ function growUp(s, t, events) {
     if (s[k] > s.peaks[k]) s.peaks[k] = s[k];
   }
   s.health = 100;
-  s.growth = { stage: "adult", from: s.growth.from, at: t };
+  // `head` (dias trazidos ao chegar, arrivalGrowth) fica: os dias treinados continuam certos
+  s.growth = { stage: "adult", from: s.growth.from, at: t, ...(s.growth.head != null ? { head: s.growth.head } : {}) };
   events.push({ at: t, kind: "adult", data: { before, after: Object.fromEntries(TRAINED.map((k) => [k, r2(s[k])])) } });
 }
 

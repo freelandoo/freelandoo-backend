@@ -118,7 +118,7 @@ async function main() {
 
   // ── mistura: só adultos; resultado fixo — o primeiro passa personalidade e 20% dos atributos, a espécie é escolhida
   const notAdult = await Chars.fuse(A, { a: active0.id, b: aur.id, species: "aurion" });
-  check("fusão de jovens é recusada", notAdult.code === "adult", JSON.stringify(notAdult));
+  check("mistura de quem não treinou nenhum dia é recusada", notAdult.code === "untrained", JSON.stringify(notAdult));
   const adult = JSON.stringify({ stage: "adult", from: Date.now() - 100 * 86400000, at: Date.now() - 50 * 86400000 });
   await pool.query(`UPDATE tb_mm_character SET growth = $2::jsonb WHERE id_character = ANY($1::uuid[])`, [[active0.id, aur.id], adult]);
   await pool.query(`UPDATE tb_mm_character SET intelligence = 900, attr_peaks = attr_peaks || '{"intelligence": 900}'::jsonb WHERE id_character = $1`, [aur.id]);
@@ -189,7 +189,7 @@ async function main() {
   const fm = await Chars.fuse(B, { a: golems[0].id, b: golems[1].id, species: "garras" });
   check("usar fragmentos: Golem (sem jovem) não desperta", (await Chars.summon(B, { species: "golem", key: "summon-0009" })).code === "notPlayable");
   const kidB = fm.characters && fm.characters.list.find((c) => c.id === (fm.fused || {}).child);
-  check("mistura de dois congelados: o filho sai andando, com 15 anos", !fm.error && kidB && kidB.status === "alive" && kidB.activeDays === 30 && fm.fused.active === true && fm.characters.list[0].id === kidB.id, JSON.stringify(fm.error || kidB));
+  check("mistura de dois congelados: o filho sai andando, com 15 anos", !fm.error && kidB && kidB.status === "alive" && kidB.activeDays === 30 && kidB.trainedDays === 0 && fm.fused.active === true && fm.characters.list[0].id === kidB.id, JSON.stringify(fm.error || kidB));
   check("mistura: o Ciborgue (ativo) foi para o freezer", fm.characters.list.some((c) => c.id === cib0.id && c.status === "capsule") && fm.characters.capsule.used === 4, String(fm.characters && fm.characters.capsule.used));
   check("mistura: um vivo por pessoa", Number((await pool.query(`SELECT COUNT(*) FROM tb_mm_character WHERE id_user = $1 AND status = 'alive'`, [B])).rows[0].count) === 1);
   const sm3 = await Chars.summon(B, { species: "noctis", key: "summon-0005" });

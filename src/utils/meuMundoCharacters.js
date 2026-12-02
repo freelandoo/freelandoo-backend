@@ -129,6 +129,8 @@ function birthHeight(species                           )         {
                       
                                                    
                     
+                                                                                                            
+                      
  
 
 /**
@@ -157,11 +159,20 @@ function activeDays(growth                               , t        )         {
   return from > 0 ? Math.max(0, Math.floor((t - from) / DAY_MS)) : 0
 }
 
+/**
+ * Dias TREINADOS (03/12/2026, Alex: "só os que eu já treinei um pouco, nenhum com nenhum dia"): os
+ * dias de vida ativa com a pessoa, sem a idade que ele trouxe ao chegar (`head`). Congelado não conta.
+ */
+function trainedDays(growth                               , t        )         {
+  const head = growth && growth.head ? Number(growth.head) : 0
+  return Math.max(0, activeDays(growth, t) - Math.floor(head))
+}
+
 // ═══ CÁPSULA ═══
 const CAPSULE = Object.freeze({ SLOTS: 5 })
 
 // ═══ FUSÃO ═══
-const FUSION = Object.freeze({ INHERIT: 0.2 })
+const FUSION = Object.freeze({ INHERIT: 0.2, MIN_DAYS: 1 })
 /** Atributos herdados na fusão (os de prática; mesmo conjunto de ATTRS da vida). */
 const FUSION_ATTRS                    = Object.freeze(["strength", "intelligence", "dexterity", "speed", "accuracy"])
 
@@ -227,7 +238,7 @@ function fusionTemper(temperA                           , temperB               
 }
 
 // ═══ MISTURA NO LABORATÓRIO (pedido do Alex, 09/11; refeita em 02/12/2026) ═══
-// Mistura = a FUSÃO de dois personagens adultos da pessoa (a genética comprada saiu do jogo em 02/12/2026).
+// Mistura = a FUSÃO de dois personagens da pessoa com pelo menos 1 dia treinado (canMix; até 02/12 eram só adultos) (a genética comprada saiu do jogo em 02/12/2026).
 // Os dois somem (ficam no histórico) e nasce um filho, que sai andando com 15 anos (arrivalGrowth).
 // RESULTADO FIXO, sem sorteio (decisão do Alex, 09/11 — nada de "caixa de sorteio paga"):
 //  • o PRIMEIRO escolhido passa a PERSONALIDADE dele (temperamento e traços, iguais) e 20% de
@@ -244,6 +255,75 @@ function mixInherit(peaksFirst                                           )      
 /** Espécies que o filho pode ter (as dos dois, sem repetir) — a pessoa escolhe uma. */
 function mixSpecies(speciesFirst                           , speciesSecond                           )           {
   return fusionSpecies(speciesFirst, speciesSecond)
+}
+
+/** Pode entrar na mistura: pelo menos FUSION.MIN_DAYS dia treinado (jovem também; 03/12/2026, Alex). */
+function canMix(growth                               , t        )          {
+  return trainedDays(growth, t) >= FUSION.MIN_DAYS
+}
+
+/**
+ * O PADRÃO: os atributos com que um personagem novo chega (a faixa da vida, meuMundoLife.birth —
+ * o teste do back confere). A semente do filho sai das dos dois, então o número dele é um dos da faixa.
+ */
+const BIRTH_ATTRS                                                      = Object.freeze({
+  strength: [15, 30],
+  intelligence: [15, 30],
+  dexterity: [15, 30],
+  speed: [20, 35],
+  accuracy: [0, 0],
+})
+
+                                 
+                                         
+            
+            
+             
+                                                                                
+             
+                                                                 
+                  
+                                                                                                
+                    
+                                                            
+                
+ 
+
+/**
+ * O que a mistura dá EM CIMA DO PADRÃO, atributo a atributo (03/12/2026, Alex: "mostrar a
+ * probabilidade de quantos % a mistura vai dar de status em cima do padrão"). O filho fica com o maior
+ * entre o que ele nasceria (uniforme na faixa BIRTH_ATTRS) e a herança (Life.applyInheritance).
+ * `total` = a soma dos esperados sobre a soma das médias.
+ */
+function mixOutlook(inherit                                           )                                                                                                   {
+  const attrs                                 = {}
+  let sumAvg = 0
+  let sumExp = 0
+  for (const k of FUSION_ATTRS) {
+    const [lo, hi] = BIRTH_ATTRS[k] || [0, 0]
+    const c = Math.max(0, Number((inherit && inherit[k]) || 0))
+    const avg = (lo + hi) / 2
+    let expected        
+    let chance        
+    if (hi <= lo) {
+      expected = Math.max(lo, c)
+      chance = c > lo ? 1 : 0
+    } else if (c <= lo) {
+      expected = avg
+      chance = 0
+    } else if (c >= hi) {
+      expected = c
+      chance = 1
+    } else {
+      // E[max(U, c)] com U uniforme em [lo, hi]
+      expected = (c * (c - lo) + (hi * hi - c * c) / 2) / (hi - lo)
+      chance = (c - lo) / (hi - lo)
+    }
+    attrs[k] = { lo, hi, avg: r2(avg), min: r2(Math.max(lo, c)), expected: r2(expected), pct: avg > 0 ? r2(expected / avg - 1) : null, chance: r2(chance) }
+    sumAvg += avg
+    sumExp += expected
+  }
+  return { attrs, total: { avg: r2(sumAvg), expected: r2(sumExp), pct: sumAvg > 0 ? r2(sumExp / sumAvg - 1) : 0 } }
 }
 
 /** Quantas misturas há na linha do filho: 1 + a maior dos dois (a genética conta 0). */
@@ -297,7 +377,7 @@ function fragmentPrice(species                           )                {
 
 /** Crescimento de quem CHEGA (fragmentos, mistura, prêmio): já com 15 anos — fase de jovem completa no instante `t`. */
 function arrivalGrowth(growth                               , t        )             {
-  return { ...(growth || {}), stage: "young", from: t - GROW.YOUNG_DAYS * DAY_MS }
+  return { ...(growth || {}), stage: "young", from: t - GROW.YOUNG_DAYS * DAY_MS, head: GROW.YOUNG_DAYS }
 }
 
 // ═══ CERTIFICADO ═══
@@ -336,4 +416,4 @@ const LEGACY_SPECIES                                                            
   "vampira-adulta": { species: "vampiro", sex: "f" },
 })
 
-module.exports = { SPECIES, SPECIES_IDS, speciesById, YOUNG_SUFFIX, YOUNG_SPECIES, adultBody, speciesSex, speciesBody, GROW, birthHeight, speciesHeight, activeDays, CAPSULE, FUSION, FUSION_ATTRS, fusionInherit, fusionSpecies, fusionSeed, fusionPersonality, fusionTemper, mixInherit, mixSpecies, mixCount, FRAGMENT_NEED, playableSpecies, fragmentNeed, FRAGMENT_SHOP, fragmentPrice, arrivalGrowth, serialText, LEGACY_SPECIES };
+module.exports = { SPECIES, SPECIES_IDS, speciesById, YOUNG_SUFFIX, YOUNG_SPECIES, adultBody, speciesSex, speciesBody, GROW, birthHeight, speciesHeight, activeDays, trainedDays, CAPSULE, FUSION, FUSION_ATTRS, fusionInherit, fusionSpecies, fusionSeed, fusionPersonality, fusionTemper, mixInherit, mixSpecies, canMix, BIRTH_ATTRS, mixOutlook, mixCount, FRAGMENT_NEED, playableSpecies, fragmentNeed, FRAGMENT_SHOP, fragmentPrice, arrivalGrowth, serialText, LEGACY_SPECIES };
