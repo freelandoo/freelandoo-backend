@@ -124,8 +124,7 @@ async function main() {
   check("luta de treino não é prédio: não leva a trava", r.body?.code !== "closed");
   check("Hall (quadro) no nível 1 → 403", (await call("hallBoard", nu)).status === 403);
   check("Forja no nível 1 → 403", (await call("gearForge", nu, { body: { recipe: "x" } })).status === 403);
-  check("embrião no nível 1 → 403", (await call("characterEmbryo", nu, { body: {} })).status === 403);
-  check("acelerador no nível 1 → 403", (await call("characterAccelerate", nu, { params: { id: crypto.randomUUID() } })).status === 403);
+  check("loja de fragmentos no nível 1 → 403", (await call("characterFragmentsBuy", nu, { body: {} })).status === 403);
   r = await call("lifeActivity", nu, { body: { activity: "studying", hours: 1, place: "universidade" } });
   check("estudar na universidade no nível 1 → 403", r.status === 403 && r.body.level === 8);
   r = await call("lifeActivity", nu, { body: { activity: "training", hours: 1, place: "academia" } });

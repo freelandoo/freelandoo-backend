@@ -51,7 +51,7 @@ test("cada montagem usa uma unidade de 10/12/15 partes diferentes", () => {
 });
 
 test("receitas têm referências válidas, fabricam uma unidade e não geram lucro de reciclagem", () => {
-  assert.equal(Gear.RECIPES.length, 102); // tudo por fragmento (24/11): +69 proteções por fragmento · weapon-v1 (24/11): ficam só Criogenia/bestiário (25) e preparos (8) · Floresta Vermelha (22/11): +3 (amuleto, 2 embriões) · E8: +21 receitas por fragmento; S14: +22 (6 amuletos, 16 embriões); E16: +8 de preparo; E18: receita oculta
+  assert.equal(Gear.RECIPES.length, 84); // 02/12/2026: −18 receitas de Cápsula (saíram do jogo) · tudo por fragmento (24/11): +69 proteções por fragmento · weapon-v1 (24/11): ficam só Criogenia/bestiário (25) e preparos (8) · Floresta Vermelha (22/11): +3 (amuleto, 2 embriões) · E8: +21 receitas por fragmento; S14: +22 (6 amuletos, 16 embriões); E16: +8 de preparo; E18: receita oculta
   assert.equal(new Set(Gear.RECIPES.map((r) => r.id)).size, Gear.RECIPES.length);
   for (const r of Gear.RECIPES) {
     const out = Gear.GEAR_BY_ID.get(r.out);

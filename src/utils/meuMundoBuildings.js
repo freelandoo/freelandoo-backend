@@ -9,8 +9,8 @@
 // último (Alex, 10/11): Gincana 3, Jetpack 5, Corrida 7, Rolê Noturno 9, Boxe 11,
 // Paint 13 — o cap. 3 (5–7) tem 3 jogos no 7 e o cap. 5 (11–13) o Paint no 13;
 // nível 10 abre o Hall
-// (a Arena das Lâminas é o Hall da Fama), o Laboratório completo (embrião e
-// acelerador) e o mercado de personagens; o resto é meta longa. Hospital e
+// (a Arena das Lâminas é o Hall da Fama), o Laboratório completo (loja de
+// fragmentos) e o mercado de personagens; o resto é meta longa. Hospital e
 // Delegacia nunca fecham (a vida leva a pessoa para lá). "O resto" abre no
 // nível 8, o do capítulo 4 ("Ferro"), que é quem usa estudo, Forja e Arsenal
 // (recomendação; ajuste aqui E no front).
@@ -45,7 +45,7 @@ const BUILDING_LEVELS = Object.freeze({
 
 /** Partes de um prédio que abrem depois dele. */
 const FEATURE_LEVELS = Object.freeze({
-  // Laboratório completo: embrião, genética e acelerador
+  // Laboratório completo: a loja de fragmentos (02/12/2026; antes embrião, genética e acelerador)
   lab_full: 10,
   // mercado de personagens entre jogadores (a tela ainda não existe)
   char_market: 10,

@@ -461,38 +461,40 @@ function cnpj() {
       const P = await createUser();
       await pool.query(`INSERT INTO tb_mm_clan (id_user, clan, sex) VALUES ($1, 'raposa', 'f') ON CONFLICT DO NOTHING`, [P.id_user]);
       await Life.peek(P.id_user);
-      const price = CharsRule.embryoPrice("raposa");
+      // 02/12/2026: o embrião saiu do jogo — o dinheiro do Laboratório agora é a LOJA DE FRAGMENTOS
+      const price = CharsRule.fragmentPrice("noctis");
       const setEm = (n) => pool.query(`UPDATE public.emerald_wallets SET balance = $2 WHERE user_id = $1`, [P.id_user, n]);
-      const grants = async () => Number((await pool.query(`SELECT COUNT(*) FROM tb_mm_character_grant WHERE id_user = $1`, [P.id_user])).rows[0].count);
+      const buysN = async () => Number((await pool.query(`SELECT COUNT(*) FROM tb_mm_fragment_buy WHERE id_user = $1`, [P.id_user])).rows[0].count);
+      const frags = async () => Number((await pool.query(`SELECT qty FROM tb_mm_gear WHERE id_user = $1 AND item_id = 'frag_deus_noctis'`, [P.id_user])).rows[0]?.qty ?? 0);
       const spent = async () =>
-        Number((await pool.query(`SELECT COALESCE(SUM(amount),0) AS s FROM public.emerald_transactions WHERE user_id = $1 AND metadata->>'what' LIKE 'embryo:%'`, [P.id_user])).rows[0].s);
+        Number((await pool.query(`SELECT COALESCE(SUM(amount),0) AS s FROM public.emerald_transactions WHERE user_id = $1 AND metadata->>'what' LIKE 'fragments:%'`, [P.id_user])).rows[0].s);
       await setEm(price * 2);
       const buys = await Promise.all(
-        Array.from({ length: 20 }, (_, i) => Chars.buyEmbryo(P.id_user, { species: "raposa", key: `emb-corrida-${i}-${uid()}` }))
+        Array.from({ length: 20 }, (_, i) => Chars.buyFragments(P.id_user, { species: "noctis", qty: 1, key: `frag-corrida-${i}-${uid()}` }))
       );
-      const bought = buys.filter((b) => b && !b.error && (b.granted || []).length === 1).length;
-      check("20 compras em paralelo com saldo para 2 → 2 embriões", bought === 2, `${bought}; ${[...new Set(buys.map((b) => b.code || "ok"))]}`);
+      const bought = buys.filter((b) => b && !b.error && b.bought && b.bought.qty === 1).length;
+      check("20 compras em paralelo com saldo para 2 → 2 fragmentos", bought === 2, `${bought}; ${[...new Set(buys.map((b) => b.code || "ok"))]}`);
       check("Esmeralda zerada, nunca negativa", (await emerald(P)) === 0, String(await emerald(P)));
-      check("grants = embriões pagos (recusa não deixa grant)", (await grants()) === 2, String(await grants()));
-      check("ledger do embrião = 2 × preço", Math.abs(await spent()) === price * 2, String(await spent()));
+      check("compras gravadas = fragmentos pagos (recusa não grava)", (await buysN()) === 2 && (await frags()) === 2, `${await buysN()} ${await frags()}`);
+      check("ledger da loja = 2 × preço", Math.abs(await spent()) === price * 2, String(await spent()));
       await setEm(price * 5);
-      const k1 = `emb-mesma-${uid()}`;
-      const same = await Promise.all(Array.from({ length: 20 }, () => Chars.buyEmbryo(P.id_user, { species: "raposa", key: k1 })));
-      check("a mesma chave 20 vezes compra uma vez", (await emerald(P)) === price * 4 && (await grants()) === 3, `saldo ${await emerald(P)} grants ${await grants()}`);
+      const k1 = `frag-mesma-${uid()}`;
+      const same = await Promise.all(Array.from({ length: 20 }, () => Chars.buyFragments(P.id_user, { species: "noctis", qty: 1, key: k1 })));
+      check("a mesma chave 20 vezes compra uma vez", (await emerald(P)) === price * 4 && (await buysN()) === 3, `saldo ${await emerald(P)} compras ${await buysN()}`);
       check("as repetições respondem 'repeat', sem erro", same.filter((b) => b && b.repeat === true).length === 19, JSON.stringify(same.map((b) => b.code || (b.repeat ? "r" : "ok"))));
       const before = await emerald(P);
       for (const [label, body] of [
-        ["espécie inventada", { species: "dragao-dourado", key: `emb-x-${uid()}` }],
-        ["sexo torto", { species: "raposa", sex: "x", key: `emb-x-${uid()}` }],
-        ["chave curta", { species: "raposa", key: "k" }],
-        ["chave com SQL", { species: "raposa", key: "a'; DROP TABLE x;--" }],
-        ["sem chave", { species: "raposa" }],
-        ["espécie como objeto", { species: { $ne: 1 }, key: `emb-x-${uid()}` }],
+        ["espécie inventada", { species: "dragao-dourado", qty: 1, key: `frag-x-${uid()}` }],
+        ["quantidade torta", { species: "noctis", qty: 3, key: `frag-x-${uid()}` }],
+        ["chave curta", { species: "noctis", qty: 1, key: "k" }],
+        ["chave com SQL", { species: "noctis", qty: 1, key: "a'; DROP TABLE x;--" }],
+        ["sem chave", { species: "noctis", qty: 1 }],
+        ["espécie como objeto", { species: { $ne: 1 }, qty: 1, key: `frag-x-${uid()}` }],
       ]) {
-        const out = await Chars.buyEmbryo(P.id_user, body);
-        check(`embrião com ${label} → recusa`, out && out.error, JSON.stringify(out));
+        const out = await Chars.buyFragments(P.id_user, body);
+        check(`fragmento com ${label} → recusa`, out && out.error, JSON.stringify(out));
       }
-      check("recusas não cobram nem criam grant", (await emerald(P)) === before && (await grants()) === 3, `${await emerald(P)} ${await grants()}`);
+      check("recusas não cobram nem gravam compra", (await emerald(P)) === before && (await buysN()) === 3, `${await emerald(P)} ${await buysN()}`);
     } finally {
       Life.adminPerks = lifePerks;
     }

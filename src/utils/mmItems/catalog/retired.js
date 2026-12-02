@@ -15,6 +15,7 @@
 "use strict";
 
 const { LEGACY_POWDERS } = require("../rules/weaponProgress");
+const Bestiary = require("./bestiary");
 
 // 24/11/2026 — regra nova do Alex: "não existe mais fabricação por material; tudo por FRAGMENTO". Os materiais
 // que ainda ficavam (couro, injetor, madeira, pó de forja e os 14 dos Domínios, dos preparos e amuletos) saíram
@@ -28,7 +29,8 @@ const STACK_CATEGORIES = new Set(["material", "currency", "fragment", "recipe", 
 function isRetiredStack(item) {
   if (!item || !STACK_CATEGORIES.has(item.category)) return false;
   if (KEEP.has(item.id)) return false;
-  if (item.id.startsWith("embriao_") || item.id.startsWith("ficha_")) return false;
+  if (item.id.startsWith("ficha_")) return false;
+  if (item.id.startsWith("embriao_")) return true; // 02/12/2026: a Cápsula saiu do jogo (EXPLICIT devolve os fragmentos)
   if (item.id === "faisca_eter") return false; // gacha-v1 (24/11): o giro das Convocações
   if (item.id.startsWith("frag_amuleto_") || item.id.startsWith("frag_personagem_") || item.id.startsWith("frag_deus_")) return false;
   if (item.fragment && item.fragment.forge) return false; // fragmento de peça/preparo da Forja (24/11)
@@ -71,6 +73,10 @@ const EXPLICIT = Object.freeze({
   brasa_de_estandarte: ["frag_amuleto_vermelha", 1, 1],
   couro_reforcado: ["frag_po_garra", 1, 1], injetor_vapor: ["frag_vapor_folego", 1, 1],
   madeira_ancestral: ["po_ref_e", 1, 1], po_forja: ["po_ref_e", 2, 1],
+  // 02/12/2026 (Alex): a CÁPSULA saiu do jogo — cada uma volta a ser os fragmentos gastos nela (100 na época);
+  // agora os fragmentos despertam o personagem direto no Laboratório de Criogenia
+  ...Object.fromEntries(Bestiary.CHARACTERS.map((c) => [`embriao_${c.id}`, [`frag_personagem_${c.id}`, 1, Bestiary.OLD_CAPSULE_NEED]])),
+  ...Object.fromEntries(Bestiary.GODS.map((g) => [`embriao_${g.id}`, [`frag_deus_${g.id}`, 1, Bestiary.OLD_CAPSULE_NEED]])),
 });
 /** Régua por tier para o resto (peças, materiais da forja, runas, projetos). */
 const BY_TIER = Object.freeze({ 1: ["po_ref_d", 4, 1], 2: ["po_ref_d", 2, 1], 3: ["po_ref_c", 1, 1], 4: ["po_ref_b", 1, 1], 5: ["po_ref_a", 1, 1], 6: ["po_ref_s", 1, 1] });
@@ -83,7 +89,7 @@ function compensation(item, qty) {
   return { id, qty: Math.max(1, Math.ceil((n * outN) / inN)) };
 }
 
-/** Receita que continua (bestiário/Criogenia, preparos e proteções por fragmento — `keep`); as outras saíram. */
-const keepRecipe = (r) => r.kind === "prep" || r.keep === true || /^fabricar_(amuleto|embriao)_/.test(r.id);
+/** Receita que continua (amuletos do bestiário, preparos e proteções por fragmento — `keep`); as outras saíram. */
+const keepRecipe = (r) => r.kind === "prep" || r.keep === true || /^fabricar_amuleto_/.test(r.id);
 
 module.exports = { KEEP, isRetiredStack, EXPLICIT, BY_TIER, compensation, keepRecipe };

@@ -189,12 +189,11 @@ router.get("/characters", ...admin, asyncHandler(MeuMundoController.characters))
 router.post("/characters/fuse", ...admin, asyncHandler(MeuMundoController.characterFuse));
 router.post("/characters/test-grant", ...ferramenta, asyncHandler(MeuMundoController.characterTestGrant));
 router.post("/characters/:id/use", ...admin, asyncHandler(MeuMundoController.characterUse));
-// B12 (mig 410): Laboratório de Criogenia — embrião na cápsula e acelerador (15 anos).
-router.post("/characters/embryo", ...admin, asyncHandler(MeuMundoController.characterEmbryo));
-// gacha-v1 (24/11/2026): usar a Cápsula fabricada com fragmentos (vira personagem na cápsula do Laboratório)
-router.post("/characters/capsule", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.characterCapsuleUse));
-router.post("/characters/genetics", ...admin, asyncHandler(MeuMundoController.characterGenetics));
-router.post("/characters/:id/accelerate", ...admin, asyncHandler(MeuMundoController.characterAccelerate));
+// B12 (mig 410): Laboratório de Criogenia.
+// 02/12/2026: Laboratório refeito — "Usar fragmentos" (desperta o personagem) e a loja de fragmentos.
+// Embrião, genética, acelerador e Cápsula saíram do jogo.
+router.post("/characters/summon", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.characterSummon));
+router.post("/characters/fragments", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.characterFragmentsBuy));
 // Sino e correio interno (mig 302, mm3d-30): histórico, leitura, presentes.
 router.get("/notices", ...admin, asyncHandler(MeuMundoController.notices));
 router.get("/notices/summary", ...admin, asyncHandler(MeuMundoController.noticesSummary));

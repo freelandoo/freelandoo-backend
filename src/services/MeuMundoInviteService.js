@@ -2,7 +2,7 @@
 //
 // Decisões do Alex (24/11/2026): novo membro = conta que entra no Meu Mundo pela 1ª vez com o cupom de alguém;
 // quando ATIVA (15 min ativos em recibos do jogo em até 14 dias), quem convidou ESCOLHE 10 fragmentos de um
-// personagem jogável; não repete na rodada (o escolhido some da lista); depois dos 12, a lista recomeça.
+// personagem jogável; não repete na rodada (o escolhido some da lista); depois de todos (os jogáveis do banner), a lista recomeça.
 // Suposições minhas (plano): 24 h depois do 1º personagem ainda vale o vínculo; teto de 30 ativações premiadas
 // a cada 30 dias (as de cima ficam registradas sem prêmio).
 //
@@ -55,7 +55,7 @@ const fail = (code) => {
 };
 const CODE_RE = /^[A-Z0-9_-]{2,40}$/;
 
-/** Os escolhidos da rodada atual (as entregas em ordem; rodada = blocos de 12). */
+/** Os escolhidos da rodada atual (as entregas em ordem; rodada = blocos do tamanho da lista de jogáveis). */
 async function roundOf(c, idInviter) {
   const r = await c.query(
     `SELECT reward->>'character' AS ch FROM tb_mm_invite WHERE id_inviter = $1 AND status = 'delivered' ORDER BY delivered_at, id_invitee`,

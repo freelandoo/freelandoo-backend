@@ -75,7 +75,7 @@ const PLACE_DEFS = [
   { id: "forja", zone: "comercial", rect: [33, 42.5, 36, 49], h: 7.4, peak: 14, front: "s", door: 37.75, doorW: 2.4 },
   { id: "arsenal", zone: "comercial", rect: [44, 53.5, 36, 49], h: 7, peak: 12, front: "s", door: 48.75, doorW: 2.4 },
   // B12 — LABORATÓRIO DE CRIOGENIA (pedido do Alex, 08/11): os personagens da cápsula
-  // congelados, o embrião à venda e o acelerador. Atrás da academia, no fundo sul,
+  // congelados (freezer), a mistura e os fragmentos (02/12/2026). Atrás da academia, no fundo sul,
   // de frente para o NORTE (para o largo que chega do anel pelo vão hospital × academia).
   { id: "criolab", zone: "atividades", rect: [-22, -8, -63, -50], h: 8, peak: 13, front: "n", door: -15, doorW: 2.4 },
   // game: o local abre um minijogo no cliente em vez de um interior (mm3d-20).

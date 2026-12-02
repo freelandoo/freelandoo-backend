@@ -177,40 +177,27 @@ async function main() {
     const weaponA = GearCat.GEAR.find((g) => WP.isWeapon(g) && !g.retired && WP.assemblyCost(g)?.rank === "A");
     const built = await GearService.assembleWeapon(me, { item: weaponA.id, key: key() });
     check("Forja: os fragmentos de classe do giro montam uma arma A", !built.error && (await qty(me, "frag_classe_a")) === 0, JSON.stringify(built).slice(0, 200));
-    // Personagens: 5 Topos de Noctis (20 cada) = 100 → Cápsula
+    // Personagens: 13 Topos de Noctis (20 cada) = 260 → "Usar fragmentos" no Laboratório (deus 250; sobram 10).
+    // 02/12/2026: a Cápsula e a receita da Forja saíram do jogo — o personagem desperta direto e sai andando.
     Gacha.randomInt = () => 0;
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 12; i++) {
       await pool.query(`UPDATE tb_mm_gacha_state SET since_top = 39, guaranteed = TRUE WHERE id_user=$1 AND banner='characters'`, [me]);
       await setSpark(me, 1);
       await Gacha.pull(me, { banner: "characters", times: 1, target: "noctis", key: key() });
     }
-    check("100 fragmentos de Noctis pelo banner", (await qty(me, "frag_deus_noctis")) === 100);
-    const caps = await GearService.forge(me, { recipe: "fabricar_embriao_noctis", key: key() });
-    check("Forja: 100 fragmentos viram a Cápsula de Noctis", !caps.error && (await qty(me, "embriao_noctis")) === 1 && (await qty(me, "frag_deus_noctis")) === 0, JSON.stringify(caps).slice(0, 200));
-    const capCount = async () => Number((await pool.query(`SELECT COUNT(*) FROM tb_mm_character WHERE id_user=$1 AND status='capsule'`, [me])).rows[0].count);
-    const c0 = await capCount();
+    check("260 fragmentos de Noctis pelo banner", (await qty(me, "frag_deus_noctis")) === 260);
+    check("Forja: não existe mais receita de Cápsula", (await GearService.forge(me, { recipe: "fabricar_embriao_noctis", key: key() })).error !== undefined);
     const ck = crypto.randomBytes(8).toString("hex");
-    const used = await Chars.useCapsule(me, { item: "embriao_noctis", key: ck });
-    check("Usar Cápsula: Noctis nasce na cápsula e a Cápsula é gasta", !used.error && (await capCount()) === c0 + 1 && (await qty(me, "embriao_noctis")) === 0, JSON.stringify(used).slice(0, 200));
-    const noctis = (await pool.query(`SELECT species FROM tb_mm_character WHERE id_user=$1 AND status='capsule' ORDER BY created_at DESC LIMIT 1`, [me])).rows[0];
-    check("Usar Cápsula: a espécie é Noctis", noctis && noctis.species === "noctis");
-    const rep = await Chars.useCapsule(me, { item: "embriao_noctis", key: ck });
-    check("Usar Cápsula: reenvio da mesma chave não cria outro", !rep.error && (await capCount()) === c0 + 1);
-    check("Usar Cápsula sem ter a Cápsula recusa", (await Chars.useCapsule(me, { item: "embriao_noctis", key: crypto.randomBytes(8).toString("hex") })).code === "noCapsule");
-    await pool.query(`INSERT INTO tb_mm_gear (id_user,item_id,qty) VALUES ($1,'embriao_selene',1) ON CONFLICT (id_user,item_id) DO UPDATE SET qty=1`, [me]);
-    check("Cápsula de guardião não jogável recusa e fica", (await Chars.useCapsule(me, { item: "embriao_selene", key: crypto.randomBytes(8).toString("hex") })).code === "capsuleSoon" && (await qty(me, "embriao_selene")) === 1);
-    check("item que não é Cápsula recusa", (await Chars.useCapsule(me, { item: "frag_classe_e", key: crypto.randomBytes(8).toString("hex") })).code === "capsuleItem");
-    // cápsula cheia: enche as 5 vagas com Golem repetido (repetido pode) e a 6ª recusa sem gastar
-    await pool.query(`INSERT INTO tb_mm_gear (id_user,item_id,qty) VALUES ($1,'embriao_golem',10) ON CONFLICT (id_user,item_id) DO UPDATE SET qty=10`, [me]);
-    while ((await capCount()) < 5) {
-      const ok = await Chars.useCapsule(me, { item: "embriao_golem", key: crypto.randomBytes(8).toString("hex") });
-      assert.ok(!ok.error, JSON.stringify(ok));
-    }
-    const left = await qty(me, "embriao_golem");
-    const alive = Number((await pool.query(`SELECT COUNT(*) FROM tb_mm_character WHERE id_user=$1`, [me])).rows[0].count);
-    const full = await Chars.useCapsule(me, { item: "embriao_golem", key: crypto.randomBytes(8).toString("hex") });
-    check("cápsula cheia: recusa sem gastar a Cápsula", full.code === "full" && (await qty(me, "embriao_golem")) === left);
-    check("cápsula cheia: nenhum personagem some", Number((await pool.query(`SELECT COUNT(*) FROM tb_mm_character WHERE id_user=$1`, [me])).rows[0].count) === alive);
+    const used = await Chars.summon(me, { species: "noctis", key: ck });
+    check("Usar fragmentos: Noctis desperta e sai andando (sobram 10)", !used.error && used.characters.list[0].species === "noctis" && used.characters.list[0].status === "alive" && (await qty(me, "frag_deus_noctis")) === 10, JSON.stringify(used).slice(0, 200));
+    const rep = await Chars.summon(me, { species: "noctis", key: ck });
+    check("Usar fragmentos: reenvio da mesma chave não gasta de novo", !rep.error && rep.repeat === true && (await qty(me, "frag_deus_noctis")) === 10);
+    check("Usar fragmentos sem ter os 250 recusa", (await Chars.summon(me, { species: "noctis", key: crypto.randomBytes(8).toString("hex") })).code === "fragments");
+    // a Cápsula que alguém já tinha volta a ser os 100 fragmentos gastos nela (mochila: prepare)
+    await pool.query(`INSERT INTO tb_mm_gear (id_user,item_id,qty) VALUES ($1,'embriao_golem',2) ON CONFLICT (id_user,item_id) DO UPDATE SET qty=2`, [me]);
+    const g0 = await qty(me, "frag_personagem_golem");
+    await GearService.get(me);
+    check("Cápsula antiga vira 100 fragmentos cada", (await qty(me, "embriao_golem")) === 0 && (await qty(me, "frag_personagem_golem")) === g0 + 200, String(await qty(me, "frag_personagem_golem")));
 
     // ── histórico e recuperação: só da própria pessoa ──
     const hist = await Gacha.history(me, { limit: 5 });
@@ -268,21 +255,21 @@ async function main() {
     await play(g1, 60 * 1000);
     panel = await Invite.get(host);
     check("convite: 15 minutos ativam e o prêmio espera a volta de quem convidou", panel.counts.pending === 1 && (await inv(g1)).status === "pending");
-    check("convite: a rodada começa com os 12 jogáveis", panel.round.available.length === 12 && panel.round.round === 1);
+    check("convite: a rodada começa com os 9 jogáveis (só quem tem jovem, 02/12/2026)", panel.round.available.length === 9 && panel.round.round === 1);
     check("convite: o painel não expõe dados dos convidados", !JSON.stringify(panel).includes(g1) && !JSON.stringify(panel).includes("c@mm.test"));
     check("convite: personagem fora da lista recusa", (await Invite.reward(host, { character: "selene" })).code === "character");
-    const fragBefore = await qty(host, "frag_personagem_golem");
-    const [w1, w2] = await Promise.all([Invite.reward(host, { character: "golem" }), Invite.reward(host, { character: "golem" })]);
-    check("convite: duas abas escolhendo ao mesmo tempo = um crédito", [w1, w2].filter((x) => !x.error).length === 1 && (await qty(host, "frag_personagem_golem")) === fragBefore + 10, JSON.stringify([w1.code, w2.code]));
+    const fragBefore = await qty(host, "frag_personagem_garras");
+    const [w1, w2] = await Promise.all([Invite.reward(host, { character: "garras" }), Invite.reward(host, { character: "garras" })]);
+    check("convite: duas abas escolhendo ao mesmo tempo = um crédito", [w1, w2].filter((x) => !x.error).length === 1 && (await qty(host, "frag_personagem_garras")) === fragBefore + 10, JSON.stringify([w1.code, w2.code]));
     check("convite: entregue com recibo e sem prêmio esperando", (await inv(g1)).status === "delivered" && Number((await pool.query(`SELECT COUNT(*) FROM tb_mm_receipt WHERE id_user=$1 AND source='invite_reward'`, [host])).rows[0].count) === 1);
     check("convite: sem prêmio esperando recusa", (await Invite.reward(host, { character: "iris" })).code === "none");
     await play(g2, 20 * 60 * 1000);
     panel = await Invite.get(host);
-    check("convite: o escolhido some da lista", panel.counts.pending === 1 && panel.round.available.length === 11 && !panel.round.available.includes("golem"));
-    check("convite: não repete na rodada", (await Invite.reward(host, { character: "golem" })).code === "repeated");
+    check("convite: o escolhido some da lista", panel.counts.pending === 1 && panel.round.available.length === 8 && !panel.round.available.includes("garras"));
+    check("convite: não repete na rodada", (await Invite.reward(host, { character: "garras" })).code === "repeated");
     const irisBefore = await qty(host, "frag_deus_iris");
     check("convite: outro personagem vale", !(await Invite.reward(host, { character: "iris" })).error && (await qty(host, "frag_deus_iris")) === irisBefore + 10);
-    for (const ch of Rules.CHARACTERS.map((x) => x.id).filter((id) => !["golem", "iris"].includes(id))) {
+    for (const ch of Rules.CHARACTERS.map((x) => x.id).filter((id) => !["garras", "iris"].includes(id))) {
       const g = await newUser();
       await Invite.claim(g, { code: "ALEX10" });
       await play(g, 16 * 60 * 1000);
@@ -290,14 +277,14 @@ async function main() {
       assert.ok(!r.error, JSON.stringify(r));
     }
     panel = await Invite.get(host);
-    check("convite: depois dos 12 a lista recomeça", panel.round.round === 2 && panel.round.available.length === 12 && panel.counts.delivered === 12);
+    check("convite: depois dos 9 a lista recomeça", panel.round.round === 2 && panel.round.available.length === 9 && panel.counts.delivered === 9);
     const late = await newUser();
     await Invite.claim(late, { code: "ALEX10" });
     await pool.query(`UPDATE tb_mm_invite SET claimed_at = NOW() - INTERVAL '15 days' WHERE id_invitee=$1`, [late]);
     await play(late, 30 * 60 * 1000); // jogou, mas depois do prazo
     await Invite.get(host);
     check("convite: não ativou em 14 dias → vence sem prêmio", (await inv(late)).status === "expired");
-    for (let i = 0; i < 18; i++) {
+    for (let i = 0; i < 30 - Rules.CHARACTERS.length; i++) { // até o teto de 30 (as entregas da rodada já contam)
       const g = key();
       await pool.query(`INSERT INTO tb_user VALUES ($1, 'x', 'x@mm.test')`, [g]);
       await pool.query(`INSERT INTO tb_mm_invite (id_invitee, id_inviter, code, status, activated_at, delivered_at, reward) VALUES ($1,$2,'ALEX10','delivered',NOW(),NOW(),'{"character":"golem"}')`, [g, host]);

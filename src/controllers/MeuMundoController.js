@@ -356,8 +356,13 @@ async function inviteGet(req, res) {
 async function inviteReward(req, res) {
   return reply(res, await mmInvite().reward(req.user.id_user, req.body || {}));
 }
-async function characterCapsuleUse(req, res) {
-  return reply(res, await require("../services/MeuMundoCharacterService").useCapsule(req.user.id_user, req.body || {}));
+// 02/12/2026: a loja de fragmentos do Laboratório (portão "lab_full", nível 10 do treinador)
+async function characterFragmentsBuy(req, res) {
+  return gatedFeature(req, res, "lab_full", async () => reply(res, await require("../services/MeuMundoCharacterService").buyFragments(req.user.id_user, req.body || {})));
+}
+// 02/12/2026: "Usar fragmentos" no Laboratório (o personagem desperta e sai andando)
+async function characterSummon(req, res) {
+  return reply(res, await require("../services/MeuMundoCharacterService").summon(req.user.id_user, req.body || {}));
 }
 async function gachaGet(req, res) {
   return reply(res, await gacha().get(req.user.id_user));
@@ -512,21 +517,6 @@ async function characterFuse(req, res) {
   return reply(res, await MeuMundoCharacterService.fuse(req.user.id_user, req.body || {}));
 }
 
-// B12: Laboratório de Criogenia — comprar embrião e usar o acelerador.
-// Laboratório completo (embrião, genética, acelerador): nível 10 do treinador
-async function characterEmbryo(req, res) {
-  return gatedFeature(req, res, "lab_full", async () => reply(res, await MeuMundoCharacterService.buyEmbryo(req.user.id_user, req.body || {})));
-}
-
-// 09/11: a genética do laboratório (para a mistura).
-async function characterGenetics(req, res) {
-  return gatedFeature(req, res, "lab_full", async () => reply(res, await MeuMundoCharacterService.buyGenetics(req.user.id_user, req.body || {})));
-}
-
-async function characterAccelerate(req, res) {
-  return gatedFeature(req, res, "lab_full", async () => reply(res, await MeuMundoCharacterService.accelerate(req.user.id_user, req.params.id)));
-}
-
 // Lore v2 F6: o nível, a tabela dos prédios e as missões de prédio
 async function buildingsGet(req, res) {
   return reply(res, await building().state(req.user.id_user));
@@ -566,7 +556,7 @@ async function adminStatus(_req, res) {
 }
 
 module.exports = {
-  gachaGet, gachaPull, gachaRecover, gachaHistory, characterCapsuleUse, inviteClaim, inviteGet, inviteReward,
+  gachaGet, gachaPull, gachaRecover, gachaHistory, characterSummon, characterFragmentsBuy, inviteClaim, inviteGet, inviteReward,
   clanGet,
   clanChoose,
   clanChange,
@@ -688,8 +678,5 @@ module.exports = {
   characterUse,
   characterFuse,
   characterTestGrant,
-  characterEmbryo,
-  characterGenetics,
-  characterAccelerate,
   certificate,
 };

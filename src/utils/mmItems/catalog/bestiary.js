@@ -6,20 +6,27 @@
 //
 // • De ACESSÓRIO (épico, 40 para fabricar) → o amuleto épico do Domínio (slot `amulet`, 2 chaves).
 //   Cai no chefe da cena 1 (setor 3, ×1) e no elite do setor 7 (×1–2), garantido na vitória.
-// • De PERSONAGEM (100 para completar) → o embrião do personagem. Guardião do setor 9: 1 por vitória;
+// • De PERSONAGEM (200 para despertar, desde 02/12/2026) → o personagem, direto no Laboratório de Criogenia
+//   ("Usar fragmentos"). Guardião do setor 9: 1 por vitória;
 //   elite que é personagem jogável (Ciborgue no Gelo 7–8, Dama das Garras na Fábrica 7–8, Golem no
 //   Vulcão 7–8, Cavaleiro na Orbital 7–8): 1 com 25% por vitória. O Brutamontes é o guardião do Vulcão.
-// • Do DEUS (100 para completar) → o embrião do deus. 1 por vitória no setor 10, +5 na primeira.
+// • Do DEUS (250 para despertar desde 02/12/2026, pedido do Alex; era 100) → o deus, no Laboratório. 1 por vitória no setor 10, +5 na primeira.
 //
-// A tela chama o embrião de CÁPSULA (24/11/2026, pedido do Alex; o id `embriao_*` fica). É material empilhável: o USO dele na Criogenia é a fatia seguinte (a descrição diz isso).
+// 02/12/2026 (Alex): a CÁPSULA (`embriao_*`) e a receita da Forja que a montava SAÍRAM DO JOGO. Os fragmentos
+// despertam o personagem direto no Laboratório (MeuMundoCharacterService.summon). As Cápsulas que já existiam
+// viram de novo os fragmentos gastos nelas (retired.js EXPLICIT); o item fica só aposentado (os recibos
+// antigos precisam do nome) e fora de todas as telas.
 // As tabelas `domain:<id>:<setor>` (catalog/loot.js) leem DOMAIN_ADDS daqui.
 "use strict";
 
 const { G } = require("./_base");
 const { DOMAIN_NAME, DOMAIN_LEVEL, powderPerFragment } = require("./lines");
+const Chars = require("../../meuMundoCharacters");
 
-/** Fragmentos para completar (proposta §4). */
-const NEED = Object.freeze({ accessory: 40, character: 100, god: 100 });
+/** Fragmentos para completar (proposta §4); personagem e deus = a regra do Laboratório (FRAGMENT_NEED). */
+const NEED = Object.freeze({ accessory: 40, character: Chars.FRAGMENT_NEED.special, god: Chars.FRAGMENT_NEED.god });
+/** Quanto a Cápsula aposentada custou (a devolução em fragmentos): o NEED de 24/11 a 02/12/2026. */
+const OLD_CAPSULE_NEED = 100;
 /** Chance do fragmento de personagem no elite jogável (setores 7–8). */
 const ELITE_CHANCE = 0.25;
 /** Fragmentos do deus: 1 por vitória + 5 na primeira. */
@@ -63,11 +70,13 @@ const GODS = Object.freeze([
   { id: "varkos", name: "Varkos", domain: "vermelha" },
 ]);
 
-// gacha-v1 (24/11/2026): a Cápsula dos 12 jogáveis vira personagem no Laboratório (POST /characters/capsule)
-const PLAYABLE_CAPSULE = new Set(["ciborgue", "cavaleiro", "golem", "garras", "brutamontes", "noctis", "zephyra", "maru", "aeryn", "kragor", "iris", "varkos"]);
-const CRIO_USE = "Use no Laboratório de Criogenia: o personagem nasce congelado numa vaga da cápsula (precisa de uma vaga livre).";
-const CRIO_SOON = "Esse personagem ainda não é jogável: a Cápsula fica guardada na mochila até ele chegar.";
-const crioText = (id) => (PLAYABLE_CAPSULE.has(id) ? CRIO_USE : CRIO_SOON);
+// Os jogáveis que os fragmentos despertam no Laboratório (POST /characters/summon): só quem tem versão jovem
+// (Chars.fragmentNeed; 02/12/2026, Alex — Cavaleiro, Golem e Brutamontes saíram). Os outros continuam caindo
+// nos Domínios, como os guardiões, e ficam guardados.
+const PLAYABLE = new Set([...CHARACTERS, ...GODS].map((c) => c.id).filter((id) => Chars.fragmentNeed(id) != null));
+const CRIO_USE = "No Laboratório de Criogenia, \"Usar fragmentos\" desperta o personagem, com 15 anos.";
+const CRIO_SOON = "Esse personagem ainda não é jogável: guarde os fragmentos até ele chegar.";
+const crioText = (id) => (PLAYABLE.has(id) ? CRIO_USE : CRIO_SOON);
 
 const AMULET_ITEMS = AMULETS.map((a) => G(`amuleto_${a.domain}`, "accessory", a.name, "epic", {
   keys: Object.freeze(a.keys), domain: a.domain, level: DOMAIN_LEVEL[a.domain], sell: 0, bestiary: true,
@@ -77,16 +86,18 @@ const AMULET_FRAGMENTS = AMULETS.map((a) => G(`frag_amuleto_${a.domain}`, "fragm
   fragment: Object.freeze({ of: `amuleto_${a.domain}`, need: NEED.accessory, powder: powderPerFragment(4) }),
   origin: Object.freeze({ region: a.domain, boss: null, table: `domain:${a.domain}:3,7`, kind: "sector" }),
 }));
-const CHARACTER_EMBRYOS = CHARACTERS.map((c) => G(`embriao_${c.id}`, "material", `Cápsula: ${c.name}`, "epic", { stack: true, domain: c.domain, sell: 0, embryo: Object.freeze({ of: c.id, kind: "character" }) }));
+// Cápsulas APOSENTADAS (02/12/2026): sem receita nem uso; ficam só pelo nome nos recibos antigos.
+const CHARACTER_EMBRYOS = CHARACTERS.map((c) => G(`embriao_${c.id}`, "material", `Cápsula: ${c.name}`, "epic", { stack: true, domain: c.domain, sell: 0 }));
 const CHARACTER_FRAGMENTS = CHARACTERS.map((c) => G(`frag_personagem_${c.id}`, "fragment", `Fragmento de personagem: ${c.name}`, "epic", {
   stack: true, domain: c.domain, sell: 0,
-  fragment: Object.freeze({ of: `embriao_${c.id}`, need: NEED.character, powder: powderPerFragment(4) }),
+  // `character` = a espécie que os fragmentos despertam no Laboratório (não aponta item)
+  fragment: Object.freeze({ character: c.id, need: NEED.character, powder: powderPerFragment(4) }),
   origin: Object.freeze({ region: c.domain, boss: null, table: `domain:${c.domain}:${c.sectors.join(",")}`, kind: c.guardian ? "guardian" : "elite" }),
 }));
-const GOD_EMBRYOS = GODS.map((g) => G(`embriao_${g.id}`, "material", `Cápsula: ${g.name}`, "legendary", { stack: true, domain: g.domain, sell: 0, embryo: Object.freeze({ of: g.id, kind: "god" }) }));
+const GOD_EMBRYOS = GODS.map((g) => G(`embriao_${g.id}`, "material", `Cápsula: ${g.name}`, "legendary", { stack: true, domain: g.domain, sell: 0 }));
 const GOD_FRAGMENTS_ITEMS = GODS.map((g) => G(`frag_deus_${g.id}`, "fragment", `Fragmento do deus: ${g.name}`, "legendary", {
   stack: true, domain: g.domain, sell: 0,
-  fragment: Object.freeze({ of: `embriao_${g.id}`, need: NEED.god, powder: powderPerFragment(5) }),
+  fragment: Object.freeze({ character: g.id, need: NEED.god, powder: powderPerFragment(5) }),
   origin: Object.freeze({ region: g.domain, boss: g.id, table: `domain:${g.domain}:10`, kind: "boss" }),
 }));
 
@@ -96,14 +107,6 @@ const RECIPES = Object.freeze([
     // 24/11/2026 (tudo por fragmento): só os 40 fragmentos, sem material do Domínio
     needs: Object.freeze({ [`frag_amuleto_${a.domain}`]: NEED.accessory }),
     coins: AMULET_COINS, level: DOMAIN_LEVEL[a.domain],
-  })),
-  ...CHARACTERS.map((c) => Object.freeze({
-    id: `fabricar_embriao_${c.id}`, kind: "fragment", out: `embriao_${c.id}`, qty: 1,
-    needs: Object.freeze({ [`frag_personagem_${c.id}`]: NEED.character }), coins: 0, level: DOMAIN_LEVEL[c.domain],
-  })),
-  ...GODS.map((g) => Object.freeze({
-    id: `fabricar_embriao_${g.id}`, kind: "fragment", out: `embriao_${g.id}`, qty: 1,
-    needs: Object.freeze({ [`frag_deus_${g.id}`]: NEED.god }), coins: 0, level: DOMAIN_LEVEL[g.domain],
   })),
 ]);
 
@@ -133,15 +136,16 @@ function domainAdds(domain, sector) {
 const DESCRIPTIONS = Object.freeze({
   ...Object.fromEntries(AMULETS.map((a) => [`amuleto_${a.domain}`, `Amuleto épico do Domínio ${DOMAIN_NAME[a.domain]}. Fabricado na Forja com ${NEED.accessory} fragmentos.`])),
   ...Object.fromEntries(AMULETS.map((a) => [`frag_amuleto_${a.domain}`, `Junte ${NEED.accessory} para fabricar o ${a.name} na Forja. Cai no chefe da primeira cena (setor 3), no elite do setor 7 e, com sorte, no lugar do material raro do Domínio. O que sobrar vira Pó de Refino.`])),
-  ...Object.fromEntries(CHARACTERS.map((c) => [`frag_personagem_${c.id}`, `Junte ${NEED.character} para completar a Cápsula de ${c.name}. ${c.guardian ? "O guardião do setor 9 deixa 1 a cada vitória." : "Cai com 25% a cada vitória contra o elite dos setores 7 e 8."}`])),
-  ...Object.fromEntries(CHARACTERS.map((c) => [`embriao_${c.id}`, `Cápsula de ${c.name}, completada com ${NEED.character} fragmentos. ${crioText(c.id)}`])),
-  ...Object.fromEntries(GODS.map((g) => [`frag_deus_${g.id}`, `Junte ${NEED.god} para completar a Cápsula de ${g.name}. O deus deixa 1 a cada vitória e mais ${GOD_FRAGMENTS.first} na primeira.`])),
-  ...Object.fromEntries(GODS.map((g) => [`embriao_${g.id}`, `Cápsula de ${g.name}, completada com ${NEED.god} fragmentos. ${crioText(g.id)}`])),
+  ...Object.fromEntries(CHARACTERS.map((c) => [`frag_personagem_${c.id}`, `Junte ${NEED.character} para despertar ${c.name}. ${crioText(c.id)} ${c.guardian ? "O guardião do setor 9 deixa 1 a cada vitória." : "Cai com 25% a cada vitória contra o elite dos setores 7 e 8."}`])),
+  ...Object.fromEntries(CHARACTERS.map((c) => [`embriao_${c.id}`, `Saiu do jogo: virou de novo os fragmentos de ${c.name}.`])),
+  ...Object.fromEntries(GODS.map((g) => [`frag_deus_${g.id}`, `Junte ${NEED.god} para despertar ${g.name}. ${crioText(g.id)} O deus deixa 1 a cada vitória e mais ${GOD_FRAGMENTS.first} na primeira.`])),
+  ...Object.fromEntries(GODS.map((g) => [`embriao_${g.id}`, `Saiu do jogo: virou de novo os fragmentos de ${g.name}.`])),
 });
 
 const FRAGMENTS = Object.freeze([...AMULET_FRAGMENTS, ...CHARACTER_FRAGMENTS, ...GOD_FRAGMENTS_ITEMS]);
 
 module.exports = {
+  PLAYABLE, OLD_CAPSULE_NEED,
   NEED, ELITE_CHANCE, GOD_FRAGMENTS, AMULETS, CHARACTERS, GODS, RECIPES, DESCRIPTIONS, FRAGMENTS, domainAdds,
   ITEMS: Object.freeze([...AMULET_ITEMS, ...FRAGMENTS, ...CHARACTER_EMBRYOS, ...GOD_EMBRYOS]),
 };

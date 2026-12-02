@@ -402,6 +402,36 @@ class MeuMundoGearStorage {
     return r.rows[0] ? Number(r.rows[0].version) : null;
   }
 
+  // ── 02/12/2026: LOJA DE FRAGMENTOS do Laboratório (mig 476) ──
+  /** Quantidade de cada item pedido ({ item: qty }; quem não tem fica fora). */
+  static async qtyMap(c, idUser, itemIds) {
+    if (!itemIds.length) return {};
+    const r = await c.query(`SELECT item_id, qty FROM tb_mm_gear WHERE id_user = $1 AND item_id = ANY($2::text[])`, [idUser, itemIds]);
+    return Object.fromEntries(r.rows.map((x) => [x.item_id, Number(x.qty) || 0]));
+  }
+
+  /** Fragmentos comprados hoje (dia de Brasília de `now`), por espécie: { species: qty }. */
+  static async fragmentBuysToday(c, idUser, now) {
+    const r = await c.query(
+      `SELECT species, SUM(qty)::int AS qty FROM tb_mm_fragment_buy
+        WHERE id_user = $1 AND day = (to_timestamp($2 / 1000.0) AT TIME ZONE 'America/Sao_Paulo')::date
+        GROUP BY species`,
+      [idUser, now]
+    );
+    return Object.fromEntries(r.rows.map((x) => [x.species, Number(x.qty) || 0]));
+  }
+
+  /** Grava a compra; null = a chave já foi usada (reenvio). */
+  static async insertFragmentBuy(c, idUser, { species, item, qty, price, key, now }) {
+    const r = await c.query(
+      `INSERT INTO tb_mm_fragment_buy (id_user, species, item_id, qty, price, day, key)
+       VALUES ($1, $2, $3, $4, $5, (to_timestamp($6 / 1000.0) AT TIME ZONE 'America/Sao_Paulo')::date, $7)
+       ON CONFLICT (id_user, key) DO NOTHING RETURNING id_buy`,
+      [idUser, species, item, qty, price, now, key]
+    );
+    return r.rows[0] ? Number(r.rows[0].id_buy) : null;
+  }
+
   static async lockItem(c, idUser, itemId) {
     const r = await c.query(`SELECT qty, level, refine_failures, version FROM tb_mm_gear WHERE id_user = $1 AND item_id = $2 FOR UPDATE`, [idUser, itemId]);
     const x = r.rows[0];

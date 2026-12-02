@@ -532,14 +532,13 @@ function arsenal() {
   };
 }
 
-// B12 — LABORATÓRIO DE CRIOGENIA (pedido do Alex, 08/11): à esquerda as cápsulas de gelo
-// e o console da cápsula dos personagens (a tela da cápsula, agora "congelada");
-// no fundo o balcão da criogenista (conversa); à direita o tanque dos embriões (comprar)
-// e o acelerador (leva o embrião aos 15 anos, a idade de jovem).
+// B12 — LABORATÓRIO DE CRIOGENIA (pedido do Alex, 08/11; refeito em 02/12/2026): à esquerda as
+// cápsulas de gelo e o console do FREEZER (congelar/descongelar); no fundo o balcão da criogenista
+// (conversa); à direita o tanque de fragmentos ("Usar fragmentos") e a máquina da MISTURA.
 function criolab() {
   return {
     level: 0,
-    version: "centro-criolab-v1",
+    version: "centro-criolab-v2",
     name: "Laboratório de Criogenia",
     theme: "criolab",
     door: D(0, 0, 2.2),
@@ -552,8 +551,8 @@ function criolab() {
         ["cryo_pod", -6.3, 8.0, -90],
         ["cryo_console", -4.0, 11.4, 0],
         ["lab_counter", 0, 9.6, 0],
-        ["embryo_tank", 6.3, 3.6, 90],
-        ["accelerator", 5.95, 7.6, 90],
+        ["frag_tank", 6.3, 3.6, 90],
+        ["mix_station", 5.95, 7.6, 90],
         ["cryo_pod", 4.2, 11.75, 0],
         ["lamp", -3.8, 0.65, 0],
         ["lamp", 3.8, 0.65, 0],

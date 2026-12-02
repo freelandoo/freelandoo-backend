@@ -26,10 +26,10 @@ test("a regra se valida: pesos somam 1000, ids existem e são fragmentos, cápsu
   assert.strictEqual(byId("faisca_eter").sell, 0);
 });
 
-test("só os 12 jogáveis: guardiões que não são espécie ficam fora", () => {
+test("só os jogáveis com versão jovem (02/12/2026): guardiões, Cavaleiro, Golem e Brutamontes ficam fora", () => {
   const ids = G.CHARACTERS.map((c) => c.id).sort();
-  assert.deepStrictEqual(ids, ["aeryn", "brutamontes", "cavaleiro", "ciborgue", "garras", "golem", "iris", "kragor", "maru", "noctis", "varkos", "zephyra"]);
-  for (const out of ["selene", "carta", "ondina", "esteira", "arco", "portaestandarte"]) assert.ok(!G.CHARACTER_BY_ID.has(out));
+  assert.deepStrictEqual(ids, ["aeryn", "ciborgue", "garras", "iris", "kragor", "maru", "noctis", "varkos", "zephyra"]);
+  for (const out of ["selene", "carta", "ondina", "esteira", "arco", "portaestandarte", "cavaleiro", "golem", "brutamontes"]) assert.ok(!G.CHARACTER_BY_ID.has(out));
 });
 
 test("quantidade = 1/10 da peça", () => {
@@ -122,7 +122,8 @@ test("Personagens: faixas comum/raro dão especial, épico dá deus", () => {
 test("alvo: obrigatório nos Personagens, opcional nas Proteções, proibido nas Armas", () => {
   assert.strictEqual(G.normalizeTarget("characters", null), undefined);
   assert.strictEqual(G.normalizeTarget("characters", "selene"), undefined);
-  assert.strictEqual(G.normalizeTarget("characters", "golem"), "golem");
+  assert.strictEqual(G.normalizeTarget("characters", "garras"), "garras");
+  assert.strictEqual(G.normalizeTarget("characters", "golem"), undefined); // 02/12/2026: sem versão jovem não é jogável
   assert.strictEqual(G.normalizeTarget("protections", ""), null);
   assert.strictEqual(G.normalizeTarget("protections", "nao_existe"), undefined);
   assert.strictEqual(G.normalizeTarget("weapons", "x"), undefined);
@@ -148,10 +149,13 @@ test("Faísca: Domínios 7–10 e Loja de troca pagam; ninguém vende por Gold/E
   assert.ok(offers.every((o) => o.token.startsWith("ficha_")));
 });
 
-test("Cápsula: o texto diz 'use no Laboratório' só para os 12 do banner (os outros ficam guardados)", () => {
+test("fragmento de personagem: o texto manda despertar no Laboratório só para os jogáveis do banner (02/12/2026)", () => {
   const Bestiary = require("../../src/utils/mmItems/catalog/bestiary");
-  for (const c of [...Bestiary.CHARACTERS, ...Bestiary.GODS]) {
-    const txt = Bestiary.DESCRIPTIONS[`embriao_${c.id}`];
-    assert.strictEqual(txt.includes("Use no Laboratório"), G.CHARACTER_BY_ID.has(c.id), c.id);
+  for (const c of Bestiary.CHARACTERS) {
+    const txt = Bestiary.DESCRIPTIONS[`frag_personagem_${c.id}`];
+    assert.strictEqual(txt.includes("Usar fragmentos"), G.CHARACTER_BY_ID.has(c.id), c.id);
   }
+  for (const g of Bestiary.GODS) assert.strictEqual(Bestiary.DESCRIPTIONS[`frag_deus_${g.id}`].includes("Usar fragmentos"), G.CHARACTER_BY_ID.has(g.id), g.id);
+  // sem Cápsula no banner
+  for (const c of G.CHARACTERS) assert.strictEqual(c.capsule, undefined, c.id);
 });

@@ -31,7 +31,7 @@ function validateCatalog({ items, recipes = [], loot = {}, sets = [], sources = 
     if (it.tier !== budget.TIER[it.rarity]) errors.push(`${it.id}: tier ${it.tier} não bate com ${it.rarity}`);
     if (typeof it.name !== "string" || !it.name) errors.push(`${it.id}: sem nome`);
     // weapon-v1: fragmento de CLASSE aponta a classe (`rank`), não um item
-    if (it.category === "fragment" && !(it.fragment && (it.fragment.of || RANKS.includes(it.fragment.rank)) && it.fragment.need > 0)) errors.push(`${it.id}: fragmento sem alvo`);
+    if (it.category === "fragment" && !(it.fragment && (it.fragment.of || it.fragment.character || RANKS.includes(it.fragment.rank)) && it.fragment.need > 0)) errors.push(`${it.id}: fragmento sem alvo`);
     if (it.keys != null) {
       const ok = budget.slotKeys(it.slot);
       if (!Array.isArray(it.keys) || it.keys.length !== 2 || new Set(it.keys).size !== 2 || !it.keys.every((k) => ok.includes(k))) errors.push(`${it.id}: keys ${JSON.stringify(it.keys)} não são duas chaves do slot ${it.slot}`);

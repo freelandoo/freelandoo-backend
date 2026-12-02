@@ -814,7 +814,7 @@ MeuMundoGearService.deliver = async (c, idUser, drops, ctx) => {
     // classe de raridade (E…Divina) na linha do recibo: a tela mostra a letra
     const line = { ...d, ...(it ? { rank: it.rank } : {}), qty: got, overflowCoins: over > 0 ? over * (it?.sell || 0) : 0 };
     // E3: fragmento mostra o progresso até o item ("42/60") no recibo
-    if (it && it.category === "fragment" && it.fragment) line.progress = { ...(it.fragment.of ? { of: it.fragment.of } : { rank: it.fragment.rank }), have: (await GearStore.lockItem(c, idUser, it.id))?.qty || 0, need: it.fragment.need };
+    if (it && it.category === "fragment" && it.fragment) line.progress = { ...(it.fragment.of ? { of: it.fragment.of } : it.fragment.character ? { character: it.fragment.character } : { rank: it.fragment.rank }), have: (await GearStore.lockItem(c, idUser, it.id))?.qty || 0, need: it.fragment.need };
     out.push(line);
   }
   return out;

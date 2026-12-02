@@ -178,9 +178,15 @@ test("mistura do laboratório (09/11): resultado fixo — o primeiro passa 20% d
   assert.deepEqual(C.mixSpecies("raposa", "raposa"), ["raposa"]);
   assert.equal(C.mixCount(0, 0), 1);
   assert.equal(C.mixCount(2, 1), 3);
-  assert.equal(C.genePrice("aurion"), C.MIX.GENE_PRICE.god);
-  assert.equal(C.genePrice("raposa"), 5000);
-  assert.equal(C.genePrice("lobo"), null);
+  // 02/12/2026: genética, embrião e acelerador saíram do jogo; os fragmentos despertam (especial 200, deus 250)
+  for (const k of ["genePrice", "MIX", "LAB", "embryoPrice", "canAccelerate", "accelerated"]) assert.equal(C[k], undefined, k);
+  assert.equal(C.fragmentNeed("ciborgue"), 200);
+  assert.equal(C.fragmentNeed("noctis"), 250);
+  assert.equal(C.fragmentNeed("raposa"), null);
+  assert.equal(C.fragmentNeed("lobo"), null);
+  const g = C.arrivalGrowth({ stage: "baby", from: 0 }, 10 * 864e5 + C.GROW.YOUNG_DAYS * 864e5);
+  assert.equal(g.stage, "young");
+  assert.equal(C.activeDays(g, 10 * 864e5 + C.GROW.YOUNG_DAYS * 864e5), C.GROW.YOUNG_DAYS);
   // sem sorteio na regra
   for (const k of ["mixOdds", "mixPick", "mixTemper"]) assert.equal(C[k], undefined);
 });

@@ -169,8 +169,8 @@ const FAKE = "00000000-0000-4000-8000-0000000000aa";
     if (ch) {
       r = await call("POST", `/meu-mundo/admin/characters/${ch.id_character}/use`, { token: tB });
       check("B não acorda o personagem da A (404)", r.status === 404, `${r.status} ${JSON.stringify(r.body).slice(0, 120)}`);
-      r = await call("POST", `/meu-mundo/admin/characters/${ch.id_character}/accelerate`, { token: tB });
-      check("B não acelera o personagem da A", r.status === 404 || r.status === 403, `${r.status} ${JSON.stringify(r.body).slice(0, 120)}`);
+      r = await call("POST", "/meu-mundo/admin/characters/fuse", { token: tB, body: { a: ch.id_character, b: "00000000-0000-4000-8000-000000000000", species: "raposa" } });
+      check("B não mistura o personagem da A (404)", r.status === 404, `${r.status} ${JSON.stringify(r.body).slice(0, 120)}`);
       const still = (await pool.query(`SELECT id_user FROM tb_mm_character WHERE id_character = $1`, [ch.id_character])).rows[0];
       check("o personagem segue da A", still && still.id_user === A.id_user);
     }

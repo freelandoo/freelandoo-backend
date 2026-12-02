@@ -54,9 +54,9 @@ test("E12 + weapon-v1: comum 1 + ⌊s/3⌋, raro 5% + 3%·s, pó da faixa do Dom
     assert.deepEqual([boss[fragHigh].min, boss[fragHigh].max], [3, 5]);
     const first = Items.lootExpectation(`domain:${d}:10`, { win: true, first: true });
     assert.deepEqual([first[fragHigh].min, first[fragHigh].max], [13, 15]);
-    // S14 (A1 respondida pelo Alex em 2026-11-12): fragmento do deus só no setor 10 — 1 por vitória, +5 na primeira
+    // S14 (A1 respondida pelo Alex em 2026-11-12): fragmento do deus só no setor 10 — 1 por vitória, +5 na primeira; 250 completam (02/12/2026)
     const god = Items.GEAR_BY_ID.get(`frag_deus_${D.BOSS_BY_DOMAIN[d]}`);
-    assert.ok(god && god.fragment.need === 100 && god.fragment.of === `embriao_${D.BOSS_BY_DOMAIN[d]}`, d);
+    assert.ok(god && god.fragment.need === 250 && god.fragment.character === D.BOSS_BY_DOMAIN[d], d);
     for (let s = 1; s <= 10; s++) {
       const t = Items.LOOT_TABLES[`domain:${d}:${s}`];
       for (const x of [...t.sure, ...t.chance, ...(t.first || [])]) if (x.id.startsWith("frag_deus")) assert.equal(s, 10, x.id);
@@ -72,7 +72,7 @@ test("E12 + weapon-v1: comum 1 + ⌊s/3⌋, raro 5% + 3%·s, pó da faixa do Dom
     const amu = Items.GEAR_BY_ID.get(`amuleto_${d}`);
     assert.ok(amu && amu.slot === "amulet" && amu.rarity === "epic" && amu.keys.length === 2, d);
     assert.equal(Items.GEAR_BY_ID.get(acc).fragment.need, 40);
-    // S14: guardião do setor 9 dá 1 fragmento de personagem por vitória (100 fazem o embrião)
+    // S14: guardião do setor 9 dá 1 fragmento de personagem por vitória (200 despertam o personagem no Laboratório, 02/12/2026)
     const g9 = Object.keys(Items.lootExpectation(`domain:${d}:9`, { win: true })).filter((k) => k.startsWith("frag_personagem_"));
     assert.equal(g9.length, 1, d);
     assert.equal(Items.lootExpectation(`domain:${d}:9`, { win: true })[g9[0]].min, 1);
@@ -84,11 +84,13 @@ test("E12 + weapon-v1: comum 1 + ⌊s/3⌋, raro 5% + 3%·s, pó da faixa do Dom
       assert.ok(e && e.expected === 0.25 && e.min === 0 && e.max === 1, `${d} ${s}`);
     }
   assert.ok(Items.lootExpectation("domain:vulcao:9", { win: true }).frag_personagem_brutamontes.min === 1, "Brutamontes é o guardião do Vulcão");
-  // o embrião ainda não tem uso (Criogenia é a fatia seguinte) e vem da receita de fragmento
+  // 02/12/2026: a Cápsula saiu do jogo — sem receita; o fragmento aponta a espécie e pede 200 (personagem)
   for (const id of ["embriao_selene", "embriao_noctis"]) {
-    assert.equal(Items.GEAR_BY_ID.get(id).use, null, id);
-    assert.ok(Gear.RECIPES.some((r) => r.kind === "fragment" && r.out === id), id);
+    assert.ok(Items.GEAR_BY_ID.get(id).retired, id);
+    assert.ok(!Gear.RECIPES.some((r) => r.out === id), id);
   }
+  assert.equal(Items.GEAR_BY_ID.get("frag_personagem_selene").fragment.need, 200);
+  assert.equal(Items.GEAR_BY_ID.get("frag_personagem_selene").fragment.character, "selene");
   // weapon-v1: projeto de conjunto saiu (a primeira vitória do 7 dá 10 fragmentos de classe)
   for (const set of Items.LINES.FRAGMENT_SETS) assert.equal(Items.lootExpectation(`domain:${set.domain}:7`, { win: true, first: true })[`projeto_${set.id}`], undefined);
 });

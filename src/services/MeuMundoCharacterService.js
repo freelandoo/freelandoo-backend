@@ -7,7 +7,9 @@
 // público por link. A regra das espécies, da altura e da fusão é a GERADA do front
 // (utils/meuMundoCharacters.js). Sem cápsula sorteada paga (loot box é proibida para
 // menores — ECA Digital, Lei 15.211/2025): personagem novo vem de fusão, prêmio (B9),
-// mercado (B4) ou da conversão da mig 340, sempre por tb_mm_character_grant.
+// mercado (B4), FRAGMENTOS (02/12/2026: "Usar fragmentos" no Laboratório) ou da conversão da
+// mig 340, sempre por tb_mm_character_grant. Embrião, genética, acelerador e o item Cápsula
+// saíram do jogo em 02/12/2026 (pedido do Alex).
 //
 // Tudo que mexe na vida passa pelo núcleo MeuMundoLifeService.withLife (mesma transação,
 // mesmo lock da pessoa): trocar = congelar o ativo e descongelar outro.
@@ -39,14 +41,13 @@ const ERRORS = {
   badSpecies: ["Espécie inválida", 400],
   admin: ["Só para administrador", 403],
   coins: ["Moedas insuficientes", 402],
-  accel: ["Ele já tem 15 anos ou mais", 409],
   key: ["Pedido inválido", 400],
   gone: ["Esse personagem não está vivo nem na cápsula", 409],
-  gene: ["Genética não encontrada", 404],
-  geneFull: ["O congelador de genéticas está cheio", 409],
-  capsuleItem: ["Essa Cápsula não existe", 400],
-  capsuleSoon: ["Essa Cápsula ainda não vira personagem: fica guardada", 409],
-  noCapsule: ["Você não tem essa Cápsula", 409],
+  fragShop: ["Esse personagem não tem fragmento à venda", 400],
+  fragQty: ["Quantidade inválida", 400],
+  fragDaily: ["Você já comprou o máximo de fragmentos dele hoje", 409],
+  notPlayable: ["Esse personagem ainda não pode ser despertado", 409],
+  fragments: ["Fragmentos insuficientes", 409],
 };
 const fail = (code) => {
   const [error, statusCode] = ERRORS[code] || ["Não foi possível", 400];
@@ -61,8 +62,6 @@ const newSeed = () => crypto.randomInt(1, 2 ** 31 - 1);
 const ms = (v) => (v == null ? null : new Date(v).getTime());
 const iso = (v) => (v == null ? null : new Date(v).toISOString());
 const r2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
-/** Quantas genéticas a pessoa guarda sem usar. */
-const GENE_SLOTS = 10;
 
 /** A alma com o temperamento trocado e os gostos que vêm com ele (o psicopata gosta de lutar…). */
 function withTemper(soul, temper) {
@@ -156,6 +155,8 @@ async function claimGrants(c, idUser, now, avoid = null) {
     }
     const n = Life.birth(newSeed(), now);
     n.status = "capsule";
+    // 02/12/2026 (Alex): todo personagem que chega na cápsula já tem 15 anos (jovem completo)
+    n.growth = Chars.arrivalGrowth(n.growth, now);
     n.soul = Soul.bornSoul(n.seed, avoid);
     const origin = ORIGIN_OF_SOURCE[g.source] || "gift";
     const row = await LS.insert(c, idUser, await LS.nextGeneration(c, idUser), n, {
@@ -171,6 +172,72 @@ async function claimGrants(c, idUser, now, avoid = null) {
     created.push(row.id_character);
   }
   return created;
+}
+
+// ── 02/12/2026 (Alex): FRAGMENTOS no Laboratório da Dra. Nívea ──
+// "Usar fragmentos" desperta os jogáveis (PLAYABLE do bestiário): especial `frag_personagem_<id>`
+// (Chars.FRAGMENT_NEED.special = 200) e deus `frag_deus_<id>` (250). A loja vende esses mesmos
+// fragmentos (preço e teto diário em Chars.FRAGMENT_SHOP); o que a pessoa já tem vem da mochila.
+const Bestiary = () => require("../utils/mmItems/catalog/bestiary");
+function fragmentOffer(species) {
+  const d = Chars.speciesById(species);
+  const need = Chars.fragmentNeed(species);
+  if (!d || need == null || !Bestiary().PLAYABLE.has(species)) return null;
+  return { species, kind: d.kind, item: d.kind === "god" ? `frag_deus_${species}` : `frag_personagem_${species}`, need };
+}
+async function fragmentShop(c, idUser, now, free) {
+  const GearStore = require("../storages/MeuMundoGearStorage");
+  const offers = [...Bestiary().PLAYABLE].map(fragmentOffer).filter(Boolean);
+  const have = await GearStore.qtyMap(c, idUser, offers.map((o) => o.item));
+  const today = await GearStore.fragmentBuysToday(c, idUser, now);
+  return offers.map((o) => ({
+    ...o,
+    have: have[o.item] || 0,
+    price: free ? 0 : Chars.fragmentPrice(o.species),
+    left: Math.max(0, Chars.FRAGMENT_SHOP.DAILY - (today[o.species] || 0)),
+  }));
+}
+
+/**
+ * O FREEZER: o ativo vai para a cápsula, congelado. Grava já — o índice único de "um vivo por
+ * pessoa" precisa dele fora antes de outro sair andando. Morto: só marca a morte como vista.
+ * Devolve o erro (internado/preso não congela) ou null.
+ */
+async function freezeActive(c, s, ctx, by) {
+  if (s.status === "alive") {
+    if (s.activity.kind === "hospital" || s.activity.kind === "jail") return fail("busy");
+    Life.freeze(s, ctx.now);
+    s.status = "capsule";
+    await LS.save(c, ctx.row.id_character, s);
+    await LS.markFrozen(c, ctx.row.id_character, ctx.now);
+    ctx.events.push({ at: ctx.now, kind: "capsule_in", data: { by } });
+  } else if (s.status === "dead") {
+    await LS.markDeathSeen(c, ctx.row.id_character);
+  }
+  return null;
+}
+
+/**
+ * Descongela `target` (linha da cápsula, travada) e ele vira o ativo. 25/11 (Alex): pegou outro =
+ * outra personalidade — quem nunca saiu da cápsula e veio com a MESMA de `before` (quem a pessoa
+ * jogava) é sorteado de novo sem ela; a certidão acompanha. Quem já foi jogado é ele mesmo.
+ */
+async function thawInto(c, ctx, target, before) {
+  const ts = rowToState(target);
+  const neverPlayed = !!target.frozen_at && !!target.born_at && ms(target.frozen_at) === ms(target.born_at);
+  if (neverPlayed && before && Soul.soulOf(ts).temper === before) {
+    const petName = ts.soul.petName || null;
+    ts.soul = { ...Soul.bornSoul(ts.seed, before), petName };
+    await LS.setBirthTemper(c, target.id_character, ts.soul.temper);
+  }
+  Soul.soulOf(ts);
+  const shift = Life.thaw(ts, ctx.now);
+  ts.status = "alive";
+  await LS.save(c, target.id_character, ts);
+  await LS.markThawed(c, target.id_character);
+  ctx.newRow = target;
+  ctx.newState = ts;
+  ctx.newEvents = [{ at: ctx.now, kind: "capsule_out", data: { frozenMs: shift } }];
 }
 
 class MeuMundoCharacterService {
@@ -192,41 +259,27 @@ class MeuMundoCharacterService {
       list.push(summary(row, st, k, ctx.now));
     }
     const used = list.filter((x) => x.status === "capsule").length;
-    // B12: o acelerador serve para quem ainda não chegou aos 15 anos (o congelado mede no instante em que parou)
-    for (const x of list) {
-      const row = rows.find((r) => r.id_character === x.id);
-      const st = row && row.id_character === activeId ? ctx.newState || s : row ? rowToState(row) : null;
-      x.canAccel = !!st && (x.status === "alive" || x.status === "capsule") && Chars.canAccelerate(st.growth, x.status === "alive" ? ctx.now : st.simAt);
-    }
     const free = await MeuMundoStorage.isAdmin(c, idUser);
     const lab = {
       free,
-      accelPrice: free ? 0 : Chars.LAB.ACCEL_PRICE,
-      accelYears: Chars.LAB.ACCEL_YEARS,
-      embryos: Chars.SPECIES.map((d) => ({ species: d.id, kind: d.kind, sex: d.sex, price: free ? 0 : Chars.embryoPrice(d.id) })),
-      // 09/11: genéticas à venda e a regra da mistura que a tela mostra
-      genes: Chars.SPECIES.map((d) => ({ species: d.id, kind: d.kind, sex: d.sex, price: free ? 0 : Chars.genePrice(d.id) })),
       inherit: Chars.FUSION.INHERIT,
-      geneSlots: GENE_SLOTS,
+      // 02/12/2026: os fragmentos dos jogáveis (Usar fragmentos + a loja)
+      fragments: await fragmentShop(c, idUser, ctx.now, free),
+      fragDaily: Chars.FRAGMENT_SHOP.DAILY,
+      fragBatch: Chars.FRAGMENT_SHOP.BATCH,
     };
-    // as genéticas guardadas (o temperamento delas sai da semente, como o de um personagem)
-    const genetics = (await LS.openGenetics(c, idUser)).map((g) => ({
-      id: g.id_genetics,
-      species: g.species,
-      sex: g.sex,
-      boughtAt: iso(g.created_at),
-    }));
     // quantas misturas tem a linha de cada um (certidão)
     for (const x of list) {
       const row = rows.find((r) => r.id_character === x.id);
       x.mixCount = Number(row && row.genetics && row.genetics.mix && row.genetics.mix.count) || 0;
     }
-    return { list, capsule: { used, slots: Chars.CAPSULE.SLOTS }, species: Chars.SPECIES_IDS, lab, genetics };
+    return { list, capsule: { used, slots: Chars.CAPSULE.SLOTS }, species: Chars.SPECIES_IDS, lab };
   }
 
   /**
-   * POST /characters/:id/use — troca: o ativo vai para a cápsula (congelado) e este sai
-   * dela (descongela de onde parou). Com o ativo morto, só tira o outro da cápsula.
+   * POST /characters/:id/use — DESCONGELAR (o freezer do Laboratório e a cápsula do Status): o ativo
+   * vai para a cápsula (congelado) e este sai dela (descongela de onde parou). Com o ativo morto, só
+   * tira o outro da cápsula.
    */
   static async use(idUser, rawId) {
     if (!UUID.test(String(rawId || ""))) return fail("notFound");
@@ -235,65 +288,35 @@ class MeuMundoCharacterService {
       const target = await LS.lockCharacter(c, idUser, rawId);
       if (!target) return fail("notFound");
       if (target.status !== "capsule") return fail("notCapsule");
-      // 25/11 (Alex): pegou outro = outra personalidade. Quem ainda nunca saiu da cápsula (nasceu
-      // congelado e nunca foi jogado) e veio com a MESMA de quem está jogando agora é sorteado de
-      // novo sem ela; a certidão acompanha. Quem já foi jogado é ele mesmo (não muda).
       const before = Soul.soulOf(s).temper;
-      if (s.status === "alive") {
-        if (s.activity.kind === "hospital" || s.activity.kind === "jail") return fail("busy");
-        Life.freeze(s, ctx.now);
-        s.status = "capsule";
-        // grava já: o índice único de "um vivo por pessoa" precisa do antigo fora antes
-        await LS.save(c, ctx.row.id_character, s);
-        await LS.markFrozen(c, ctx.row.id_character, ctx.now);
-        ctx.events.push({ at: ctx.now, kind: "capsule_in", data: { by: "swap" } });
-      } else if (s.status === "dead") {
-        await LS.markDeathSeen(c, ctx.row.id_character);
-      }
-      const ts = rowToState(target);
-      const neverPlayed = !!target.frozen_at && !!target.born_at && ms(target.frozen_at) === ms(target.born_at);
-      if (neverPlayed && Soul.soulOf(ts).temper === before) {
-        const petName = ts.soul.petName || null;
-        ts.soul = { ...Soul.bornSoul(ts.seed, before), petName };
-        await LS.setBirthTemper(c, target.id_character, ts.soul.temper);
-      }
-      Soul.soulOf(ts);
-      const shift = Life.thaw(ts, ctx.now);
-      ts.status = "alive";
-      await LS.save(c, target.id_character, ts);
-      await LS.markThawed(c, target.id_character);
-      ctx.newRow = target;
-      ctx.newState = ts;
-      ctx.newEvents = [{ at: ctx.now, kind: "capsule_out", data: { frozenMs: shift } }];
+      const frozen = await freezeActive(c, s, ctx, "swap");
+      if (frozen) return frozen;
+      await thawInto(c, ctx, target, before);
       return { swapped: { from: ctx.row.id_character, to: target.id_character } };
     }).then((out) => (out && !out.error ? MeuMundoCharacterService.withList(idUser, out) : out));
   }
 
   /**
-   * POST /characters/fuse { a, b|gene, species } — a MISTURA do Laboratório de Criogenia
-   * (pedido do Alex, 09/11; regra MIX em characters/rules.ts). `a` é o PRIMEIRO, um
-   * personagem adulto (o ativo ou da cápsula); o outro é outro adulto (`b`) ou uma GENÉTICA
-   * comprada (`gene`). RESULTADO FIXO, sem sorteio: o filho tem a personalidade do primeiro
-   * e 20% de cada atributo dele; a espécie é a que a pessoa escolheu entre as dos dois.
-   * Os dois somem (personagens viram histórico 'fused'; a genética fica usada).
-   * O ativo, se for um dos pais, congela na mistura e o filho sai andando; senão o filho
-   * nasce na cápsula. Tudo vai para a certidão (genetics.mix).
+   * POST /characters/fuse { a, b, species } — a MISTURA do Laboratório de Criogenia (pedido do
+   * Alex, 09/11; refeita em 02/12/2026; regra em characters/rules.ts). `a` é o PRIMEIRO e `b` o
+   * segundo, dois personagens adultos da pessoa (o ativo ou do freezer). RESULTADO FIXO, sem
+   * sorteio: o filho tem a personalidade do primeiro e 20% de cada atributo dele; a espécie é a
+   * que a pessoa escolheu entre as dos dois. Os dois somem (histórico 'fused'). O filho SEMPRE
+   * sai andando, com 15 anos (arrivalGrowth): o ativo que não for um dos pais vai para o freezer
+   * (02/12/2026: "não pode sair sem personagem"). Tudo vai para a certidão (genetics.mix).
    */
   static async fuse(idUser, body = {}) {
     const a = String(body.a || "");
-    const b = body.b ? String(body.b) : "";
-    const gene = body.gene ? String(body.gene) : "";
+    const b = String(body.b || "");
     if (!UUID.test(a)) return fail("notFound");
-    if (Boolean(b) === Boolean(gene)) return fail("pair");
-    if (b && a === b) return fail("pair");
-    if (b && !UUID.test(b)) return fail("notFound");
-    if (gene && !UUID.test(gene)) return fail("gene");
+    if (!b || a === b) return fail("pair");
+    if (!UUID.test(b)) return fail("notFound");
     return LifeService().withLife(idUser, async (s, ctx) => {
       const c = ctx.client;
       const k = await clanOf(c, idUser);
       const activeId = ctx.row.id_character;
       const parents = [];
-      for (const id of b ? [a, b] : [a]) {
+      for (const id of [a, b]) {
         const row = id === activeId ? ctx.row : await LS.lockCharacter(c, idUser, id);
         if (!row) return fail("notFound");
         const st = id === activeId ? s : rowToState(row);
@@ -318,24 +341,6 @@ class MeuMundoCharacterService {
           active: id === activeId,
         });
       }
-      if (gene) {
-        const g = await LS.lockGenetics(c, idUser, gene);
-        if (!g || !Chars.speciesById(g.species)) return fail("gene");
-        const born = Life.birth(g.seed, 0);
-        parents.push({
-          kind: "genetics",
-          gene: g,
-          species: g.species,
-          sex: Chars.speciesSex(g.species, g.sex),
-          peaks: {},
-          temper: Soul.bornSoul(g.seed).temper,
-          personality: born.personality,
-          seed: g.seed,
-          lineage: 0,
-          count: 0,
-          active: false,
-        });
-      }
       const [A, B] = parents;
 
       // a espécie: a que a pessoa escolheu entre as dos dois (sem sorteio)
@@ -353,8 +358,14 @@ class MeuMundoCharacterService {
       Life.applyInheritance(child, inherit);
       child.soul = withTemper(Soul.bornSoul(seed), A.temper);
       Soul.soulOf(child);
+      // 02/12/2026: chega com 15 anos (o acelerador saiu do jogo) e sai andando
+      child.growth = Chars.arrivalGrowth(child.growth, ctx.now);
       const activeParent = parents.some((p) => p.active);
-      child.status = activeParent ? "alive" : "capsule";
+      child.status = "alive";
+      if (!activeParent) {
+        const frozen = await freezeActive(c, s, ctx, "fusion");
+        if (frozen) return frozen;
+      }
 
       // Os pais saem (antes do filho entrar: um vivo por pessoa)
       for (const p of parents) {
@@ -363,20 +374,17 @@ class MeuMundoCharacterService {
         if (p.active) Life.freeze(p.st, ctx.now);
         await LS.save(c, p.row.id_character, p.st);
       }
-      const brief = (p) =>
-        p.kind === "genetics"
-          ? { kind: "genetics", species: p.species, sex: p.sex, temper: p.temper }
-          : {
-              kind: "character",
-              serial: Number(p.row.serial),
-              serialText: Chars.serialText(p.row.serial),
-              certCode: p.row.cert_code,
-              species: p.species,
-              sex: p.sex,
-              power: p.power,
-              temper: p.temper,
-              name: (p.st.soul && p.st.soul.petName) || null,
-            };
+      const brief = (p) => ({
+        kind: "character",
+        serial: Number(p.row.serial),
+        serialText: Chars.serialText(p.row.serial),
+        certCode: p.row.cert_code,
+        species: p.species,
+        sex: p.sex,
+        power: p.power,
+        temper: p.temper,
+        name: (p.st.soul && p.st.soul.petName) || null,
+      });
       const mix = {
         count: Chars.mixCount(A.count, B.count),
         a: brief(A),
@@ -390,29 +398,20 @@ class MeuMundoCharacterService {
         species,
         sex,
         lineageGen: Math.max(A.lineage, B.lineage) + 1,
-        parentA: A.kind === "character" ? A.row.id_character : null,
-        parentB: B.kind === "character" ? B.row.id_character : null,
+        parentA: A.row.id_character,
+        parentB: B.row.id_character,
         origin: "fusion",
         genetics: geneticsOf(child, { inherited: inherit, mix }, species),
       });
       for (const p of parents) {
-        if (p.kind === "genetics") {
-          await LS.useGenetics(c, p.gene.id_genetics, row.id_character, ctx.now);
-          continue;
-        }
         await LS.markFused(c, p.row.id_character, row.id_character, ctx.now);
         if (!p.active) await LS.insertEvents(c, p.row.id_character, [{ at: ctx.now, kind: "fused", data: { into: row.id_character } }]);
       }
       const bornEv = { at: ctx.now, kind: "born", data: { origin: "fusion", species, inherited: inherit } };
-      if (activeParent) {
-        ctx.events.push({ at: ctx.now, kind: "fused", data: { into: row.id_character } });
-        ctx.newRow = row;
-        ctx.newState = child;
-        ctx.newEvents = [bornEv];
-      } else {
-        await LS.insertEvents(c, row.id_character, [bornEv]);
-        await PowerService().refresh(c, idUser, row.id_character, child);
-      }
+      if (activeParent) ctx.events.push({ at: ctx.now, kind: "fused", data: { into: row.id_character } });
+      ctx.newRow = row;
+      ctx.newState = child;
+      ctx.newEvents = [bornEv];
       return {
         fused: {
           child: row.id_character,
@@ -421,33 +420,9 @@ class MeuMundoCharacterService {
           sex,
           inherited: inherit,
           temper: A.temper || null,
-          active: activeParent,
+          active: true,
         },
       };
-    }).then((out) => (out && !out.error ? MeuMundoCharacterService.withList(idUser, out) : out));
-  }
-
-  /**
-   * POST /characters/genetics { species, sex?, key } — compra a GENÉTICA de uma espécie no
-   * laboratório (fica guardada até a mistura; GENE_SLOTS no máximo). Paga em Esmeralda;
-   * admin não paga; `key` é a chave do pedido (reenvio não compra duas vezes).
-   */
-  static async buyGenetics(idUser, body = {}) {
-    const species = String(body.species || "");
-    if (!Chars.speciesById(species)) return fail("badSpecies");
-    if (body.sex != null && body.sex !== "m" && body.sex !== "f") return fail("sex");
-    const key = String(body.key || "");
-    if (!KEY_RE.test(key)) return fail("key");
-    return LifeService().withLife(idUser, async (s, ctx) => {
-      const c = ctx.client;
-      const price = (await MeuMundoStorage.isAdmin(c, idUser)) ? 0 : Chars.genePrice(species);
-      const row = await LS.addGenetics(c, idUser, { species, sex: Chars.speciesSex(species, body.sex), seed: newSeed(), ref: key, price });
-      if (!row) return { gene: null, repeat: true };
-      if ((await LS.openGenetics(c, idUser)).length > GENE_SLOTS) return fail("geneFull");
-      if (ctx.coins < price) return fail("coins");
-      ctx.coins -= price;
-      ctx.what = `genetics:${species}`;
-      return { gene: row.id_genetics, paid: price };
     }).then((out) => (out && !out.error ? MeuMundoCharacterService.withList(idUser, out) : out));
   }
 
@@ -458,6 +433,7 @@ class MeuMundoCharacterService {
   static async testGrant(idUser, body = {}) {
     const species = String(body.species || "");
     if (!Chars.speciesById(species)) return fail("badSpecies");
+    if (!Chars.playableSpecies(species)) return fail("notPlayable"); // 02/12/2026: sem versão jovem não vira personagem
     if (body.sex != null && body.sex !== "m" && body.sex !== "f") return fail("sex");
     return LifeService().withLife(idUser, async (s, ctx) => {
       const c = ctx.client;
@@ -470,91 +446,67 @@ class MeuMundoCharacterService {
   }
 
   /**
-   * POST /characters/embryo { species, sex?, key } — B12: compra o EMBRIÃO no Laboratório
-   * de Criogenia. Nasce na cápsula (1,00 m, 0 dia de vida ativa) pelo grant de origem
-   * 'lab'; `key` é a chave do pedido (clique duplo ou reenvio não compram duas vezes).
-   * Paga em Esmeralda (ctx.coins); admin não paga.
+   * POST /characters/fragments { species, qty, key } — 02/12/2026: compra FRAGMENTOS de personagem na loja
+   * da Dra. Nívea. `qty` ∈ FRAGMENT_SHOP.BATCH; teto FRAGMENT_SHOP.DAILY por espécie por dia (Brasília),
+   * igual para admin (que não paga). A compra grava tb_mm_fragment_buy (chave única: reenvio não compra
+   * duas vezes) e o fragmento entra na mochila pelo livro de itens, tudo na transação do withLife.
    */
-  static async buyEmbryo(idUser, body = {}) {
-    const species = String(body.species || "");
-    if (!Chars.speciesById(species)) return fail("badSpecies");
-    if (body.sex != null && body.sex !== "m" && body.sex !== "f") return fail("sex");
+  static async buyFragments(idUser, body = {}) {
+    const o = fragmentOffer(String(body.species || ""));
+    if (!o || Chars.fragmentPrice(o.species) == null) return fail("fragShop");
+    const qty = Number(body.qty);
+    if (!Chars.FRAGMENT_SHOP.BATCH.includes(qty)) return fail("fragQty");
     const key = String(body.key || "");
     if (!KEY_RE.test(key)) return fail("key");
     return LifeService().withLife(idUser, async (s, ctx) => {
       const c = ctx.client;
-      const id = await LS.addGrant(c, idUser, { species, sex: Chars.speciesSex(species, body.sex), source: "lab", ref: key });
-      if (!id) return { granted: [], repeat: true };
-      if ((await LS.capsuleCount(c, idUser)) >= Chars.CAPSULE.SLOTS) return fail("full");
-      const price = (await MeuMundoStorage.isAdmin(c, idUser)) ? 0 : Chars.embryoPrice(species);
-      if (ctx.coins < price) return fail("coins");
-      ctx.coins -= price;
-      ctx.what = `embryo:${species}`;
-      const created = await claimGrants(c, idUser, ctx.now, Soul.soulOf(s).temper);
-      return { granted: created, paid: price };
-    }).then((out) => (out && !out.error ? MeuMundoCharacterService.withList(idUser, out) : out));
-  }
-
-  /**
-   * POST /characters/capsule { item: "embriao_<id>", key } — gacha-v1 (24/11/2026): USAR A CÁPSULA que a Forja
-   * fabrica com 100 fragmentos (personagem ou deus). Consome 1 Cápsula e o personagem nasce congelado na
-   * cápsula do Laboratório, como o embrião comprado (1,00 m, 0 dia de vida ativa). Cápsula cheia recusa ANTES de
-   * consumir (o withLife desfaz tudo). Espécie que ainda não é jogável (guardiões) recusa e a Cápsula fica.
-   * Repetido pode: é outro indivíduo da mesma espécie, sem poder novo. `key` = reenvio não gasta duas.
-   */
-  static async useCapsule(idUser, body = {}) {
-    const item = String(body.item || "");
-    const it = require("../utils/meuMundoGear").GEAR_BY_ID.get(item);
-    if (!it || !it.embryo) return fail("capsuleItem");
-    const species = it.embryo.of;
-    if (!Chars.speciesById(species)) return fail("capsuleSoon");
-    if (body.sex != null && body.sex !== "m" && body.sex !== "f") return fail("sex");
-    const key = String(body.key || "");
-    if (!KEY_RE.test(key)) return fail("key");
-    return LifeService().withLife(idUser, async (s, ctx) => {
-      const c = ctx.client;
-      const id = await LS.addGrant(c, idUser, { species, sex: Chars.speciesSex(species, body.sex), source: "prize", ref: `capsule:${key}` });
-      if (!id) return { granted: [], repeat: true };
-      if ((await LS.capsuleCount(c, idUser)) >= Chars.CAPSULE.SLOTS) return fail("full");
       const GearStore = require("../storages/MeuMundoGearStorage");
-      const have = (await GearStore.lockItem(c, idUser, item))?.qty || 0;
-      if (have < 1) return fail("noCapsule");
-      if ((await GearStore.addStack(c, idUser, item, -1)) == null) return fail("noCapsule");
-      ctx.what = `capsule:${species}`;
-      const created = await claimGrants(c, idUser, ctx.now, Soul.soulOf(s).temper);
-      return { granted: created, used: item, species };
+      const before = (await GearStore.fragmentBuysToday(c, idUser, ctx.now))[o.species] || 0;
+      const price = (await MeuMundoStorage.isAdmin(c, idUser)) ? 0 : Chars.fragmentPrice(o.species) * qty;
+      const id = await GearStore.insertFragmentBuy(c, idUser, { species: o.species, item: o.item, qty, price, key, now: ctx.now });
+      if (!id) return { bought: null, repeat: true };
+      if (before + qty > Chars.FRAGMENT_SHOP.DAILY) return fail("fragDaily");
+      if (ctx.coins < price) return fail("coins");
+      ctx.coins -= price;
+      ctx.what = `fragments:${o.species}`;
+      const have = await GearStore.addStack(c, idUser, o.item, qty);
+      if (have == null) return fail("fragQty");
+      return { bought: { species: o.species, item: o.item, qty, paid: price, have } };
     }).then((out) => (out && !out.error ? MeuMundoCharacterService.withList(idUser, out) : out));
   }
 
   /**
-   * POST /characters/:id/accelerate — B12: o ACELERADOR leva o personagem aos 15 anos
-   * (a fase de jovem completa: GROW.YOUNG_DAYS de vida ativa). Vale para o ativo e para
-   * quem está na cápsula; quem já passou dos 15 é recusado (não cobra duas vezes).
+   * POST /characters/summon { species, sex?, key } — 02/12/2026 (Alex): USAR FRAGMENTOS no Laboratório.
+   * Gasta Chars.fragmentNeed(species) fragmentos do jogável (especial 200, deus 250) e o personagem
+   * desperta com 15 anos e SAI ANDANDO: o ativo vai para o freezer (precisa de vaga; internado/preso
+   * não troca). Repetido pode (outro indivíduo da mesma espécie). `key` = reenvio não gasta duas vezes
+   * (o grant tem chave única). Tudo na transação do withLife: qualquer recusa desfaz tudo.
    */
-  static async accelerate(idUser, rawId) {
-    if (!UUID.test(String(rawId || ""))) return fail("notFound");
+  static async summon(idUser, body = {}) {
+    const o = fragmentOffer(String(body.species || ""));
+    if (!o) return fail("notPlayable");
+    if (body.sex != null && body.sex !== "m" && body.sex !== "f") return fail("sex");
+    const key = String(body.key || "");
+    if (!KEY_RE.test(key)) return fail("key");
     return LifeService().withLife(idUser, async (s, ctx) => {
       const c = ctx.client;
-      const active = rawId === ctx.row.id_character;
-      const row = active ? ctx.row : await LS.lockCharacter(c, idUser, rawId);
-      if (!row) return fail("notFound");
-      const st = active ? s : rowToState(row);
-      if (active ? s.status !== "alive" : row.status !== "capsule") return fail("gone");
-      const t = active ? ctx.now : st.simAt;
-      if (!Chars.canAccelerate(st.growth, t)) return fail("accel");
-      const price = (await MeuMundoStorage.isAdmin(c, idUser)) ? 0 : Chars.LAB.ACCEL_PRICE;
-      if (ctx.coins < price) return fail("coins");
-      ctx.coins -= price;
-      ctx.what = "accelerator";
-      const before = Chars.activeDays(st.growth, t);
-      st.growth = Chars.accelerated(st.growth, t);
-      const ev = { at: ctx.now, kind: "accelerated", data: { fromDays: before, years: Chars.LAB.ACCEL_YEARS } };
-      if (active) ctx.events.push(ev);
-      else {
-        await LS.save(c, row.id_character, st);
-        await LS.insertEvents(c, row.id_character, [ev]);
-      }
-      return { accelerated: { id: row.id_character, paid: price } };
+      const grant = await LS.addGrant(c, idUser, { species: o.species, sex: Chars.speciesSex(o.species, body.sex), source: "prize", ref: `summon:${key}` });
+      if (!grant) return { summoned: null, repeat: true };
+      if (s.status === "alive" && (await LS.capsuleCount(c, idUser)) >= Chars.CAPSULE.SLOTS) return fail("full");
+      const GearStore = require("../storages/MeuMundoGearStorage");
+      const have = (await GearStore.lockItem(c, idUser, o.item))?.qty || 0;
+      if (have < o.need) return fail("fragments");
+      if ((await GearStore.addStack(c, idUser, o.item, -o.need)) == null) return fail("fragments");
+      ctx.what = `summon:${o.species}`;
+      const before = Soul.soulOf(s).temper;
+      await claimGrants(c, idUser, ctx.now, before);
+      const idCharacter = await LS.grantCharacter(c, grant);
+      const target = idCharacter && (await LS.lockCharacter(c, idUser, idCharacter));
+      if (!target) return fail("notFound");
+      const frozen = await freezeActive(c, s, ctx, "summon");
+      if (frozen) return frozen;
+      await thawInto(c, ctx, target, before);
+      return { summoned: { id: target.id_character, species: o.species, used: o.need } };
     }).then((out) => (out && !out.error ? MeuMundoCharacterService.withList(idUser, out) : out));
   }
 

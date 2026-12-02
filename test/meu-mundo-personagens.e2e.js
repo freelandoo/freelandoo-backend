@@ -73,7 +73,8 @@ async function main() {
   check("skins viram personagens na cápsula (feminina fica de fora)", caps.length === 2 && caps.some((c) => c.species === "aurion") && caps.some((c) => c.species === "vampiro" && c.sex === "f"), JSON.stringify(caps.map((c) => [c.species, c.sex])));
   check("o hóspede de antes é o ativo", l0.characters.list[0].status === "alive" && l0.characters.list[0].species === "raposa");
   check("vagas: 2 de 5", l0.characters.capsule.used === 2 && l0.characters.capsule.slots === 5);
-  check("nasce com 1 m (deus 1,40 m)", caps.every((c) => c.height === (c.species === "aurion" ? 1.4 : 1)), JSON.stringify(caps.map((c) => c.height)));
+  // 02/12/2026 (Alex): todo personagem chega na cápsula com 15 anos (jovem completo)
+  check("chega na cápsula com 15 anos (30 dias de vida)", caps.every((c) => c.activeDays === 30 && !("canAccel" in c) && c.height > 1.4), JSON.stringify(caps.map((c) => [c.activeDays, c.height])));
   check("número de série e código do certificado", caps.every((c) => /^MM-\d{6}$/.test(c.serialText) && /^[0-9a-f]{12}$/.test(c.certCode)));
 
   // ── trocar: o ativo congela, o outro descongela
@@ -110,8 +111,9 @@ async function main() {
   check("trocar com quem não está na cápsula é recusado", (await Chars.use(A, active0.id)).code === "notCapsule");
 
   // ── vagas: até 5 na cápsula pelo grant de teste
-  for (let i = 0; i < 4; i++) await Chars.testGrant(A, { species: "golem" });
-  const full = await Chars.testGrant(A, { species: "golem" });
+  check("sem versão jovem não vira personagem (02/12/2026)", (await Chars.testGrant(A, { species: "golem" })).code === "notPlayable");
+  for (let i = 0; i < 4; i++) await Chars.testGrant(A, { species: "garras" });
+  const full = await Chars.testGrant(A, { species: "garras" });
   check("cápsula cheia recusa (5 vagas)", full.code === "full", JSON.stringify(full));
 
   // ── mistura: só adultos; resultado fixo — o primeiro passa personalidade e 20% dos atributos, a espécie é escolhida
@@ -121,7 +123,7 @@ async function main() {
   await pool.query(`UPDATE tb_mm_character SET growth = $2::jsonb WHERE id_character = ANY($1::uuid[])`, [[active0.id, aur.id], adult]);
   await pool.query(`UPDATE tb_mm_character SET intelligence = 900, attr_peaks = attr_peaks || '{"intelligence": 900}'::jsonb WHERE id_character = $1`, [aur.id]);
   check("mistura sem o segundo é recusada", (await Chars.fuse(A, { a: active0.id, species: "aurion" })).code === "pair");
-  check("mistura com dois segundos é recusada", (await Chars.fuse(A, { a: active0.id, b: aur.id, gene: aur.id, species: "aurion" })).code === "pair");
+  check("mistura consigo mesmo é recusada", (await Chars.fuse(A, { a: aur.id, b: aur.id, species: "aurion" })).code === "pair");
   check("espécie fora das dos dois é recusada", (await Chars.fuse(A, { a: aur.id, b: active0.id, species: "golem" })).code === "species");
   const temperAur = (await pool.query(`SELECT soul->>'temper' AS t FROM tb_mm_character WHERE id_character = $1`, [aur.id])).rows[0].t;
   // o PRIMEIRO é o Aurion (inteligência 900, força do pico): a espécie escolhida é a raposa
@@ -131,7 +133,8 @@ async function main() {
   check("filho herda 20% dos atributos do primeiro (não do segundo)", fz.fused && fz.fused.inherited.intelligence === 180 && fz.fused.inherited.strength < 80, JSON.stringify(fz.fused && fz.fused.inherited));
   const kids = fz.characters ? fz.characters.list : [];
   const kid = kids.find((c) => c.id === fz.fused.child);
-  check("o ativo era pai: o filho vira o ativo, com 1 m", kid && kid.status === "alive" && kid.height === 1 && kid.lineage === 2, JSON.stringify(kid && [kid.status, kid.height, kid.lineage]));
+  // 02/12/2026: o filho chega com 15 anos (o acelerador saiu do jogo)
+  check("o ativo era pai: o filho vira o ativo, com 15 anos", kid && kid.status === "alive" && kid.activeDays === 30 && kid.height > 1.4 && kid.lineage === 2, JSON.stringify(kid && [kid.status, kid.activeDays, kid.height, kid.lineage]));
   const fused = (await pool.query(`SELECT status FROM tb_mm_character WHERE id_character = ANY($1::uuid[])`, [[active0.id, aur.id]])).rows;
   check("os pais ficam como histórico (fused)", fused.length === 2 && fused.every((r) => r.status === "fused"));
 
@@ -143,65 +146,80 @@ async function main() {
   check("certidão da mistura: contagem, primeiro, espécie escolhida", mx && mx.count === 1 && mx.first === "a" && mx.species === "b" && mx.a.serialText === aur.serialText && mx.a.kind === "character" && !("odds" in mx), JSON.stringify(mx));
   check("certificado sem dados do dono além do apelido", c && !("id_user" in c) && !("email" in c) && !JSON.stringify(cert).includes(A));
   check("código inválido = não encontrado", (await Chars.certificate("zzz")).code === "notFound");
-
-  // ── B12: Laboratório de Criogenia — embrião e acelerador
+  // ── 02/12/2026 (Alex): o laboratório refeito — embrião, genética, acelerador e Cápsula saíram
+  for (const m of ["buyEmbryo", "buyGenetics", "accelerate", "useCapsule"]) check(`sem ${m}`, typeof Chars[m] !== "function");
   const B = crypto.randomUUID();
   await pool.query(`INSERT INTO tb_user VALUES ($1, 'bia', 'bia@mm.test', FALSE)`, [B]);
   await pool.query(`INSERT INTO tb_mm_clan (id_user, clan, sex) VALUES ($1, 'vampiro', 'm') ON CONFLICT DO NOTHING`, [B]);
   await Life.peek(B);
   const bal = async () => Number((await pool.query(`SELECT balance FROM emerald_wallets WHERE user_id = $1`, [B])).rows[0]?.balance ?? 0);
-  const lb = await Chars.list(B);
-  const lab = lb.characters.lab;
-  check("laboratório: preço do embrião por espécie", lab && lab.embryos.find((e) => e.species === "raposa").price === 10000 && lab.embryos.find((e) => e.species === "aurion").price === 900000 && !lab.free && lab.accelPrice === 5000, JSON.stringify(lab && lab.embryos.slice(0, 3)));
+  const lab = (await Chars.list(B)).characters.lab;
+  check("laboratório: sem embrião, genética nem acelerador na lista", lab && !lab.free && !("embryos" in lab) && !("genes" in lab) && !("accelPrice" in lab), JSON.stringify(Object.keys(lab || {})));
+  const gq = async (u, item) => Number((await pool.query(`SELECT qty FROM tb_mm_gear WHERE id_user = $1 AND item_id = $2`, [u, item])).rows[0]?.qty ?? 0);
+  const setFrag = (u, item, qty) => pool.query(`INSERT INTO tb_mm_gear (id_user, item_id, qty) VALUES ($1, $2, $3) ON CONFLICT (id_user, item_id) DO UPDATE SET qty = EXCLUDED.qty`, [u, item, qty]);
+  const vamp = (await Chars.list(B)).characters.list[0];
+
+  // ── USAR FRAGMENTOS: especial 200, deus 250; o personagem desperta e sai andando
+  check("usar fragmentos: raposa não desperta", (await Chars.summon(B, { species: "raposa", key: "summon-0000" })).code === "notPlayable");
+  check("usar fragmentos: guardião ainda não desperta", (await Chars.summon(B, { species: "selene", key: "summon-0001" })).code === "notPlayable");
+  check("usar fragmentos: pedido sem chave é recusado", (await Chars.summon(B, { species: "ciborgue" })).code === "key");
+  await setFrag(B, "frag_personagem_ciborgue", 199);
+  check("usar fragmentos: 199 de 200 é recusado", (await Chars.summon(B, { species: "ciborgue", key: "summon-0002" })).code === "fragments");
+  const g0 = Number((await pool.query(`SELECT COUNT(*) FROM tb_mm_character_grant WHERE id_user = $1`, [B])).rows[0].count);
+  check("recusa não gasta nem deixa grant", g0 === 0 && (await gq(B, "frag_personagem_ciborgue")) === 199, String(g0));
+  await setFrag(B, "frag_personagem_ciborgue", 205);
+  const sm = await Chars.summon(B, { species: "ciborgue", key: "summon-0003" });
+  const cib0 = sm.characters && sm.characters.list.find((c) => c.id === (sm.summoned || {}).id);
+  check("usar fragmentos: Ciborgue desperta e sai andando, com 15 anos", !sm.error && cib0 && cib0.status === "alive" && cib0.species === "ciborgue" && cib0.activeDays === 30 && sm.characters.list[0].id === cib0.id, JSON.stringify(sm.error || cib0));
+  check("usar fragmentos: gastou 200", (await gq(B, "frag_personagem_ciborgue")) === 5 && sm.summoned.used === 200);
+  check("usar fragmentos: o de antes foi para o freezer", sm.characters.list.some((c) => c.id === vamp.id && c.status === "capsule") && sm.characters.capsule.used === 1);
+  check("usar fragmentos: um vivo por pessoa", Number((await pool.query(`SELECT COUNT(*) FROM tb_mm_character WHERE id_user = $1 AND status = 'alive'`, [B])).rows[0].count) === 1);
+  const sm2 = await Chars.summon(B, { species: "ciborgue", key: "summon-0003" });
+  check("usar fragmentos: mesmo pedido não gasta duas vezes", !sm2.error && sm2.repeat === true && (await gq(B, "frag_personagem_ciborgue")) === 5, JSON.stringify(sm2.error || sm2.repeat));
+  // freezer cheio: o ativo não tem vaga para congelar
+  for (let i = 0; i < 4; i++) await pool.query(`INSERT INTO tb_mm_character_grant (id_user, species, sex, source, ref) VALUES ($1, 'garras', 'f', 'gift', $2)`, [B, `teste-${i}`]);
+  const lf = await Chars.list(B);
+  check("freezer com 5", lf.characters.capsule.used === 5, String(lf.characters.capsule.used));
+  await setFrag(B, "frag_deus_noctis", 250);
+  check("usar fragmentos com o freezer cheio é recusado e não gasta", (await Chars.summon(B, { species: "noctis", key: "summon-0004" })).code === "full" && (await gq(B, "frag_deus_noctis")) === 250);
+
+  // ── MISTURA com o ativo fora dos pais: o ativo vai para o freezer e o filho sai andando, com 15 anos
+  const golems = lf.characters.list.filter((c) => c.species === "garras").slice(0, 2);
+  await pool.query(`UPDATE tb_mm_character SET growth = $2::jsonb WHERE id_character = ANY($1::uuid[])`, [golems.map((g) => g.id), adult]);
+  const fm = await Chars.fuse(B, { a: golems[0].id, b: golems[1].id, species: "garras" });
+  check("usar fragmentos: Golem (sem jovem) não desperta", (await Chars.summon(B, { species: "golem", key: "summon-0009" })).code === "notPlayable");
+  const kidB = fm.characters && fm.characters.list.find((c) => c.id === (fm.fused || {}).child);
+  check("mistura de dois congelados: o filho sai andando, com 15 anos", !fm.error && kidB && kidB.status === "alive" && kidB.activeDays === 30 && fm.fused.active === true && fm.characters.list[0].id === kidB.id, JSON.stringify(fm.error || kidB));
+  check("mistura: o Ciborgue (ativo) foi para o freezer", fm.characters.list.some((c) => c.id === cib0.id && c.status === "capsule") && fm.characters.capsule.used === 4, String(fm.characters && fm.characters.capsule.used));
+  check("mistura: um vivo por pessoa", Number((await pool.query(`SELECT COUNT(*) FROM tb_mm_character WHERE id_user = $1 AND status = 'alive'`, [B])).rows[0].count) === 1);
+  const sm3 = await Chars.summon(B, { species: "noctis", key: "summon-0005" });
+  check("agora tem vaga: Noctis desperta com 250", !sm3.error && sm3.summoned && sm3.summoned.used === 250 && (await gq(B, "frag_deus_noctis")) === 0 && sm3.characters.list[0].species === "noctis", JSON.stringify(sm3.error || sm3.summoned));
+  check("admin compra de graça", (await Chars.list(A)).characters.lab.free === true);
+
+  // ── 02/12/2026: loja de fragmentos (deus 250 × 3.600; especial 200 × 1.500; teto 10/dia por personagem)
+  const fq = async (u, item) => Number((await pool.query(`SELECT qty FROM tb_mm_gear WHERE id_user = $1 AND item_id = $2`, [u, item])).rows[0]?.qty ?? 0);
+  const shop = (await Chars.list(B)).characters.lab.fragments;
+  const noc = shop.find((o) => o.species === "noctis");
+  const cib = shop.find((o) => o.species === "ciborgue");
+  check("loja: deus pede 250 a 3.600; especial 200 a 1.500; 10 por dia", noc && noc.need === 250 && noc.price === 3600 && noc.left === 10 && noc.item === "frag_deus_noctis" && cib && cib.need === 200 && cib.price === 1500 && cib.item === "frag_personagem_ciborgue", JSON.stringify([noc, cib]));
+  check("loja: só os 9 jogáveis com jovem (sem raposa, Aurion, Golem, Cavaleiro, Brutamontes)", !shop.some((o) => ["raposa", "aurion", "golem", "cavaleiro", "brutamontes"].includes(o.species)) && shop.length === 9, JSON.stringify(shop.map((o) => o.species)));
+  check("loja: raposa não se vende", (await Chars.buyFragments(B, { species: "raposa", qty: 1, key: "frag-0000" })).code === "fragShop");
+  check("loja: quantidade fora do lote é recusada", (await Chars.buyFragments(B, { species: "noctis", qty: 5, key: "frag-0001" })).code === "fragQty");
   await pool.query(`UPDATE emerald_wallets SET balance = 0 WHERE user_id = $1`, [B]);
-  const poor = await Chars.buyEmbryo(B, { species: "raposa", sex: "f", key: "pedido-0001" });
-  check("embrião sem Esmeralda é recusado", poor.code === "coins" || /Moedas/.test(poor.error || ""), JSON.stringify(poor));
-  const nGrant0 = Number((await pool.query(`SELECT COUNT(*) FROM tb_mm_character_grant WHERE id_user = $1`, [B])).rows[0].count);
-  check("recusa não deixa grant", nGrant0 === 0, String(nGrant0));
-  await pool.query(`UPDATE emerald_wallets SET balance = 20000 WHERE user_id = $1`, [B]);
-  const buy = await Chars.buyEmbryo(B, { species: "raposa", sex: "f", key: "pedido-0002" });
-  const emb = buy.characters && buy.characters.list.find((c) => c.id === (buy.granted || [])[0]);
-  check("embrião comprado entra na cápsula com 1 m e 0 dia", !buy.error && emb && emb.status === "capsule" && emb.height === 1 && emb.activeDays === 0 && emb.origin === "lab" && emb.species === "raposa" && emb.sex === "f", JSON.stringify(buy.error || emb));
-  check("cobrou 10.000 Esmeralda", (await bal()) === 10000, String(await bal()));
-  const again = await Chars.buyEmbryo(B, { species: "raposa", sex: "f", key: "pedido-0002" });
-  check("mesmo pedido de novo não compra duas vezes", !again.error && again.repeat === true && (await bal()) === 10000 && again.characters.capsule.used === 1, JSON.stringify(again.error || again.repeat) + " " + (await bal()));
-  check("embrião aceita o acelerador", emb && emb.canAccel === true);
-  const acc = await Chars.accelerate(B, emb.id);
-  const embA = acc.characters && acc.characters.list.find((c) => c.id === emb.id);
-  check("acelerador: 15 anos (fase de jovem completa) na cápsula", !acc.error && embA && embA.activeDays === 30 && embA.height === 1.65 && embA.canAccel === false, JSON.stringify(acc.error || (embA && [embA.activeDays, embA.height])));
-  check("acelerador cobrou 5.000", (await bal()) === 5000, String(await bal()));
-  check("acelerar de novo é recusado", (await Chars.accelerate(B, emb.id)).code === "accel");
-  const buy2 = await Chars.buyEmbryo(B, { species: "vampiro", key: "pedido-0003" });
-  check("sem saldo para o segundo embrião", buy2.code === "coins", JSON.stringify(buy2));
-  await pool.query(`UPDATE emerald_wallets SET balance = 20000 WHERE user_id = $1`, [B]);
-  const buy3 = await Chars.buyEmbryo(B, { species: "vampiro", key: "pedido-0004" });
-  const id3 = (buy3.granted || [])[0];
-  const sw3 = await Chars.use(B, id3);
-  check("embrião vira o ativo pela troca", !sw3.error, JSON.stringify(sw3.error));
-  const acc2 = await Chars.accelerate(B, id3);
-  const act = acc2.characters && acc2.characters.list.find((c) => c.id === id3);
-  check("acelerador no ativo: vira jovem de 15 anos", !acc2.error && act && act.status === "alive" && act.activeDays === 30 && act.height === 1.7, JSON.stringify(acc2.error || (act && [act.status, act.activeDays, act.height])));
-  const evs = Number((await pool.query(`SELECT COUNT(*) FROM tb_mm_character_event WHERE kind = 'accelerated'`)).rows[0].count);
-  check("evento 'accelerated' gravado nos dois", evs === 2, String(evs));
-  // ── genética (09/11): compra, guarda e mistura com um adulto
-  await pool.query(`UPDATE emerald_wallets SET balance = 5000 WHERE user_id = $1`, [B]);
-  const lg = (await Chars.list(B)).characters.lab;
-  check("genética à venda: metade do embrião", lg.genes.find((g) => g.species === "raposa").price === 5000 && lg.genes.find((g) => g.species === "aurion").price === 450000, JSON.stringify(lg.genes.slice(0, 2)));
-  check("genética cara sem saldo é recusada", (await Chars.buyGenetics(B, { species: "aurion", key: "gene-0001" })).code === "coins");
-  const g1 = await Chars.buyGenetics(B, { species: "raposa", sex: "f", key: "gene-0002" });
-  check("genética comprada fica guardada", !g1.error && g1.gene && g1.characters.genetics.length === 1 && g1.characters.genetics[0].species === "raposa" && (await bal()) === 0, JSON.stringify(g1.error || g1.characters.genetics));
-  const g1b = await Chars.buyGenetics(B, { species: "raposa", sex: "f", key: "gene-0002" });
-  check("mesmo pedido da genética não compra duas vezes", !g1b.error && g1b.repeat === true && g1b.characters.genetics.length === 1);
-  check("genética com jovem é recusada", (await Chars.fuse(B, { a: id3, gene: g1.gene, species: "raposa" })).code === "adult");
-  await pool.query(`UPDATE tb_mm_character SET growth = $2::jsonb, power = 450, strength = 500, attr_peaks = attr_peaks || '{"strength": 500}'::jsonb WHERE id_character = $1`, [id3, adult]);
-  const fg = await Chars.fuse(B, { a: id3, gene: g1.gene, species: "raposa" });
-  check("mistura com genética: filho da espécie da genética, saindo andando", !fg.error && fg.fused && fg.fused.species === "raposa" && fg.fused.sex === "f" && fg.fused.active === true, JSON.stringify(fg.error || fg.fused));
-  check("filho herda 20% da força do primeiro", fg.fused && fg.fused.inherited.strength === 100, JSON.stringify(fg.fused && fg.fused.inherited));
-  check("a genética foi usada", fg.characters && fg.characters.genetics.length === 0);
-  check("genética usada não mistura de novo", (await Chars.fuse(B, { a: fg.fused.child, gene: g1.gene, species: "raposa" })).code !== undefined);
-  const cg = (await Chars.certificate(fg.fused.certCode)).certificate;
-  check("certidão: o outro lado é a genética", cg && cg.genetics.mix.b.kind === "genetics" && cg.genetics.mix.b.species === "raposa" && cg.genetics.mix.species === "b" && cg.parents.length === 1, JSON.stringify(cg && cg.genetics.mix));
-  check("admin compra de graça", (await Chars.list(A)).characters.lab.free === true && (await Chars.list(A)).characters.lab.embryos[0].price === 0);
+  check("loja: sem Esmeralda é recusado", (await Chars.buyFragments(B, { species: "noctis", qty: 10, key: "frag-0002" })).code === "coins");
+  check("loja: recusa não gasta o teto do dia", (await Chars.list(B)).characters.lab.fragments.find((o) => o.species === "noctis").left === 10);
+  await pool.query(`UPDATE emerald_wallets SET balance = 50000 WHERE user_id = $1`, [B]);
+  const fb = await Chars.buyFragments(B, { species: "noctis", qty: 10, key: "frag-0003" });
+  check("loja: 10 fragmentos de Noctis por 36.000", !fb.error && fb.bought && fb.bought.qty === 10 && fb.bought.paid === 36000 && (await fq(B, "frag_deus_noctis")) === 10 && (await bal()) === 14000, JSON.stringify(fb.error || fb.bought) + " " + (await bal()));
+  const fb2 = await Chars.buyFragments(B, { species: "noctis", qty: 10, key: "frag-0003" });
+  check("loja: mesmo pedido não compra duas vezes", !fb2.error && fb2.repeat === true && (await fq(B, "frag_deus_noctis")) === 10 && (await bal()) === 14000);
+  check("loja: passou do teto do dia é recusado", (await Chars.buyFragments(B, { species: "noctis", qty: 1, key: "frag-0004" })).code === "fragDaily" && (await bal()) === 14000);
+  const fb3 = await Chars.buyFragments(B, { species: "ciborgue", qty: 1, key: "frag-0005" });
+  check("loja: o teto é por personagem (Ciborgue ainda compra; tinha 5 de sobra)", !fb3.error && (await fq(B, "frag_personagem_ciborgue")) === 6 && (await bal()) === 12500, JSON.stringify(fb3.error) + " " + (await bal()));
+  const left = (await Chars.list(B)).characters.lab.fragments;
+  check("loja: a lista mostra o que tem e o que sobra hoje", left.find((o) => o.species === "noctis").have === 10 && left.find((o) => o.species === "noctis").left === 0 && left.find((o) => o.species === "ciborgue").left === 9);
+  const fa = await Chars.buyFragments(A, { species: "kragor", qty: 10, key: "frag-0006" });
+  check("loja: admin não paga", !fa.error && fa.bought.paid === 0 && (await fq(A, "frag_deus_kragor")) === 10, JSON.stringify(fa.error || fa.bought));
 
   console.log(`\n${PASS} ok, ${FAIL} falha(s)`);
   await pool.end();

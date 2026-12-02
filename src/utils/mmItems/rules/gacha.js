@@ -42,10 +42,11 @@ const CHARACTER_QTY = Object.freeze({ common: 1, rare: 5, epic: 5, top: 20 });
 
 // ── os pools (só o que vira peça/personagem de verdade) ──
 const PROTECTION_POOL = Object.freeze(Object.fromEntries(RANKS.map((r) => [r, Object.freeze(Protections.FORGEABLE.filter((p) => p.rank === r).map((p) => `frag_${p.id}`))])));
-/** Os 12 jogáveis: os especiais que são espécie (os guardiões que não são espécie ficam fora) + os 7 deuses. */
-const PLAYABLE_SPECIAL = Object.freeze(["ciborgue", "cavaleiro", "golem", "garras", "brutamontes"]);
-const SPECIALS = Object.freeze(Bestiary.CHARACTERS.filter((c) => PLAYABLE_SPECIAL.includes(c.id)).map((c) => Object.freeze({ id: c.id, name: c.name, kind: "special", frag: `frag_personagem_${c.id}`, capsule: `embriao_${c.id}` })));
-const GODS = Object.freeze(Bestiary.GODS.map((g) => Object.freeze({ id: g.id, name: g.name, kind: "god", frag: `frag_deus_${g.id}`, capsule: `embriao_${g.id}` })));
+/** Os jogáveis: os especiais com versão jovem (Ciborgue, Garras) + os 7 deuses. */
+// 02/12/2026 (Alex): só quem tem versão jovem é jogável — Cavaleiro, Golem e Brutamontes saíram (sobram Ciborgue e Garras)
+const PLAYABLE_SPECIAL = Object.freeze(Bestiary.CHARACTERS.map((c) => c.id).filter((id) => Bestiary.PLAYABLE.has(id)));
+const SPECIALS = Object.freeze(Bestiary.CHARACTERS.filter((c) => PLAYABLE_SPECIAL.includes(c.id)).map((c) => Object.freeze({ id: c.id, name: c.name, kind: "special", frag: `frag_personagem_${c.id}`, need: Bestiary.NEED.character })));
+const GODS = Object.freeze(Bestiary.GODS.map((g) => Object.freeze({ id: g.id, name: g.name, kind: "god", frag: `frag_deus_${g.id}`, need: Bestiary.NEED.god })));
 const CHARACTERS = Object.freeze([...SPECIALS, ...GODS]);
 const CHARACTER_BY_ID = new Map(CHARACTERS.map((c) => [c.id, c]));
 const PROTECTION_TARGETS = new Set(Protections.FORGEABLE.map((p) => p.id));
@@ -168,7 +169,7 @@ function publicRules() {
         id: "characters", target: TARGET.characters,
         rates: TIERS.map((t) => ({ tier: t, base: pct(CHARACTER_WEIGHT[t] / 1000), qty: CHARACTER_QTY[t], from: t === "top" ? "target50" : t === "epic" ? "gods" : "specials" })),
         topConsolidated: pct(consolidatedTop(CHARACTER_WEIGHT.top / 1000)),
-        targets: CHARACTERS.map((c) => ({ id: c.id, kind: c.kind, frag: c.frag, capsule: c.capsule })),
+        targets: CHARACTERS.map((c) => ({ id: c.id, kind: c.kind, frag: c.frag, need: c.need })),
       },
     ],
   };
@@ -188,7 +189,6 @@ function validate(itemById) {
     if (!it) errs.push(`não existe ${id}`);
     else if (it.category !== "fragment") errs.push(`não é fragmento ${id}`);
   }
-  for (const c of CHARACTERS) if (!itemById(c.capsule)) errs.push(`sem cápsula ${c.capsule}`);
   if (!itemById(CURRENCY)) errs.push(`sem ${CURRENCY}`);
   return errs;
 }

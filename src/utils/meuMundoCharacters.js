@@ -226,27 +226,15 @@ function fusionTemper(temperA                           , temperB               
   return opts[Math.floor(r() * opts.length) % opts.length]
 }
 
-// ═══ MISTURA NO LABORATÓRIO (pedido do Alex, 09/11 — no molde do laboratório de Monster Rancher 2) ═══
-// Mistura = a FUSÃO de dois personagens adultos, ou de um adulto com uma GENÉTICA comprada
-// (ex.: "genética de Aurion"). Os dois somem (ficam no histórico) e nasce um filho.
+// ═══ MISTURA NO LABORATÓRIO (pedido do Alex, 09/11; refeita em 02/12/2026) ═══
+// Mistura = a FUSÃO de dois personagens adultos da pessoa (a genética comprada saiu do jogo em 02/12/2026).
+// Os dois somem (ficam no histórico) e nasce um filho, que sai andando com 15 anos (arrivalGrowth).
 // RESULTADO FIXO, sem sorteio (decisão do Alex, 09/11 — nada de "caixa de sorteio paga"):
-//  • o PRIMEIRO escolhido (sempre um personagem) passa a PERSONALIDADE dele (temperamento e
-//    traços, iguais) e 20% de cada ATRIBUTO dele (o pico);
+//  • o PRIMEIRO escolhido passa a PERSONALIDADE dele (temperamento e traços, iguais) e 20% de
+//    cada ATRIBUTO dele (o pico);
 //  • a ESPÉCIE do filho é escolhida pela pessoa entre as dos dois (mixSpecies), antes de
 //    confirmar — a tela já mostra o resultado exato;
-//  • o segundo (outro personagem ou a genética) entra com a espécie;
 //  • tudo vai para a certidão de nascimento (quantas misturas, de quem, quanto).
-
-const MIX = Object.freeze({
-  /** Preço da genética por tipo de espécie (Esmeralda): metade do embrião. */
-  GENE_PRICE: Object.freeze({ clan: 5000, special: 75000, god: 450000 })                                                ,
-})
-
-/** Preço da genética da espécie (null = espécie desconhecida). */
-function genePrice(species                           )                {
-  const d = speciesById(species)
-  return d ? MIX.GENE_PRICE[d.kind] : null
-}
 
 /** O que o filho herda do PRIMEIRO: 20% do pico de cada atributo dele (2 casas). */
 function mixInherit(peaksFirst                                           )                         {
@@ -263,31 +251,34 @@ function mixCount(countA                           , countB                     
   return 1 + Math.max(Number(countA) || 0, Number(countB) || 0)
 }
 
-// ═══ LABORATÓRIO DE CRIOGENIA (B12) ═══
-// 02/12/2026 (Alex): TODO personagem que entra na cápsula — embrião comprado, Cápsula de fragmentos,
-// prêmio — chega com 15 anos (jovem completo: `accelerated` no nascimento, ver arrivalGrowth). O
-// acelerador sobra para quem nasce de outro jeito (filho de mistura) e para os antigos.
-// Pedido do Alex (08/11): o laboratório vende o EMBRIÃO de um personagem e o ACELERADOR
-// que o leva aos 15 anos. Embrião = personagem recém-nascido (birthHeight: 1,00 m; deus 1,40 m; 0 dia de vida
-// ativa) entregue na cápsula, congelado; descongelado, cresce como qualquer um até a
-// altura de jovem em GROW.YOUNG_DAYS. O acelerador pula essa fase na hora: deixa o
-// personagem com GROW.YOUNG_DAYS dias de vida ativa (o "jovem de 15 anos", a idade com que
-// os iniciais nascem). Preços em Esmeralda (a moeda do jogo, A7); admin não paga (testes).
-/** Preço do embrião por tipo de espécie (Esmeralda; 1 Gold = 1.000). */
-const EMBRYO_PRICE                                               = Object.freeze({ clan: 10000, special: 150000, god: 900000 })
-const LAB = Object.freeze({
-  EMBRYO_PRICE,
-  /** Preço de uma dose do acelerador (Esmeralda). */
-  ACCEL_PRICE: 5000,
-  /** Idade (anos) que o acelerador dá — só texto; a regra é a vida ativa abaixo. */
-  ACCEL_YEARS: 15,
-})
+// ═══ LABORATÓRIO DE CRIOGENIA (refeito em 02/12/2026, pedido do Alex) ═══
+// O laboratório tem o FREEZER (congela e descongela), a MISTURA e USAR FRAGMENTOS. Embrião, genética,
+// acelerador e o item Cápsula saíram do jogo. Todo personagem que chega (fragmentos, mistura, prêmio)
+// já tem 15 anos: jovem completo (arrivalGrowth).
+
+/** Fragmentos que despertam um personagem em "Usar fragmentos" (especial 200, deus 250). */
+const FRAGMENT_NEED = Object.freeze({ special: 200, god: 250 })                                               
+
+/**
+ * Espécie JOGÁVEL (02/12/2026, Alex: "quem não tem versão jovem não pode virar personagem"): a classe
+ * (raposa/vampiro) ou quem tem corpo jovem (YOUNG_SPECIES). Cavaleiro, Golem e Brutamontes ficam fora.
+ */
+function playableSpecies(species                           )          {
+  const d = speciesById(species)
+  return !!d && (d.kind === "clan" || YOUNG_SPECIES.includes(d.id))
+}
+
+/** Fragmentos que despertam a espécie (null = não se desperta por fragmento: classe, sem jovem ou desconhecida). */
+function fragmentNeed(species                           )                {
+  const d = speciesById(species)
+  if (!d || (d.kind !== "special" && d.kind !== "god") || !playableSpecies(d.id)) return null
+  return FRAGMENT_NEED[d.kind]
+}
 
 // ═══ LOJA DE FRAGMENTOS (02/12/2026, pedido do Alex) ═══
-// A Dra. Nívea vende FRAGMENTOS DE CÁPSULA dos jogáveis (especiais e deuses). Preço = o da
-// Cápsula inteira dividido pelos fragmentos que ela pede (especial 100, deus 250): quem compra
-// tudo paga o mesmo que o embrião custava. Teto de FRAGMENT_SHOP.DAILY por personagem por dia
-// (Brasília): o jogo continua sendo o caminho principal. Admin não paga, mas tem o mesmo teto.
+// A Dra. Nívea vende os FRAGMENTOS dos jogáveis (especiais e deuses), um preço fixo por fragmento.
+// Teto de FRAGMENT_SHOP.DAILY por personagem por dia (Brasília): o jogo continua sendo o caminho
+// principal. Admin não paga, mas tem o mesmo teto.
 const FRAGMENT_SHOP = Object.freeze({
   /** Esmeralda por fragmento. */
   PRICE: Object.freeze({ special: 1500, god: 3600 })                                               ,
@@ -297,33 +288,16 @@ const FRAGMENT_SHOP = Object.freeze({
   BATCH: Object.freeze([1, 10])                     ,
 })
 
-/** Preço de 1 fragmento de cápsula da espécie (null = não se vende: classe ou desconhecida). */
+/** Preço de 1 fragmento da espécie (null = não se vende: classe, sem jovem ou desconhecida). */
 function fragmentPrice(species                           )                {
   const d = speciesById(species)
-  if (!d || (d.kind !== "special" && d.kind !== "god")) return null
+  if (!d || (d.kind !== "special" && d.kind !== "god") || !playableSpecies(d.id)) return null
   return FRAGMENT_SHOP.PRICE[d.kind]
 }
 
-/** Preço do embrião da espécie (null = espécie desconhecida). */
-function embryoPrice(species                           )                {
-  const d = speciesById(species)
-  return d ? LAB.EMBRYO_PRICE[d.kind] : null
-}
-
-/** O acelerador serve para este personagem? Só para quem ainda não chegou aos 15 anos (jovem incompleto). */
-function canAccelerate(growth                               , t        )          {
-  if (!growth || growth.stage === "adult") return false
-  return activeDays(growth, t) < GROW.YOUNG_DAYS
-}
-
-/** Crescimento depois do acelerador: nascimento recuado até completar a fase de jovem no instante `t`. */
-function accelerated(growth                               , t        )             {
-  return { ...(growth || {}), stage: "young", from: t - GROW.YOUNG_DAYS * DAY_MS }
-}
-
-/** Crescimento de quem CHEGA na cápsula (embrião, Cápsula, prêmio): já com 15 anos (02/12/2026). */
+/** Crescimento de quem CHEGA (fragmentos, mistura, prêmio): já com 15 anos — fase de jovem completa no instante `t`. */
 function arrivalGrowth(growth                               , t        )             {
-  return accelerated(growth, t)
+  return { ...(growth || {}), stage: "young", from: t - GROW.YOUNG_DAYS * DAY_MS }
 }
 
 // ═══ CERTIFICADO ═══
@@ -362,4 +336,4 @@ const LEGACY_SPECIES                                                            
   "vampira-adulta": { species: "vampiro", sex: "f" },
 })
 
-module.exports = { SPECIES, SPECIES_IDS, speciesById, YOUNG_SUFFIX, YOUNG_SPECIES, adultBody, speciesSex, speciesBody, GROW, birthHeight, speciesHeight, activeDays, CAPSULE, FUSION, FUSION_ATTRS, fusionInherit, fusionSpecies, fusionSeed, fusionPersonality, fusionTemper, MIX, genePrice, mixInherit, mixSpecies, mixCount, LAB, FRAGMENT_SHOP, fragmentPrice, embryoPrice, canAccelerate, accelerated, arrivalGrowth, serialText, LEGACY_SPECIES };
+module.exports = { SPECIES, SPECIES_IDS, speciesById, YOUNG_SUFFIX, YOUNG_SPECIES, adultBody, speciesSex, speciesBody, GROW, birthHeight, speciesHeight, activeDays, CAPSULE, FUSION, FUSION_ATTRS, fusionInherit, fusionSpecies, fusionSeed, fusionPersonality, fusionTemper, mixInherit, mixSpecies, mixCount, FRAGMENT_NEED, playableSpecies, fragmentNeed, FRAGMENT_SHOP, fragmentPrice, arrivalGrowth, serialText, LEGACY_SPECIES };
