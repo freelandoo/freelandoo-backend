@@ -155,6 +155,17 @@ async function mkUser(pool, admin = true, tag = "") {
   check("bairros diferentes se encontram no MESMO centro", c1.room.roomId === c2.room.roomId);
   await until(() => c1.room.state.players.size === 2);
   check("cada um vê o outro na sala do centro", c1.room.state.players.size === 2);
+  // 02/12: pulo a pé — a sala repassa aos OUTROS (só desenho; x/z continuam da sala) e segura o repetido
+  const jumpsSeen = [];
+  const jumpsSelf = [];
+  c2.room.onMessage("jump", (p) => jumpsSeen.push(p && p.i));
+  c1.room.onMessage("jump", (p) => jumpsSelf.push(p && p.i));
+  c1.room.send("jump", {});
+  await until(() => jumpsSeen.length >= 1, 2000);
+  check("pulo: o outro recebe quem pulou", jumpsSeen[0] === c1.room.sessionId, JSON.stringify(jumpsSeen));
+  c1.room.send("jump", {});
+  await sleep(300);
+  check("pulo: quem pulou não recebe o próprio, e o repetido em menos de 450 ms é segurado", jumpsSelf.length === 0 && jumpsSeen.length === 1, JSON.stringify({ jumpsSelf, jumpsSeen }));
   check("presença única: está no centro, não no bairro", presence.get(u1).scene === "center");
   check("ir ao centro não muda a residência", (await Storage.getActiveResidence(pool, u1)).id_house === residences[users.indexOf(u1)].id_house);
   check("pedir de novo estando no centro é recusado (409)", (await Service.travelToCenter(u1)).statusCode === 409);

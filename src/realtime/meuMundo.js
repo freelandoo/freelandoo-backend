@@ -103,6 +103,8 @@ const WS_PREFIX = "/mm-ws/";
 const ROOM_NAME = "bairro";
 const HOUSE_ROOM = "casa";
 const SIM_MS = 50; // 20 Hz de simulação
+/** Pulo a pé (02/12): o mais rápido que a sala repassa (um pulo dura ~0,62 s no front). */
+const JUMP_MIN_MS = 450;
 const PATCH_MS = 100; // 10 Hz de estado para os clientes
 // mm3d-27: o cliente repete a intenção a cada 1 s enquanto anda (KEEPALIVE_MS
 // de net.ts). Sem notícia por mais que isto, a aba sumiu (segundo plano,
@@ -389,6 +391,8 @@ class BairroRoom extends Room {
     this.onMessage("car", (client, msg) => this.onCar(client, msg));
     this.onMessage("drive", (client, msg) => this.onDrive(client, msg));
     this.onMessage("tune", (client, msg) => this.onTune(client, msg));
+    // 02/12: o pulo a pé é só desenho (x/z continuam da sala); repassa aos outros
+    this.onMessage("jump", (client) => this.onJump(client));
     this.mobSentAt = 0;
     this.onMessage("mfight", (client, msg) => this.onMobFight(client, msg));
     this.godSentAt = 0;
@@ -748,6 +752,18 @@ class BairroRoom extends Room {
     const tu = msg && msg.reset ? null : sanitizeTuning(msg);
     s.tune = tu && Object.keys(tu).length ? tu : null;
     client.send("tuned", s.tune || {});
+  }
+
+  /** Pulo a pé (02/12): avisa os outros da sala; montado não pula e um pulo por vez. */
+  onJump(client) {
+    if (!this.countMessage(client)) return;
+    const s = this.sim.get(client.sessionId);
+    const p = this.state.players.get(client.sessionId);
+    if (!s || !p || p.car) return;
+    const now = Date.now();
+    if (now - (s.jumpAt || 0) < JUMP_MIN_MS) return;
+    s.jumpAt = now;
+    this.broadcast("jump", { i: client.sessionId }, { except: client });
   }
 
   /** O carro é só do titular da casa; bike, skate e patins, de quem chegar. */
