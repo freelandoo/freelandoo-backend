@@ -91,6 +91,10 @@ const NEED_QUIET_H = 3;
 // Eventos da vida que viram notificação (prioridade 1 = mais urgente).
 const LIFE_NOTICES = {
   death: 1,
+  // 03/12/2026: ficou velho (pede a criogenia), zerou a energia e a Nívea levou o corpo
+  old: 1,
+  spent: 1,
+  nivea: 1,
   heart_attack: 1,
   hospital_in: 1,
   hospital_out: 2,
@@ -783,8 +787,6 @@ class MeuMundoLifeService {
         genetics: CharacterService().geneticsOf(n, after.inherit ? { inherited: after.inherit } : {}, ctx.row.species || null),
       });
       ctx.newState = n;
-      // O funeral é do hóspede que se foi (fica no histórico dele).
-      ctx.events.push({ at: ctx.now, kind: "funeral", data: { ...funeral, cause: s.deathCause } });
       ctx.newEvents = [
         { at: ctx.now, kind: "born", data: { generation: ctx.newRow.generation, ...(after.inherit ? { inherited: after.inherit } : {}) } },
       ];

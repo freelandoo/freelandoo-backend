@@ -401,7 +401,9 @@ class MeuMundoService {
     const sign = signPoint(lot);
     const nearDoor = pos && Math.hypot(pos.x - door.x, pos.z - door.z) <= VISIT_RULES.enterRadius;
     const nearSign = pos && Math.hypot(pos.x - sign.x, pos.z - sign.z) <= SIGN_RADIUS;
-    if (!nearDoor && !nearSign) {
+    // 03/12/2026 (Alex): sem energia, o dono "aparece em casa já" — o servidor confere a vida
+    const spentHome = !nearDoor && !nearSign && isOwner && (await require("./MeuMundoLifeService").playBlock(idUser)) === "spent";
+    if (!nearDoor && !nearSign && !spentHome) {
       return { error: "Chegue mais perto da porta", statusCode: 409 };
     }
     const def = interiorFor(levelDef(house.level).level);
