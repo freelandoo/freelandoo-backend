@@ -34,19 +34,40 @@ class AudioTrackStorage {
     return rows[0] || null;
   }
 
-  static async create(conn, { title, artist = null, storage_key, cover_key = null, duration_ms = 0, sort_order = 0, is_active = true }) {
+  // Linhas ativas com os campos da busca (índice em memória de utils/audioSearch).
+  static async listActiveForSearch(conn) {
+    const { rows } = await conn.query(
+      `SELECT * FROM public.tb_audio_track WHERE is_active = TRUE ORDER BY sort_order ASC, created_at DESC`
+    );
+    return rows;
+  }
+
+  static async getBySourceRef(conn, source, sourceRef) {
+    const { rows } = await conn.query(
+      `SELECT * FROM public.tb_audio_track WHERE source = $1 AND source_ref = $2 LIMIT 1`,
+      [source, sourceRef]
+    );
+    return rows[0] || null;
+  }
+
+  static async create(conn, {
+    title, artist = null, storage_key, cover_key = null, duration_ms = 0, sort_order = 0, is_active = true,
+    theme = null, genre = null, tags = [], lyrics = null, source = null, source_ref = null,
+  }) {
     const { rows } = await conn.query(
       `INSERT INTO public.tb_audio_track
-         (title, artist, storage_key, cover_key, duration_ms, sort_order, is_active)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
+         (title, artist, storage_key, cover_key, duration_ms, sort_order, is_active,
+          theme, genre, tags, lyrics, source, source_ref)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
        RETURNING *`,
-      [title, artist, storage_key, cover_key, duration_ms, sort_order, is_active]
+      [title, artist, storage_key, cover_key, duration_ms, sort_order, is_active,
+        theme, genre, tags, lyrics, source, source_ref]
     );
     return rows[0];
   }
 
   static async update(conn, id, patch) {
-    const allowed = ["title", "artist", "cover_key", "duration_ms", "sort_order", "is_active"];
+    const allowed = ["title", "artist", "cover_key", "duration_ms", "sort_order", "is_active", "theme", "genre", "tags", "lyrics"];
     const fields = [];
     const values = [];
     let i = 1;
