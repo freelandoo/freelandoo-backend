@@ -148,6 +148,8 @@ async function charge(ctx, idUser, { currency, amount, ref, what }) {
     ctx.coins -= amount;
     return null;
   }
+  // janela de testes do admin: Gold infinito (não debita)
+  if (ctx.rich) return null;
   const c = ctx.client;
   const wallet = await PolenStorage.getOrCreateWallet(c, idUser);
   await c.query(`SAVEPOINT mm_polens`);
@@ -316,7 +318,11 @@ class MeuMundoLifeService {
       events.push(...sim.events);
       if (admin) Life.adminTopUp(s);
       coins = wallet.coins;
-      const ctx = { now, row, coins, events, client: c, pantry, diet };
+      // janela de testes do admin: Esmeralda infinita — o saldo real não desce (ganho entra)
+      const rich = admin && isRichWindow(now);
+      const base = coins;
+      if (rich) coins += RICH;
+      const ctx = { now, row, coins, events, client: c, pantry, diet, rich };
       const extra = act ? await act(s, ctx) : {};
       if (extra && extra.error) {
         await c.query("ROLLBACK");
@@ -355,7 +361,8 @@ class MeuMundoLifeService {
       if (ctx.newRow) await MeuMundoLifeStorage.upsertDay(c, idCharacter, state.dayAcc, Life.dayCondition(state.dayAcc), false);
       await MeuMundoLifeStorage.insertEvents(c, row.id_character, events);
       if (ctx.newEvents) await MeuMundoLifeStorage.insertEvents(c, idCharacter, ctx.newEvents);
-      const emerald = await settleEmerald(c, idUser, purse, Math.max(0, ctx.coins), sim.earned, ctx.what);
+      const emerald = await settleEmerald(c, idUser, purse, rich ? Math.max(base, ctx.coins - RICH) : Math.max(0, ctx.coins), sim.earned, ctx.what);
+      if (rich) emerald.balance += RICH;
       await MeuMundoLifeStorage.setCoins(c, idUser, emerald.frac);
       await MeuMundoLifeStorage.savePantry(c, idUser, pantry0, pantry);
       // O que a sala desenha (B3): o corpo da espécie do personagem ativo (ou a condição).
@@ -689,6 +696,7 @@ class MeuMundoLifeService {
     try {
       const w = await PolenStorage.getWallet(pool, idUser);
       polens = w ? Number(w.balance) : 0; // sem carteira ainda = saldo zero de verdade
+      if (await richAdmin(idUser)) polens += RICH;
     } catch (err) {
       log.warn("polens_wallet_fail", { message: err.message });
     }
@@ -760,6 +768,24 @@ class MeuMundoLifeService {
 MeuMundoLifeService.adminPerks = true;
 
 /**
+ * 03/12/2026 (pedido do Alex): por 3 horas os admins têm Gold e Esmeralda infinitos para testar o jogo.
+ * Gasto não debita; o saldo mostrado ganha RICH. Acaba sozinho em richUntil (depois disso, nada muda).
+ */
+const RICH = 999999;
+MeuMundoLifeService.richUntil = Date.parse("2026-12-03T07:15:00Z");
+function isRichWindow(now) {
+  return MeuMundoLifeService.adminPerks && now < MeuMundoLifeService.richUntil;
+}
+async function richAdmin(idUser) {
+  if (!isRichWindow(Date.now())) return false;
+  try {
+    return await AuthStorage.isAdmin(pool, idUser);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * 03/12/2026: cobrar Gold (Poléns) dentro da transação da vida, de outro serviço (o Doutor vende Tickets de
  * Faísca: MeuMundoGachaService.buyTickets). Mesma `charge` do mercado: `ref` única = nunca cobra duas vezes.
  */
@@ -768,7 +794,7 @@ MeuMundoLifeService.chargeGold = (ctx, idUser, { amount, ref, what }) => charge(
 MeuMundoLifeService.goldNow = async (idUser) => {
   try {
     const w = await PolenStorage.getWallet(pool, idUser);
-    return w ? Number(w.balance) : 0;
+    return (w ? Number(w.balance) : 0) + ((await richAdmin(idUser)) ? RICH : 0);
   } catch (err) {
     log.warn("polens_wallet_fail", { message: err.message });
     return null;
