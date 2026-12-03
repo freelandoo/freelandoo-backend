@@ -251,3 +251,14 @@ test("moedas: luta e minijogo sempre dropam (vitória mais que derrota)", () => 
   assert.ok(A.minigameCoins(8 * 60000, false, r) >= 15)
   assert.equal(A.minigameCoins(0, true, r), 0)
 })
+
+// ── 02/12: minijogo cansa por hora ativa (por cima do "Parado") ──
+test("custo do minijogo: −3,5 energia e −1,5 saciedade por hora ativa, sem estresse", () => {
+  const s = { energy: 50, satiety: 40, stress: 30 };
+  assert.deepEqual(A.applyMinigameCost(s, 60 * MIN), { energy: -3.5, satiety: -1.5 });
+  assert.equal(s.stress, 30);
+  assert.deepEqual(A.applyMinigameCost(s, 8 * MIN), { energy: -0.47, satiety: -0.2 });
+  const z = { energy: 1, satiety: 0 };
+  assert.deepEqual(A.applyMinigameCost(z, 60 * MIN), { energy: -1, satiety: 0 }, "não passa de zero");
+  assert.deepEqual(A.applyMinigameCost({ energy: 50, satiety: 50 }, 0), { energy: 0, satiety: 0 });
+});

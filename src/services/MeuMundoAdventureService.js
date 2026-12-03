@@ -255,7 +255,7 @@ class MeuMundoAdventureService {
    * mede o tempo ativo (segmentos em epoch ms) — o aparelho não diz nada.
    * `actionKey` = sala + partida + pessoa: repetir não credita de novo.
    * Prática (orçamento do dia, janela máxima por partida), XP e o material da
-   * família. Sem custo de energia (a vida já cobra o tempo acordado).
+   * família. Custo: energia e saciedade por hora ativa (Adv.applyMinigameCost).
    */
   static async creditMinigame(idUser, { activity, actionKey, segments, win = false, score = null, players = 1 }) {
     const def = Adv.ACTIVITIES[activity];
@@ -274,6 +274,8 @@ class MeuMundoAdventureService {
       const condition = Adv.conditionFactor(s.energy, s.stress);
       const practice = Adv.practice(s, activity, segs, condition);
       if (practice.activeMs <= 0) return { receipt: null, replay: false };
+      // 02/12: jogar cansa mais que ficar parado (depois da disposição, que é a de antes)
+      const cost = Adv.applyMinigameCost(s, practice.activeMs);
       const adv = await Store.lockAdventure(c, idUser);
       const level = addXp(adv, Adv.minigameXp(practice.activeMs) + (win ? 5 : 0));
       await Store.saveAdventure(c, idUser, { xp: adv.xp, level: adv.level, losses: adv.losses, lossesDay: adv.losses_day });
@@ -294,7 +296,7 @@ class MeuMundoAdventureService {
         rules: Adv.RULES_VERSION,
         activeMs: practice.activeMs,
         result: { activity, win: !!win, condition, players: Math.max(1, Number(players) || 1), ...(score != null && Number.isFinite(Number(score)) ? { score: Number(score) } : {}) },
-        deltas: { xp: level, trainer, attrs: practice.attrs, coins: coins + drops.reduce((a, d) => a + (d.overflowCoins || 0), 0) || undefined },
+        deltas: { xp: level, trainer, attrs: practice.attrs, cost, coins: coins + drops.reduce((a, d) => a + (d.overflowCoins || 0), 0) || undefined },
         items: drops,
       });
       ctx.events.push({ at: ctx.now, kind: "minigame", data: { activity, activeMs: practice.activeMs } });

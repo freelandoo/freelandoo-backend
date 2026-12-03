@@ -80,6 +80,13 @@ const FIGHT_COST = Object.freeze({
   calmAfter: 3,
 });
 
+// ═══ CUSTO DO MINIJOGO (por hora ativa) ═══
+// 2026-12-02 (Alex): o minijogo cansava igual a ficar parado. Agora cada hora
+// ATIVA (medida pela sala) cobra a mais, por cima do "Parado" que a vida já
+// cobra: no total ≈ −8 de energia e −8 de saciedade por hora (treino = −11/−10).
+// Estresse não muda (jogar não estressa nem alivia).
+const MINIGAME_COST_PER_H = Object.freeze({ energy: -3.5, satiety: -1.5 });
+
 const MIN_MS = 60000;
 
 // ═══ RESULTADO E DISPOSIÇÃO (mm3d-60b, pedido do Alex) ═══
@@ -338,6 +345,18 @@ function applyFightCost(s, win, lossesToday, tutorial = false, { noStress = fals
   return { energy: Math.round((s.energy - e0) * 100) / 100, stress: Math.round((s.stress - s0) * 100) / 100 };
 }
 
+/** Custo do minijogo pelo tempo ativo conferido. Aplica em `s` e devolve o delta EFETIVO. */
+function applyMinigameCost(s, activeMs) {
+  const h = Math.max(0, Number(activeMs) || 0) / 3600000;
+  const out = {};
+  for (const [k, perH] of Object.entries(MINIGAME_COST_PER_H)) {
+    const v0 = Number(s[k]) || 0;
+    s[k] = Math.max(0, Math.min(100, v0 + perH * h));
+    out[k] = Math.round((s[k] - v0) * 100) / 100;
+  }
+  return out;
+}
+
 // ═══ B5: INVENTÁRIO DE MONSTROS ═══ — que luta conta e com que nome.
 // Arena ('laminas') e rua ('mob'); o ringue do Boxe (humanos) e o prólogo não.
 // F1 (lore v2): os tipos da luta com os ids novos — cavaleiro (Soldado de Pedra/Cavaleiro Dourado),
@@ -373,6 +392,8 @@ module.exports = {
   minigameXp,
   fightXp,
   applyFightCost,
+  MINIGAME_COST_PER_H,
+  applyMinigameCost,
   FIGHT_DROP,
   fightDropAvg,
   dropCondition,
