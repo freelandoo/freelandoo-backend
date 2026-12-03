@@ -111,19 +111,23 @@ test("a tela: aberto/fechado, setores vencidos e a passagem depois do setor 10",
   assert.equal(D.view(30, {}).at(-1).passage, null, "o último não tem passagem");
 });
 
-test("portal dos Domínios na praça: fora do miolo e da estátua, pilares com colisão e vão livre", () => {
-  const P = C.DOMAIN_PORTAL;
-  assert.ok(P && P.id === "portal-dominios");
-  assert.ok(Math.hypot(P.x, P.z) - P.radius > 7.5, "fora do alcance da estátua de Morkhan");
-  assert.ok(Math.abs(P.x) - 0.45 > 11.5, "o miolo da praça fica livre");
-  const pillars = C.OBSTACLES.filter((b) => b.x === P.x && Math.abs(Math.abs(b.z - P.z) - P.span) < 1e-6);
-  assert.equal(pillars.length, 2);
-  // o vão debaixo do arco é andável
-  assert.ok(C.isSafeSpot(P.x, P.z, resolveCircle, 0.35));
+test("portões dos Domínios no muro: um por Domínio, na ordem da travessia, pilares com colisão e vão livre", () => {
+  const G = C.DOMAIN_GATES;
+  assert.deepEqual(G.map((g) => g.domain), D.DOMAIN_IDS, "um portão por Domínio, na ordem da travessia");
+  assert.deepEqual(G.map((g) => g.order), D.DOMAIN_IDS.map((_, i) => i + 1));
+  assert.equal(new Set(G.map((g) => g.id)).size, G.length);
+  for (const g of G) {
+    // encostado no muro (a menos de 2 m da linha da cerca), longe da praça
+    assert.ok(Math.max(Math.abs(g.x), Math.abs(g.z)) > C.DIMS.bound - 2, `${g.id} no muro`);
+    const pillars = C.OBSTACLES.filter((b) => Math.abs(Math.hypot(b.x - g.x, b.z - g.z) - g.span) < 1e-6 && b.h === g.h);
+    assert.equal(pillars.length, 2, `${g.id}: dois pilares`);
+    assert.ok(C.isSafeSpot(g.x, g.z, resolveCircle, 0.35), `${g.id}: o vão é andável`);
+    assert.ok(C.VISIT_POINTS.some((v) => v.id === "portal_dominios" && v.x === g.x && v.z === g.z), `${g.id}: conta como visita ao portal`);
+  }
   const pay = C.buildCenterPayload();
-  assert.deepEqual(pay.domainPortal, P);
-  assert.ok(C.VISIT_POINTS.some((v) => v.id === "portal_dominios"));
-  assert.ok(C.CENTER_VERSION >= 19);
+  assert.deepEqual(pay.domainGates, G);
+  assert.equal(pay.domainPortal, undefined, "o portal único da praça saiu");
+  assert.ok(C.CENTER_VERSION >= 25);
 });
 
 // ── D2: a Floresta da Lua pela lore ─────────────────────────────────────────

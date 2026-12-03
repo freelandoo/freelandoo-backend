@@ -109,6 +109,20 @@ test("a pé: da chegada se alcança a porta, o retorno e a interação de TODOS 
   assert.ok(walker(0, 7.5), "praça");
 });
 
+test("portões dos Domínios: da chegada se chega a pé a cada um, pelo caminho de pedra até o arco", () => {
+  for (const g of C.DOMAIN_GATES) {
+    assert.ok(walker(g.x, g.z), `${g.id}: alcançável a pé`);
+    // o largo na frente do arco existe e o caminho até ele é chão desenhado (GROUNDS)
+    const inward = [Math.sin(g.facing), Math.cos(g.facing)];
+    for (const d of [0.5, 2, 3.5]) {
+      const x = g.x + inward[0] * d;
+      const z = g.z + inward[1] * d;
+      assert.ok(C.isSafeSpot(x, z, resolveCircle, MOTION.RADIUS), `${g.id}: frente livre a ${d} m`);
+      assert.ok(C.GROUNDS.some((q) => q.rot === 0 && Math.abs(x - q.x) <= q.w / 2 && Math.abs(z - q.z) <= q.d / 2), `${g.id}: chão de pedra a ${d} m`);
+    }
+  }
+});
+
 test("nenhuma porta bloqueada: a faixa de 1,5 m na frente de cada porta é livre", () => {
   for (const p of C.PLACES) {
     // Para fora da fachada = para onde o retorno olha (vale também para o prédio girado).
@@ -184,8 +198,9 @@ test("chegada a pé e portal em lugar livre; payload sem nada de usuário", () =
   assert.equal(p.capacity, 20);
   assert.equal(p.places.length, 20);
   assert.equal(p.obstacles.length, C.OBSTACLES.length);
-  // 37000 (lore v2 C4: Fulvo e o Ciborgue na rua somaram ~0,3 KB; os interiores continuam fora)
-  assert.ok(JSON.stringify(p).length < 37000, "payload pequeno, interiores das oficinas buscados só ao entrar");
+  // 39500 (lore v2 C4: Fulvo e o Ciborgue na rua somaram ~0,3 KB; 03/12: os 7 portões dos Domínios com
+  // pilares e caminhos, ~2,5 KB; os interiores continuam fora)
+  assert.ok(JSON.stringify(p).length < 39500, "payload pequeno, interiores das oficinas buscados só ao entrar");
   assert.ok(p.interiors.hospital && p.interiors.hospital.beds.length >= 6, "interior do hospital no payload");
   assert.ok(!/user|email|token/i.test(JSON.stringify(p)));
 });

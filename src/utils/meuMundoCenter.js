@@ -30,7 +30,7 @@ const path = require("path");
 const { HOSPITAL_INTERIOR } = require("./meuMundoHospital");
 const { CENTER_INTERIORS } = require("./meuMundoCenterInteriors");
 
-const CENTER_VERSION = 24; // (24 = a Fonte do Éter saiu do centro (foi para o bairro) e a árvore do canto nordeste voltou; 23 = a Fonte do Éter no canto nordeste da praça; 22 = a caixa da igreja na largura do modelo, 13 m (sobrava 1,5 m invisível de cada lado); 21 = o Cavaleiro Dourado na calçada do portal dos Bairros, de noite, lore v2 C6; 20 = Pipa na porta do Boxe, lore v2 C5; 19 = o Portal dos Domínios no lado leste da praça, lore v2 D1; 18 = Fulvo no pedestal e o Ciborgue no fundo da Arena, lore v2 C4) sobe quando a planta muda: salas e posições de versões diferentes não se misturam (17 = o Arauto da Lua no pedestal de Morkhan, lore v2 C2; 16 = os dois velhos da praça, lore v2 F4; 15 = sem o Salão do Hall da Fama (a Arena das Lâminas virou o Hall); 14 = Laboratório de Criogenia atrás da academia; 13 = vão supermercado × corrida; 12 = Rua dos Ofícios no nordeste + caminhos até os prédios dos fundos; 11 = Forja e Arsenal atrás da academia; 10 = Morkhan na praça)
+const CENTER_VERSION = 25; // (25 = os 7 portões dos Domínios no muro da cidade, com caminho e placa, no lugar do portal da praça; 24 = a Fonte do Éter saiu do centro (foi para o bairro) e a árvore do canto nordeste voltou; 23 = a Fonte do Éter no canto nordeste da praça; 22 = a caixa da igreja na largura do modelo, 13 m (sobrava 1,5 m invisível de cada lado); 21 = o Cavaleiro Dourado na calçada do portal dos Bairros, de noite, lore v2 C6; 20 = Pipa na porta do Boxe, lore v2 C5; 19 = o Portal dos Domínios no lado leste da praça, lore v2 D1; 18 = Fulvo no pedestal e o Ciborgue no fundo da Arena, lore v2 C4) sobe quando a planta muda: salas e posições de versões diferentes não se misturam (17 = o Arauto da Lua no pedestal de Morkhan, lore v2 C2; 16 = os dois velhos da praça, lore v2 F4; 15 = sem o Salão do Hall da Fama (a Arena das Lâminas virou o Hall); 14 = Laboratório de Criogenia atrás da academia; 13 = vão supermercado × corrida; 12 = Rua dos Ofícios no nordeste + caminhos até os prédios dos fundos; 11 = Forja e Arsenal atrás da academia; 10 = Morkhan na praça)
 const CENTER_CAPACITY = 20;
 
 const round = (v) => Math.round(v * 1000) / 1000;
@@ -318,11 +318,38 @@ const ARRIVAL_SPOTS = Object.freeze([...AVENUE_SPOTS, ...PARKING[0].slots, ...PA
 const ARRIVAL = Object.freeze({ x: -50, z: 4.1, facing: round(Math.PI / 2) });
 // Portal "Bairros": a volta para casa. Atravessar = pedir ao servidor.
 const PORTAL = Object.freeze({ id: "portal-bairros", x: PORTAL_X, z: 0, radius: 4.5, nameKey: "centerHome" });
-// Lore v2 D1: o Portal dos Domínios, no lado leste da praça, de frente para Morkhan
-// (a entrada leste da praça passa por baixo do arco). Leva só ao primeiro Domínio
-// aberto; a tela escolhe entre os já atravessados. Dois pilares com colisão; o vão
-// de 3,5 m entre eles fica livre; o miolo (|x|, |z| <= 11) também. Fora do alcance da estátua (7,5 m).
-const DOMAIN_PORTAL = Object.freeze({ id: "portal-dominios", x: 13.2, z: 0, facing: round(-Math.PI / 2), radius: 2.8, span: 2.2, h: 4.6, nameKey: "centerDomains" });
+// 03/12 (pedido do Alex): os PORTÕES DOS DOMÍNIOS — um por Domínio, no muro da cidade, com
+// placa em cima e caminho até ele (GROUNDS). Substituem o portal único da praça (v19–v24).
+// A ordem é a da travessia (meuMundoDomains.DOMAINS) e corre no sentido horário a partir
+// do portão mais perto da chegada: a Floresta no muro oeste, ao sul da avenida. Quem tenta o
+// portão N antes de vencer o deus do N−1 recebe a recusa do servidor (lockOf → "crossing").
+// Arco a 1,4 m da linha do muro (o vão fica andável), dois pilares com colisão a ±span.
+const GATE_IN = BOUND - 1.4;
+const GATE_SIDES = Object.freeze({
+  w: (t) => ({ x: -GATE_IN, z: t, facing: Math.PI / 2 }),
+  n: (t) => ({ x: t, z: GATE_IN, facing: Math.PI }),
+  e: (t) => ({ x: GATE_IN, z: t, facing: -Math.PI / 2 }),
+  s: (t) => ({ x: t, z: -GATE_IN, facing: 0 }),
+});
+const DOMAIN_GATES = Object.freeze(
+  [
+    ["floresta", "w", -30],
+    ["canion", "n", -46],
+    ["gelo", "n", 20],
+    ["fabrica", "e", 2],
+    ["vulcao", "e", -36],
+    ["orbital", "s", 38],
+    ["vermelha", "s", -2],
+  ].map(([domain, side, t], i) => {
+    const p = GATE_SIDES[side](t);
+    return Object.freeze({ id: `portao-${domain}`, domain, order: i + 1, side, x: round(p.x), z: round(p.z), facing: round(p.facing), radius: 3.2, span: 2.2, h: 5.4, nameKey: `domName_${domain}` });
+  })
+);
+/** Os dois pilares do portão (x, z), ao longo do muro. */
+function gatePillars(g) {
+  const along = g.side === "w" || g.side === "e" ? [0, 1] : [1, 0];
+  return [-1, 1].map((s) => [round(g.x + along[0] * s * g.span), round(g.z + along[1] * s * g.span)]);
+}
 
 // ═══ HOSPITAL (mm3d-26) ═══ — pátio, baia da ambulância e o caminho até o anel.
 // Medidas no quadro do hospital: X = lateral da fachada (o X local do modelo),
@@ -375,6 +402,31 @@ const GROUNDS = Object.freeze([
     // Laboratório de Criogenia (B12): vão hospital × academia até o largo em frente à porta.
     { kind: "walk", x: -24, z: -38.25, w: 3, d: 20.5 },
     { kind: "pave", x: -15.75, z: -48.25, w: 19.5, d: 3.5 },
+    // ── 03/12: CAMINHOS até os portões dos Domínios (cada um sai da rede de calçadas que já
+    // existe e termina num largo de pedra na frente do arco). ──
+    // I Floresta: da calçada da avenida, descendo pela faixa oeste até o muro.
+    { kind: "walk", x: -58, z: -14.75, w: 3, d: 23.5 },
+    { kind: "pave", x: -60.5, z: -30, w: 6, d: 7 },
+    // II Cânion: o caminho do Rolê Noturno continua subindo pela lateral oeste.
+    { kind: "walk", x: -58, z: 46.5, w: 3, d: 24 },
+    { kind: "walk", x: -53.25, z: 57, w: 7.5, d: 3 },
+    { kind: "pave", x: -46, z: 60.5, w: 7, d: 6 },
+    // III Gelo: do largo do Boxe, atrás do supermercado.
+    { kind: "walk", x: 11.25, z: 56.5, w: 10.5, d: 3 },
+    { kind: "pave", x: 20, z: 60.5, w: 7, d: 6 },
+    // IV Fábrica: a rua de pedra da Rua dos Ofícios desce atrás da universidade.
+    { kind: "pave", x: 57.5, z: 10.25, w: 5, d: 11.5 },
+    { kind: "pave", x: 60.5, z: 2, w: 6, d: 7 },
+    // V Vulcão: do anel pelo vão biblioteca × escola até o muro leste.
+    { kind: "walk", x: 43, z: -36, w: 30, d: 3 },
+    { kind: "pave", x: 60.5, z: -36, w: 6, d: 7 },
+    // VI Orbital: do largo da Arena das Lâminas, atrás da escola.
+    { kind: "walk", x: 31.25, z: -58.5, w: 6.5, d: 3 },
+    { kind: "pave", x: 38, z: -60.5, w: 7, d: 6 },
+    // VII Vermelha: do largo do Laboratório pelo vão Laboratório × Arena das Lâminas.
+    { kind: "walk", x: -3.25, z: -48.25, w: 5.5, d: 3.5 },
+    { kind: "walk", x: -2, z: -54, w: 3, d: 8 },
+    { kind: "pave", x: -2, z: -60.5, w: 7, d: 6 },
   ].map((g) => Object.freeze({ ...g, rot: 0 })),
 ]);
 // Ambulância estacionada na baia, de bico para a praça (pronta para sair).
@@ -400,8 +452,10 @@ const STREET_TREES = Object.freeze(
   [
     // mm3d-60q: [−58, 20], [58, 30] e [−60, 30] saíram de cima dos caminhos novos;
     // [−17, −56] e [−7, −56] ocupam o terreno onde ficavam as oficinas.
-    [-61.5, 20], [-58, 40], [-33, 61], [32, 62], [5, 62], [40, 58], [61.5, 27], [58, 10], [58, -12],
-    [58, -36], [58, -58], [27, -62], [0, -58], [-26, -56], [-58, -44], [-61.8, 30], [-17, -56], [-7, -56],
+    // 03/12 (portões dos Domínios): [−58, 40], [58, 10], [58, −36] e [0, −58] saíram de cima dos
+    // caminhos novos para [−62, 46], [61.8, 12], [58, −46] e [2.8, −56].
+    [-61.5, 20], [-62, 46], [-33, 61], [32, 62], [5, 62], [40, 58], [61.5, 27], [61.8, 12], [58, -12],
+    [58, -46], [58, -58], [27, -62], [2.8, -56], [-26, -56], [-58, -44], [-61.8, 30], [-17, -56], [-7, -56],
   ].map(([x, z]) => Object.freeze([x, z, 1.1]))
 );
 
@@ -436,8 +490,8 @@ function buildObstacles() {
   for (const [x, z, s] of PLAZA_TREES) push(x, z, 0.35 * s, 0.35 * s, 0, 3.4 * s);
   for (const [x, z] of STREET_LAMPS) push(x, z, 0.2, 0.2, 0, 3.6);
   for (const [x, z, s] of STREET_TREES) push(x, z, 0.35 * s, 0.35 * s, 0, 3.4 * s);
-  // Portal dos Domínios (D1): os dois pilares do arco.
-  for (const s of [-1, 1]) push(DOMAIN_PORTAL.x, DOMAIN_PORTAL.z + s * DOMAIN_PORTAL.span, 0.45, 0.45, 0, DOMAIN_PORTAL.h);
+  // Portões dos Domínios (03/12): os dois pilares de cada arco.
+  for (const g of DOMAIN_GATES) for (const [x, z] of gatePillars(g)) push(x, z, 0.45, 0.45, 0, g.h);
   // Portal: dois pilares ladeando a avenida.
   for (const z of [-5.6, 5.6]) push(PORTAL_X - 1, z, 0.5, 0.5, 0, 6);
   // Cerca viva em volta, com o portão (fechado) atrás do portal.
@@ -460,8 +514,8 @@ const VISIT_POINTS = Object.freeze(
     { id: "praca", x: 0, z: 0, half: PLAZA },
     { id: "estatua_morkhan", x: MONUMENT.x, z: MONUMENT.z, r: 8 },
     { id: "portal", x: PORTAL_X, z: 0, r: 7 },
-    // D1: debaixo do arco dos Domínios
-    { id: "portal_dominios", x: DOMAIN_PORTAL.x, z: DOMAIN_PORTAL.z, r: 3 },
+    // D1: debaixo do arco dos Domínios (03/12: qualquer um dos portões do muro vale)
+    ...DOMAIN_GATES.map((g) => ({ id: "portal_dominios", x: g.x, z: g.z, r: 3 })),
     // C4: o canto do Ciborgue, atrás da porta da Arena (talk:ciborgue vale daqui ou da porta)
     { id: "laminas_fundo", x: 25, z: -60.6, r: 3 },
     // C5: o lugar da Pipa, ao lado da porta do Boxe (talk:pipa vale daqui ou da porta)
@@ -572,7 +626,7 @@ function buildCenterPayload() {
     statueAssets: STATUE_ASSETS,
     arrival: ARRIVAL,
     portal: PORTAL,
-    domainPortal: DOMAIN_PORTAL,
+    domainGates: DOMAIN_GATES,
     npcs: STREET_NPCS,
     obstacles: OBSTACLES,
     limit: LIMIT,
@@ -592,7 +646,7 @@ module.exports = {
   ARRIVAL_SPOTS,
   PARKING,
   PORTAL,
-  DOMAIN_PORTAL,
+  DOMAIN_GATES,
   MONUMENT,
   STREET_NPCS,
   VISIT_POINTS,
