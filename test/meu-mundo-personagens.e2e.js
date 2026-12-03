@@ -130,7 +130,8 @@ async function main() {
   const fz = await Chars.fuse(A, { a: aur.id, b: active0.id, species: "raposa" });
   check("mistura gera o filho da espécie escolhida", !fz.error && fz.fused && fz.fused.species === "raposa", JSON.stringify(fz.error || fz.fused));
   check("personalidade do primeiro", fz.fused && (!temperAur || fz.fused.temper === temperAur), JSON.stringify([temperAur, fz.fused && fz.fused.temper]));
-  check("filho herda 20% dos atributos do primeiro (não do segundo)", fz.fused && fz.fused.inherited.intelligence === 180 && fz.fused.inherited.strength < 80, JSON.stringify(fz.fused && fz.fused.inherited));
+  // 03/12/2026: dois adultos longe da morte = 2,5% + 2,5% = 5% do maior de cada atributo
+  check("filho herda 5% do maior atributo dos dois (nenhum perto da morte)", fz.fused && fz.fused.inherited.intelligence === 45 && fz.fused.inherited.strength === 20, JSON.stringify(fz.fused && fz.fused.inherited));
   const kids = fz.characters ? fz.characters.list : [];
   const kid = kids.find((c) => c.id === fz.fused.child);
   // 02/12/2026: o filho chega com 15 anos (o acelerador saiu do jogo)
@@ -220,6 +221,45 @@ async function main() {
   check("loja: a lista mostra o que tem e o que sobra hoje", left.find((o) => o.species === "noctis").have === 10 && left.find((o) => o.species === "noctis").left === 0 && left.find((o) => o.species === "ciborgue").left === 9);
   const fa = await Chars.buyFragments(A, { species: "kragor", qty: 10, key: "frag-0006" });
   check("loja: admin não paga", !fa.error && fa.bought.paid === 0 && (await fq(A, "frag_deus_kragor")) === 10, JSON.stringify(fa.error || fa.bought));
+
+  // ── 03/12/2026 (Alex): mistura pela qualidade, a Nívea leva o morto e sem energia não luta
+  const Cc = crypto.randomUUID();
+  await pool.query(`INSERT INTO tb_user VALUES ($1, 'caio', 'caio@mm.test', FALSE)`, [Cc]);
+  await pool.query(`INSERT INTO tb_mm_clan (id_user, clan, sex) VALUES ($1, 'vampiro', 'm') ON CONFLICT DO NOTHING`, [Cc]);
+  await Life.peek(Cc);
+  for (let i = 0; i < 2; i++) await pool.query(`INSERT INTO tb_mm_character_grant (id_user, species, sex, source, ref) VALUES ($1, 'garras', 'f', 'gift', $2)`, [Cc, `q-${i}`]);
+  const lq = (await Chars.list(Cc)).characters.list.filter((c) => c.status === "capsule");
+  const oldQ = JSON.stringify({ stage: "adult", from: Date.now() - 40 * 86400000, at: Date.now() - 20 * 86400000, ageV: 1, ageOff: 0, wins: 700, old: { at: Date.now() - 3600000, deathAt: Date.now() + 100 * 86400000, quality: true } });
+  await pool.query(`UPDATE tb_mm_character SET growth = $2::jsonb WHERE id_character = ANY($1::uuid[])`, [lq.map((c) => c.id), oldQ]);
+  await pool.query(`UPDATE tb_mm_character SET strength = 1000, attr_peaks = attr_peaks || '{"strength": 1000}'::jsonb WHERE id_character = $1`, [lq[0].id]);
+  const lq2 = (await Chars.list(Cc)).characters.list.find((c) => c.id === lq[0].id);
+  check("lista mostra velho com selo e a nota na mistura", lq2 && lq2.age && lq2.age.stage === "old" && lq2.age.quality === true && lq2.mixGrade === "quality", JSON.stringify(lq2 && [lq2.age, lq2.mixGrade]));
+  const fq2 = await Chars.fuse(Cc, { a: lq[0].id, b: lq[1].id, species: "garras" });
+  check("dois velhos com selo: o filho leva 30% do maior atributo", !fq2.error && fq2.fused && fq2.fused.inherited.strength === 300, JSON.stringify(fq2.error || (fq2.fused && fq2.fused.inherited)));
+  const kq = fq2.fused ? (await pool.query(`SELECT genetics->'mix' AS m FROM tb_mm_character WHERE id_character = $1`, [fq2.fused.child])).rows[0].m : null;
+  check("certidão guarda a % e a nota dos dois", kq && kq.pct === 0.3 && kq.grades && kq.grades.a === "quality" && kq.grades.b === "quality", JSON.stringify(kq));
+
+  // sem energia: não abre luta; o café dá as lutas
+  const Adv = require("../src/services/MeuMundoAdventureService");
+  const act = (await pool.query(`SELECT id_character FROM tb_mm_character WHERE id_user = $1 AND status = 'alive'`, [Cc])).rows[0].id_character;
+  await pool.query(`UPDATE tb_mm_character SET energy = 0, spent = $2::jsonb WHERE id_character = $1`, [act, JSON.stringify({ at: Date.now(), grace: 0, coffee: false })]);
+  const fs0 = await Adv.fightStart(Cc, { origin: "laminas", kind: "cavaleiro" });
+  check("sem energia: a luta é recusada", fs0.code === "spent", JSON.stringify(fs0.code || Object.keys(fs0)));
+  check("sem energia: minijogo recusado", (await Life.playBlock(Cc)) === "spent");
+  await pool.query(`UPDATE tb_mm_character SET spent = $2::jsonb WHERE id_character = $1`, [act, JSON.stringify({ at: Date.now(), grace: 1, coffee: true })]);
+  const fs1 = await Adv.fightStart(Cc, { origin: "laminas", kind: "cavaleiro" });
+  const sp1 = (await pool.query(`SELECT spent FROM tb_mm_character WHERE id_character = $1`, [act])).rows[0].spent;
+  check("com o café: abre a luta e gasta uma", !fs1.code && sp1 && sp1.grace === 0, JSON.stringify([fs1.code, sp1]));
+
+  // morreu: a Nívea leva o corpo (metade) para o freezer, só para a mistura; nasce outro
+  await pool.query(`UPDATE tb_mm_character SET status = 'dead', died_at = NOW(), death_cause = 'velhice', strength = 400, attr_peaks = attr_peaks || '{"strength": 500}'::jsonb, spent = NULL WHERE id_character = $1`, [act]);
+  const nv = await Life.newcomer(Cc);
+  check("a Nívea leva: guarda metade", !nv.error && nv.nivea && nv.nivea.keep === 0.5 && nv.inherited === null, JSON.stringify(nv.error || nv.nivea));
+  const body = (await pool.query(`SELECT status, strength, attr_peaks->>'strength' AS pk, growth FROM tb_mm_character WHERE id_character = $1`, [act])).rows[0];
+  check("o corpo vai para o freezer com metade e marcado como final", body.status === "capsule" && Number(body.strength) === 200 && Number(body.pk) === 250 && body.growth && body.growth.final, JSON.stringify(body));
+  check("um vivo por pessoa depois da Nívea", Number((await pool.query(`SELECT COUNT(*) FROM tb_mm_character WHERE id_user = $1 AND status = 'alive'`, [Cc])).rows[0].count) === 1);
+  check("o morto não descongela", (await Chars.use(Cc, act)).code === "final");
+
 
   console.log(`\n${PASS} ok, ${FAIL} falha(s)`);
   await pool.end();

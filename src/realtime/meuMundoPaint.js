@@ -215,6 +215,8 @@ class PaintRoom extends Room {
       log.warn("paint.join_denied", { roomId: this.roomId });
       throw new ServerError(CLOSE.FORBIDDEN, "acesso negado ao Paint");
     }
+    // SPENT (03/12/2026): sem energia não entra em minijogo (só dormindo)
+    if (await require("../services/MeuMundoLifeService").playBlock(userId)) throw new ServerError(CLOSE.FORBIDDEN, "sem energia");
     const prev = byUser.get(userId);
     if (prev && !(prev.room === this && prev.sessionId === client.sessionId)) prev.room.replace(prev.sessionId, prev.room === this);
     let slot;

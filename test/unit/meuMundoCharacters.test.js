@@ -171,9 +171,9 @@ test("mig 340: a tabela skin → espécie do SQL é a mesma de LEGACY_SPECIES", 
   assert.deepEqual(Object.fromEntries(rows), { ...C.LEGACY_SPECIES });
 });
 
-test("mistura do laboratório (09/11): resultado fixo — o primeiro passa 20% dos atributos, a espécie é escolhida", () => {
-  assert.deepEqual(C.mixInherit({ strength: 500, speed: 50, intelligence: 0 }), { strength: 100, intelligence: 0, dexterity: 0, speed: 10, accuracy: 0 });
-  assert.deepEqual(C.mixInherit(null), { strength: 0, intelligence: 0, dexterity: 0, speed: 0, accuracy: 0 });
+test("mistura do laboratório (09/11; % pela qualidade em 03/12/2026): resultado fixo, a espécie é escolhida", () => {
+  assert.deepEqual(C.mixInherit({ strength: 500, speed: 50, intelligence: 0 }, { strength: 100, speed: 80 }, 0.2), { strength: 100, intelligence: 0, dexterity: 0, speed: 16, accuracy: 0 });
+  assert.deepEqual(C.mixInherit(null, null, 0.3), { strength: 0, intelligence: 0, dexterity: 0, speed: 0, accuracy: 0 });
   assert.deepEqual(C.mixSpecies("aurion", "raposa"), ["aurion", "raposa"]);
   assert.deepEqual(C.mixSpecies("raposa", "raposa"), ["raposa"]);
   assert.equal(C.mixCount(0, 0), 1);

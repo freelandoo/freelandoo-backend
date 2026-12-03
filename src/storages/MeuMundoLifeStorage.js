@@ -39,6 +39,8 @@ function rowToState(r) {
     accuracy: r.accuracy != null ? r.accuracy : 0,
     // mig 477: vigor = HP dos minijogos (DEFAULT 0)
     vigor: r.vigor != null ? r.vigor : 0,
+    // mig 478: sem energia até dormir (null = normal)
+    spent: r.spent || null,
     budget: r.attr_budget || { days: {} },
     fertility: r.fertility,
     // mig 297: maior valor já alcançado (o piso que não se perde sai dele)
@@ -91,6 +93,7 @@ const COLS = [
   "accuracy",
   "activity_station",
   "vigor",
+  "spent",
 ];
 
 function values(s) {
@@ -114,6 +117,7 @@ function values(s) {
     s.accuracy || 0,
     a.station || null,
     s.vigor || 0,
+    s.spent ? JSON.stringify(s.spent) : null,
   ];
 }
 

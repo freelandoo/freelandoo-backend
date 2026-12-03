@@ -26,6 +26,7 @@ const EmeraldStorage = require("../storages/EmeraldStorage");
 const { rowToState } = require("../storages/MeuMundoLifeStorage");
 const Cars = require("../utils/meuMundoCars");
 const Life = require("../utils/meuMundoLife");
+const Adv = require("../utils/meuMundoAdventure");
 const Soul = require("../utils/meuMundoSoul");
 const { characterHeight, speciesOf } = require("../utils/meuMundoSpecies");
 const Chars = require("../utils/meuMundoCharacters");
@@ -107,6 +108,12 @@ const LIFE_NOTICES = {
   wish_ok: 3,
   wish_fail: 2,
 };
+
+/** AGE: o XP de aventura do personagem (mig 435; sem linha = 0). */
+async function charXp(c, idCharacter) {
+  const r = await c.query(`SELECT xp FROM tb_mm_char_adventure WHERE id_character = $1`, [idCharacter]);
+  return r.rows[0] ? Number(r.rows[0].xp) || 0 : 0;
+}
 
 async function recordNotices(c, idUser, idCharacter, needs, events) {
   const out = [];
@@ -303,6 +310,8 @@ class MeuMundoLifeService {
       // B3: personagens a entregar (conversão da mig 340, prêmios, presentes) vão para a cápsula.
       await CharacterService().claimGrants(c, idUser, now, row ? Soul.soulOf(rowToState(row)).temper : null);
       const s = rowToState(row);
+      // AGE (03/12/2026): a idade conta o XP do personagem em vitórias de referência
+      s._expWins = Adv.expWins(await charXp(c, row.id_character));
       // mm3d-72: a alma antes da simulação (o comilão tem o apetite do corpo no alto)
       Soul.soulOf(s);
       // Admin (testes): energia infinita, nunca exausto, fôlego sem fim (vale também no tempo fora do jogo).
@@ -728,17 +737,40 @@ class MeuMundoLifeService {
     });
   }
 
+  /**
+   * SPENT (03/12/2026): pode entrar num minijogo agora? Lê sem travar e simula uma CÓPIA até agora
+   * (a vida é determinística). Devolve o código do erro ou null.
+   */
+  static async playBlock(idUser) {
+    const r = await pool.query(
+      `SELECT * FROM tb_mm_character WHERE id_user = $1 AND status IN ('alive', 'dead')
+        ORDER BY (status = 'alive') DESC, generation DESC LIMIT 1`,
+      [idUser]
+    );
+    const row = r.rows[0];
+    if (!row) return null;
+    const s = rowToState(row);
+    if (s.status !== "alive") return "dead";
+    if (MeuMundoLifeService.adminPerks && (await AuthStorage.isAdmin(pool, idUser))) return null;
+    Life.simulate(s, Date.now());
+    return Life.canPlay(s) ? null : "spent";
+  }
+
+  /**
+   * Morreu (03/12/2026, regra do Alex): no dia seguinte ele está na cama; ao pedir para levantar,
+   * a NÍVEA vem buscar o corpo e o leva para o freezer do Laboratório com METADE dos atributos
+   * (NIVEA.KEEP). Ele fica lá só para a mistura (growth.final: não descongela) e nasce um hóspede
+   * novo — sem herança e sem funeral (a herança agora é a mistura).
+   */
   static async newcomer(idUser) {
     return MeuMundoLifeService.withLife(idUser, async (s, ctx) => {
       if (s.status !== "dead") return fail("alive");
       await MeuMundoLifeStorage.markDeathSeen(ctx.client, ctx.row.id_character);
-      const after = Life.afterlife(s);
-      const funeral = { paidBy: after.funeral.paidBy, coins: after.funeral.coins };
-      if (funeral.paidBy === "player") {
-        funeral.coins = Math.min(after.funeral.coins, Math.max(0, Math.floor(ctx.coins)));
-        ctx.coins -= funeral.coins;
-      }
-      const n = Life.applyInheritance(Life.birth(crypto.randomInt(1, 2 ** 31 - 1), ctx.now), after.inherit);
+      const lost = Life.niveaTakes(s, ctx.now);
+      await MeuMundoLifeStorage.markFrozen(ctx.client, ctx.row.id_character, ctx.now);
+      const funeral = { paidBy: "nivea", coins: 0 };
+      const after = { inherit: null };
+      const n = Life.birth(crypto.randomInt(1, 2 ** 31 - 1), ctx.now);
       // 25/11: o herdeiro é outro — nunca com a personalidade de quem se foi
       n.soul = Soul.bornSoul(n.seed, Soul.soulOf(s).temper);
       // B3: o herdeiro é da mesma espécie, filho de quem morreu (linhagem do certificado).
@@ -756,7 +788,8 @@ class MeuMundoLifeService {
       ctx.newEvents = [
         { at: ctx.now, kind: "born", data: { generation: ctx.newRow.generation, ...(after.inherit ? { inherited: after.inherit } : {}) } },
       ];
-      return { newcomer: true, funeral, inherited: after.inherit };
+      ctx.events.push({ at: ctx.now, kind: "nivea", data: { lost } });
+      return { newcomer: true, funeral, inherited: null, nivea: { keep: Life.NIVEA.KEEP, lost } };
     });
   }
 }

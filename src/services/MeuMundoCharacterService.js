@@ -49,7 +49,15 @@ const ERRORS = {
   fragDaily: ["Você já comprou o máximo de fragmentos dele hoje", 409],
   notPlayable: ["Esse personagem ainda não pode ser despertado", 409],
   fragments: ["Fragmentos insuficientes", 409],
+  // 03/12/2026: quem a Nívea levou fica no freezer só para a mistura
+  final: ["Ele já morreu: a Nívea o guardou só para a mistura", 409],
 };
+
+/** AGE (03/12/2026): etapa, selo e se já morreu — o que a mistura e a tela leem. */
+function ageOfState(s) {
+  const g = (s && s.growth) || {};
+  return { stage: Life.ageStage(s), quality: !!(g.old && g.old.quality), final: Life.isFinal(s) };
+}
 const fail = (code) => {
   const [error, statusCode] = ERRORS[code] || ["Não foi possível", 400];
   return { error, statusCode, code };
@@ -138,6 +146,9 @@ function summary(row, s, k, now) {
     height: characterHeight({ ...who, growth: s.growth }, t),
     stage,
     adult: stage === "adult",
+    // AGE (03/12/2026): jovem/adulto/velho, selo de qualidade, morto (Nívea) e a nota na mistura
+    age: ageOfState(s),
+    mixGrade: Chars.mixGrade(ageOfState(s)),
     activeDays: Chars.activeDays(s.growth, t),
     // 03/12/2026: dias treinados com a pessoa (a mistura pede FUSION.MIN_DAYS)
     trainedDays: Chars.trainedDays(growthOf(row, s), t),
@@ -229,6 +240,11 @@ async function freezeActive(c, s, ctx, by) {
     ctx.events.push({ at: ctx.now, kind: "capsule_in", data: { by } });
   } else if (s.status === "dead") {
     await LS.markDeathSeen(c, ctx.row.id_character);
+    // 03/12/2026: trocou com o morto na cama = a Nívea leva o corpo para o freezer (metade dos atributos)
+    const lost = Life.niveaTakes(s, ctx.now);
+    await LS.save(c, ctx.row.id_character, s);
+    await LS.markFrozen(c, ctx.row.id_character, ctx.now);
+    ctx.events.push({ at: ctx.now, kind: "nivea", data: { lost } });
   }
   return null;
 }
@@ -304,6 +320,7 @@ class MeuMundoCharacterService {
       const target = await LS.lockCharacter(c, idUser, rawId);
       if (!target) return fail("notFound");
       if (target.status !== "capsule") return fail("notCapsule");
+      if (Life.isFinal(rowToState(target))) return fail("final");
       const before = Soul.soulOf(s).temper;
       const frozen = await freezeActive(c, s, ctx, "swap");
       if (frozen) return frozen;
@@ -356,6 +373,8 @@ class MeuMundoCharacterService {
           lineage: row.lineage_gen || 1,
           count: Number(row.genetics && row.genetics.mix && row.genetics.mix.count) || 0,
           active: id === activeId,
+          // 03/12/2026: a nota na mistura (selo / velho / longe da morte)
+          grade: Chars.mixGrade(ageOfState(st)),
         });
       }
       const [A, B] = parents;
@@ -367,11 +386,12 @@ class MeuMundoCharacterService {
       const W = A.species === species ? A : B;
       const sex = def.sex || W.sex;
 
-      // O filho: personalidade do primeiro (igual) e 20% de cada atributo dele
+      // O filho: personalidade do primeiro (igual); atributos pela qualidade dos dois (mixPercent)
       const seed = Chars.fusionSeed(A.seed, B.seed);
       const child = Life.birth(seed, ctx.now);
       child.personality = { ...A.personality };
-      const inherit = Chars.mixInherit(A.peaks);
+      const pct = Chars.mixPercent(A.grade, B.grade);
+      const inherit = Chars.mixInherit(A.peaks, B.peaks, pct);
       Life.applyInheritance(child, inherit);
       child.soul = withTemper(Soul.bornSoul(seed), A.temper);
       Soul.soulOf(child);
@@ -409,6 +429,9 @@ class MeuMundoCharacterService {
         // resultado fixo: o primeiro ("a") passa personalidade e atributos; a espécie veio de `species`
         first: "a",
         species: W === A ? "a" : "b",
+        // 03/12/2026: a porcentagem e a nota de cada pai
+        pct,
+        grades: { a: A.grade, b: B.grade },
         temper: A.temper || null,
       };
       const row = await LS.insert(c, idUser, await LS.nextGeneration(c, idUser), child, {

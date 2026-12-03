@@ -51,6 +51,8 @@ const ERRORS = {
   replay: ["Não foi possível conferir a luta", 422],
   clock: ["A gravação da luta não bate com o tempo", 422],
   dead: ["Hóspede sem vida", 409],
+  // SPENT (03/12/2026): zerou a energia — só dormindo (o café dá mais 3 lutas, uma vez)
+  spent: ["Sem energia: ele precisa dormir para lutar de novo", 409],
   tutorial: ["A luta de treino é só no prólogo", 403],
   // trilha E16: preparo
   prepitem: ["Isso não é um consumível de preparo", 400],
@@ -134,6 +136,8 @@ async function settleFight(s, ctx, idUser, fight, verdict) {
   // resultado × disposição (energia/estresse de ANTES da luta) — mm3d-60b
   const mult = Adv.fightGainMult(verdict.win, before.energy, before.stress);
   const cost = Adv.applyFightCost(s, verdict.win, streak, tutorial, { noStress: godLoss });
+  // SPENT: a luta levou a energia a zero
+  Life.markSpent(s, ctx.now, ctx.events);
   // Prática: tempo ATIVO conferido, terminando agora (a luta acabou agora).
   const activeMs = Math.round(verdict.activeSteps * FightSim.DT * 1000);
   const activity = origin === "boxe" ? "boxe" : "laminas";
@@ -288,6 +292,8 @@ class MeuMundoAdventureService {
       const practice = { attrs, activeMs };
       // 02/12: jogar cansa mais que ficar parado (depois da disposição, que é a de antes)
       const cost = Adv.applyMinigameCost(s, practice.activeMs);
+      // SPENT: o minijogo levou a energia a zero
+      Life.markSpent(s, ctx.now, ctx.events);
       const adv = await Store.lockAdventure(c, idUser);
       const level = addXp(adv, Adv.minigameXp(practice.activeMs) + (win ? 5 : 0));
       await Store.saveAdventure(c, idUser, { xp: adv.xp, level: adv.level, losses: adv.losses, lossesDay: adv.losses_day });
@@ -417,6 +423,11 @@ class MeuMundoAdventureService {
     const clan = clanOfBody(worn) ?? (await MeuMundoStorage.getClan(db, idUser)).clan;
     return MeuMundoLifeService.withLife(idUser, async (s, ctx) => {
       if (s.status !== "alive") return fail("dead");
+      // SPENT: sem energia não abre luta (só as do café); a de treino do prólogo fica de fora
+      if (origin !== "tutorial") {
+        if (!Life.canFight(s)) return fail("spent");
+        Life.useGrace(s);
+      }
       const c = ctx.client;
       // a luta de treino não cobra nada: só abre nos passos de luta do prólogo
       if (origin === "tutorial" && !(await require("./MeuMundoQuestService").tutorialOpen(c, idUser))) return fail("tutorial");

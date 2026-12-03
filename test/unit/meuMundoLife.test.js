@@ -227,6 +227,7 @@ test("nasce fraco (dezenas) e a escala é longa: 72 h de treino dão ~+20; um an
   L.simulate(s, T0 + 72 * H, w);
   assert.ok(s.strength - s0 > 8 && s.strength - s0 < 35, `72 h: ${s0} → ${s.strength}`);
   for (let t = T0 + 72 * H; t < T0 + 365 * 24 * H; t += 72 * H) {
+    s.wearDays = 0; // AGE (03/12/2026): aqui só a escala do atributo — a velhice fica de fora
     L.startActivity(s, "training", 72, t, null, "academia");
     L.simulate(s, t + 72 * H, w);
   }

@@ -252,6 +252,39 @@ function levelForFactor(L, f) {
   while (M > L && ruler(M - 1) >= want) M--;
   return M;
 }
+// ═══ VITÓRIAS DE REFERÊNCIA (03/12/2026, idade pela experiência — meuMundoLife.js AGE) ═══
+// O XP de uma vitória sobe com o nível; para a idade valer igual em qualquer nível, o XP do
+// personagem é contado em VITÓRIAS NA RUA do nível em que ele estava: WIN_XP(L) = a média do XP de
+// uma vitória contra o monstro da rua de quem é nível L (tipos com o mesmo peso, fatores da rua).
+const WIN_KINDS = Object.freeze(["cavaleiro", "stone", "wolf", "ciborgue", "garras", "brute"]);
+const winXpMemo = new Map();
+function refWinXp(L) {
+  const lv = Math.max(1, Math.round(Number(L) || 1));
+  if (winXpMemo.has(lv)) return winXpMemo.get(lv);
+  let p0 = 0;
+  let xs = 0;
+  for (const [p, f] of STREET_FACTORS) {
+    const M = levelForFactor(lv, f);
+    const avg = WIN_KINDS.reduce((a, k) => a + fightXp(k, M, true), 0) / WIN_KINDS.length;
+    xs += (p - p0) * avg;
+    p0 = p;
+  }
+  winXpMemo.set(lv, xs);
+  return xs;
+}
+/** Quantas vitórias de referência o XP total vale (subindo de nível como quem só luta na rua). */
+function expWins(totalXp) {
+  let xp = Math.max(0, Number(totalXp) || 0);
+  let wins = 0;
+  for (let L = 1; xp > 0 && L < 100000; L++) {
+    const need = xpToNext(L);
+    const take = Math.min(xp, need);
+    wins += take / refWinXp(L);
+    xp -= take;
+  }
+  return Math.round(wins * 100) / 100;
+}
+
 function rollMobLevel(playerLevel, rand) {
   const L = Math.max(1, Math.round(Number(playerLevel) || 1));
   const r = rand();
@@ -433,6 +466,8 @@ module.exports = {
   practice,
   minigameXp,
   fightXp,
+  refWinXp,
+  expWins,
   applyFightCost,
   MINIGAME_COST_PER_H,
   applyMinigameCost,

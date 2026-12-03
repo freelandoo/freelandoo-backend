@@ -93,6 +93,23 @@ const LIFE = Object.freeze({
   WARN_LEFT_DAYS: 30,
 });
 
+// ═══ IDADE PELA EXPERIÊNCIA (03/12/2026, regra do Alex) ═══ — o personagem fica adulto e
+// velho pelo que ele VIVE e pelo que ele LUTA: idade = dias de vida (wearDays, que já corre
+// mais rápido quando maltratado) + vitórias ÷ DAY_WINS. "Vitórias" = o XP do personagem
+// contado em vitórias de referência do nível (Adv.expWins — o serviço põe em `s._expWins`).
+//  • 20 vitórias/dia: adulto em 15 dias e velho em 30; 10/dia: 20 e 40; parado: 30 e 60.
+//  • Velho = perto da morte: pode morrer a qualquer momento (DEATH_P por dia, sorteio pela
+//    semente) — o aviso pede a criogenia. Chegou a velho com metade da idade vinda das lutas
+//    (≥ 20 vitórias/dia) = SELO DE QUALIDADE, que vale mais na mistura (characters/rules.ts).
+//  • Quem é de antes da regra começa no ponto em que está, sem pular etapa (ageOff).
+const AGE = Object.freeze({ DAY_WINS: 20, ADULT: 30, OLD: 60, DEATH_P: 0.2, LEGACY_YOUNG: 29, LEGACY_ADULT: 45 });
+
+// ═══ SEM ENERGIA (03/12/2026, regra do Alex) ═══ — zerou a energia acordado: não luta nem
+// entra em minijogo, vai para casa, anda devagar e não corre; um café dá mais GRACE_FIGHTS
+// lutas (uma vez); acordado assim perde HEALTH_H de saúde por hora. Dormir até CLEAR_AT de
+// energia tira o estado.
+const SPENT = Object.freeze({ GRACE_FIGHTS: 3, CLEAR_AT: 60, HEALTH_H: 3, PACE: 0.35, COFFEE: "cafe" });
+
 // ═══ FÔLEGO DE CORRIDA ═══ — segundos de corrida com o fôlego cheio e
 // segundos para encher de novo, pela condição (a sala aplica; ver
 // meuMundoMotion.js STAMINA). Energia geral ≠ fôlego: correr não gasta energia.
@@ -624,6 +641,7 @@ function normalize(s) {
   if (s.peaks && !(s.peaks.vigor >= 0)) s.peaks.vigor = s.vigor;
   if (!s.budget || typeof s.budget !== "object" || !s.budget.days) s.budget = { days: {} };
   if (!(s.wearDays >= 0)) s.wearDays = 0;
+  if (s.spent === undefined) s.spent = null;
   // mm3d-58: hóspede de antes começa a contar pelos dias já vividos.
   if (!s.growth) s.growth = { stage: "young", days: s.wearDays };
   // 2026-11-02: a idade conta do nascimento (from) e o caminho do jovem é medido
@@ -740,6 +758,27 @@ function afterlife(s) {
   };
 }
 
+// ═══ A NÍVEA LEVA O CORPO (03/12/2026, regra do Alex) ═══ — quem morreu vai para o freezer do
+// Laboratório com KEEP dos atributos (e dos picos), marcado como final: só serve para a mistura.
+const NIVEA = Object.freeze({ KEEP: 0.5 });
+function niveaTakes(s, t) {
+  const lost = {};
+  for (const k of ATTRS) {
+    const v0 = Number(s[k]) || 0;
+    s[k] = r2(v0 * NIVEA.KEEP);
+    if (s.peaks) s.peaks[k] = r2((Number(s.peaks[k]) || 0) * NIVEA.KEEP);
+    lost[k] = r2(v0 - s[k]);
+  }
+  s.status = "capsule";
+  s.spent = null;
+  // o banco liga died_at a status = 'dead' (chk_mm_character_dead): a morte fica na ficha do corpo
+  s.growth = { ...s.growth, final: { at: t, diedAt: s.diedAt || t, cause: s.deathCause || null } };
+  s.diedAt = null;
+  freeze(s, t);
+  return lost;
+}
+const isFinal = (s) => !!(s && s.growth && s.growth.final);
+
 /** Novo hóspede com a herança: nunca abaixo do que ele já nasceria; vira o piso dele. */
 function applyInheritance(n, inherit) {
   if (!inherit) return n;
@@ -761,23 +800,82 @@ function growUp(s, t, events) {
   }
   s.health = 100;
   // `head` (dias trazidos ao chegar, arrivalGrowth) fica: os dias treinados continuam certos
-  s.growth = { stage: "adult", from: s.growth.from, at: t, ...(s.growth.head != null ? { head: s.growth.head } : {}) };
+  // a idade pela experiência (ageOff, ageV, wins) continua com ele
+  const { base: _base, days: _days, ...keep } = s.growth;
+  s.growth = { ...keep, stage: "adult", at: t };
   events.push({ at: t, kind: "adult", data: { before, after: Object.fromEntries(TRAINED.map((k) => [k, r2(s[k])])) } });
 }
 
+/** Vitórias de referência do personagem (o serviço põe `_expWins`; fora dele, a última gravada). */
+const winsOf = (s) => Math.max(0, Number(typeof s._expWins === "number" ? s._expWins : s.growth && s.growth.wins) || 0);
+
+/** A idade pela experiência (AGE), em dias equivalentes: dias de vida + vitórias ÷ 20 (+ o ajuste de quem é de antes). */
+function ageOf(s) {
+  const g = s.growth || {};
+  return Math.max(0, (Number(s.wearDays) || 0) + winsOf(s) / AGE.DAY_WINS + (Number(g.ageOff) || 0));
+}
+
 /**
- * Quanto falta para virar adulto (GROWTH): idade, ganho de força e de
- * inteligência desde a partida (pelo pico) e o total 0–1 (média das três
- * partes, cada uma até 1 — só chega a 1 com as três completas).
+ * Primeira vez com o XP na mão (AGE): grava as vitórias e, para quem é de antes da regra, o ajuste
+ * que o deixa na etapa em que estava (jovem até 29, adulto até 45 dias equivalentes).
+ */
+function ageInit(s) {
+  if (typeof s._expWins !== "number" || !s.growth) return;
+  const g = s.growth;
+  g.wins = r2(s._expWins);
+  if (g.ageV === 1) return;
+  g.ageV = 1;
+  g.ageOff = 0;
+  const raw = ageOf(s);
+  const cap = g.stage === "adult" ? AGE.LEGACY_ADULT : AGE.LEGACY_YOUNG;
+  if (raw > cap) g.ageOff = r2(cap - raw);
+}
+
+/**
+ * Ficou velho (AGE): o momento da morte sai da semente — DEATH_P de chance em cada dia como
+ * velho, num instante sorteado dentro do dia. Selo de qualidade = metade da idade veio das lutas.
+ */
+function becomeOld(s, t, events) {
+  const r = rng((Number(s.seed) || 1) ^ 0x51ed01d);
+  let k = 0;
+  while (r() >= AGE.DEATH_P && k < 3650) k++;
+  const deathAt = Math.round(t + (k + r()) * DAY);
+  const quality = winsOf(s) / AGE.DAY_WINS >= AGE.OLD / 2;
+  s.growth.old = { at: t, deathAt, quality };
+  events.push({ at: t, kind: "old", data: { quality } });
+}
+
+/** SPENT: a energia zerou acordado agora (simulação ou custo de uma luta) — marca uma vez. */
+function markSpent(s, t, events = null) {
+  if (s.spent || s._admin || s.status !== "alive" || !(s.energy <= 0.01)) return false;
+  s.spent = { at: t, grace: 0, coffee: false };
+  if (events) events.push({ at: t, kind: "spent", data: {} });
+  return true;
+}
+
+/** SPENT: o que ainda pode — luta (com o café, GRACE_FIGHTS) e minijogo (nunca). */
+const canFight = (s) => !s.spent || s.spent.grace > 0;
+const canPlay = (s) => !s.spent;
+/** SPENT: gasta uma das lutas do café (quem chama já conferiu canFight). */
+function useGrace(s) {
+  if (s.spent && s.spent.grace > 0) s.spent = { ...s.spent, grace: s.spent.grace - 1 };
+}
+
+/** Etapa da vida: young | adult | old. */
+const ageStage = (s) => (s.growth && s.growth.old ? "old" : s.growth && s.growth.stage === "adult" ? "adult" : "young");
+
+/**
+ * Quanto falta para virar adulto (AGE, 03/12/2026): a idade pela experiência sobre AGE.ADULT.
+ * `gained` (força e inteligência desde a partida) fica só como informação da ficha.
  */
 function growthProgress(s, t) {
   const g = s.growth;
   const ageDays = Math.max(0, (t - (g.from || t)) / (24 * HOUR));
   const base = g.base || {};
   const gained = Object.fromEntries(GROWN.map((k) => [k, Math.max(0, (s.peaks[k] || 0) - (base[k] ?? s.peaks[k] ?? 0))]));
-  const parts = [Math.min(1, ageDays / GROWTH.MIN_DAYS), ...GROWN.map((k) => Math.min(1, gained[k] / GROWTH.TARGET[k]))];
-  const pct = parts.reduce((a, b) => a + b, 0) / parts.length;
-  return { ageDays, gained, pct, ready: g.stage !== "adult" && parts.every((p) => p >= 1) };
+  const age = ageOf(s);
+  const pct = Math.min(1, age / AGE.ADULT);
+  return { ageDays, gained, pct, age, ready: g.stage !== "adult" && age >= AGE.ADULT };
 }
 
 // ═══ ATRIBUTOS ═══
@@ -976,6 +1074,11 @@ function stepState(s, t, dt, events, out) {
   de -= perH("energy");
   de = energySpend(s, de);
   s.energy = clamp(s.energy + de * dt);
+  // SPENT: zerou acordado = sem energia até dormir; dormiu até CLEAR_AT = passou
+  if (s.spent && eff === "sleeping" && s.energy >= SPENT.CLEAR_AT) {
+    s.spent = null;
+    events.push({ at: t + dt * HOUR, kind: "rested", data: {} });
+  } else if (!resting) markSpent(s, t + dt * HOUR, events);
 
   // Saciedade (internado recebe soro: tende a 60)
   if (hospital) s.satiety += (60 - s.satiety) * Math.min(1, 0.5 * dt);
@@ -1089,6 +1192,8 @@ function stepState(s, t, dt, events, out) {
     if (starve > 0) dmg.fome = 1.2 * starve;
     if (s.energy <= 0.01 && stim) dmg.exaustao = 2.5;
     else if (s.zeroEnergyH > 0) dmg.exaustao = 1.5;
+    // SPENT: sem energia e acordado, a saúde vai embora até ele dormir
+    if (s.spent && !resting) dmg.exaustao = Math.max(dmg.exaustao || 0, SPENT.HEALTH_H);
     if (s.awakeH > 40) dmg.sono = (s.awakeH - 40) * 0.08;
     if (s.diet < -30) dmg.dieta = 0.05;
     if (s.stress > 90) dmg.estresse = 0.2;
@@ -1141,6 +1246,8 @@ function stepState(s, t, dt, events, out) {
     wear += LIFE.WEAR[k] * sev[k];
   }
   s.wearDays += (wear * dt) / 24;
+  // AGE: adulto que passou da idade de velho fica velho (perto da morte)
+  if (s.growth.stage === "adult" && !s.growth.old && ageOf(s) >= AGE.OLD) becomeOld(s, t + dt * HOUR, events);
 
   // Diário do dia
   const acc = s.dayAcc;
@@ -1169,6 +1276,8 @@ function stepState(s, t, dt, events, out) {
     s.stress = 0;
   }
   if (s.wearDays >= LIFE.DAYS) return die(s, end, events, "velhice");
+  // AGE: o velho morre no instante sorteado ao ficar velho
+  if (s.growth.old && end >= s.growth.old.deathAt) return die(s, Math.max(t, s.growth.old.deathAt), events, "velhice");
   if (s.health <= 0) {
     const cause = Object.entries(dmg).sort((a, b) => b[1] - a[1])[0];
     return die(s, end, events, cause ? cause[0] : "complicacoes");
@@ -1336,6 +1445,7 @@ function pantryMeal(pantry, diet = null) {
  */
 function simulate(s, to, wallet = null, pantry = null, diet = null) {
   normalize(s);
+  ageInit(s);
   const events = [];
   // `pantry` ({ itemId: qtd }) é a geladeira: a rotina come dela antes de comprar.
   // `diet` (VS5): a rotina só come e compra o que é da classe (dietOf da espécie).
@@ -1391,7 +1501,10 @@ function thaw(s, t) {
     if (s.growth) {
       s.growth.from = sh(s.growth.from);
       if (s.growth.at) s.growth.at = sh(s.growth.at);
+      // AGE: o prazo do velho não corre no freezer
+      if (s.growth.old) s.growth.old = { ...s.growth.old, at: sh(s.growth.old.at), deathAt: sh(s.growth.old.deathAt) };
     }
+    if (s.spent) s.spent = { ...s.spent, at: sh(s.spent.at) };
     if (s.practiced) for (const k of Object.keys(s.practiced)) s.practiced[k] = sh(s.practiced[k]);
     if (s.bornAt) s.bornAt = sh(s.bornAt);
     const so = s.soul;
@@ -1434,6 +1547,11 @@ function consume(s, itemId, t, diet = null) {
   applyUnwell(s);
   s.toxicity += it.tox;
   if (it.mood) s.effects.push({ id: "pleasure", until: t + 2 * HOUR, mag: it.mood });
+  // SPENT: o café dá mais GRACE_FIGHTS lutas, uma vez por vez que zerou
+  if (it.id === SPENT.COFFEE && s.spent && !s.spent.coffee) {
+    s.spent = { ...s.spent, coffee: true, grace: SPENT.GRACE_FIGHTS };
+    events.push({ at: t, kind: "spent_coffee", data: { grace: SPENT.GRACE_FIGHTS } });
+  }
   if (it.effect) {
     const [id, h] = it.effect;
     const until = t + h * HOUR;
@@ -1553,6 +1671,8 @@ function crime(s, kind, t) {
 /** Ritmo de caminhada (a sala aplica nas velocidades). */
 function pace(s) {
   if (s.status !== "alive") return PACE.NORMAL;
+  // SPENT: sem energia anda bem devagar (e não corre: ver stamina)
+  if (s.spent && s.activity.kind !== "sleeping") return SPENT.PACE;
   if (s.energy < 10 || s.health < 25) return PACE.EXHAUSTED;
   if (s.energy < 25 || s.stress >= 85 || s.health < 40) return PACE.TIRED;
   return PACE.NORMAL;
@@ -1653,6 +1773,8 @@ function ailments(s, t) {
 
 /** Fôlego de corrida pela condição (STAMINA): segundos de corrida e de recarga. */
 function stamina(s) {
+  // SPENT: sem fôlego nenhum (a sala não deixa correr; quase zero, porque a sala ignora 0)
+  if (s.spent && s.activity.kind !== "sleeping") return { maxS: 0.01, refillS: 1e6, spent: true };
   let k = longTerm(s).endurance;
   if (s.energy < 30) k *= 0.5 + s.energy / 60;
   if (s.health < 50) k *= 0.4 + (0.6 * s.health) / 50;
@@ -1681,6 +1803,9 @@ function needs(s, t) {
   if (s.energy >= 10 && s.energy < 25 && !asleep) out.push({ id: "tired", level: 5 });
   if (s.stress >= 80) out.push({ id: "stressed", level: 5 });
   if (LIFE.DAYS - s.wearDays <= LIFE.WARN_LEFT_DAYS) out.push({ id: "aging", level: 5 });
+  // SPENT: zerou — vai dormir (e perde saúde acordado); AGE: velho pede a criogenia
+  if (s.spent && !asleep) out.push({ id: "spent", level: 1, grace: s.spent.grace });
+  if (s.growth && s.growth.old) out.push({ id: "old", level: 2 });
   return out.sort((x, y) => x.level - y.level);
 }
 
@@ -1760,6 +1885,19 @@ function snapshot(s, t) {
     })(),
     sleep: { awakeHours: r2(s.awakeH), warnAt: SLEEP.WARN_H },
     exposure: Object.fromEntries(EXPOSURE.KEYS.map((k) => [k, r2(s.exposure[k])])),
+    // SPENT e AGE (03/12/2026)
+    spent: s.spent ? { at: new Date(s.spent.at).toISOString(), grace: s.spent.grace, coffee: !!s.spent.coffee, coffeeFights: SPENT.GRACE_FIGHTS } : null,
+    age: {
+      stage: ageStage(s),
+      days: r2(ageOf(s)),
+      wins: r2(winsOf(s)),
+      adultAt: AGE.ADULT,
+      oldAt: AGE.OLD,
+      dayWins: AGE.DAY_WINS,
+      quality: !!(s.growth.old && s.growth.old.quality),
+      oldSince: s.growth.old ? new Date(s.growth.old.at).toISOString() : null,
+      final: !!s.growth.final,
+    },
     life: {
       budgetDays: LIFE.DAYS,
       wearDays: r2(s.wearDays),
@@ -1822,6 +1960,14 @@ module.exports = {
   dropAttr,
   loseAttr,
   lifeStage,
+  AGE,
+  SPENT,
+  ageOf,
+  ageStage,
+  markSpent,
+  canFight,
+  canPlay,
+  useGrace,
   budgetLeft,
   localParts,
   HOUR,
@@ -1856,6 +2002,9 @@ module.exports = {
   AFTERLIFE,
   afterlife,
   applyInheritance,
+  NIVEA,
+  niveaTakes,
+  isFinal,
   freeze,
   thaw,
   ITEMS,

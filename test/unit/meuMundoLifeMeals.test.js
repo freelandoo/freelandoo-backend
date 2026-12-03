@@ -165,7 +165,8 @@ test("um dia inteiro sem comer machuca mas não mata nem interna; voltar a comer
     if (L.pendingMeal(s, t) && s.satiety <= 80) L.consume(s, "prato_integral", t);
     if (Math.round(L.localParts(t).hour) === 23 && s.activity.kind === "idle") L.startActivity(s, "sleeping", 8, t, BED);
   }
-  assert.ok(s.health > 60, `recuperou: ${s.health}`);
+  // SPENT (03/12/2026): zerado e acordado ele perde 3/h até dormir — a volta é um pouco mais lenta
+  assert.ok(s.health > 50, `recuperou: ${s.health}`);
   assert.ok(s.exposure.hunger < 1, `exposição ${s.exposure.hunger}`);
 });
 

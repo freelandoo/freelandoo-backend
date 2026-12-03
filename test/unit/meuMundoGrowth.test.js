@@ -24,50 +24,30 @@ test("nasce jovem: idade conta do nascimento e a partida é marcada no 1º passo
   assert.ok(snap.growth.pct < 1, `começa perto de zero: ${snap.growth.pct}`);
 });
 
-test("só o tempo não basta: com 60 dias e sem treino continua jovem", () => {
+// 03/12/2026 (AGE): a virada é pela idade da experiência — dias de vida + vitórias ÷ 20 — e não
+// mais pela força/inteligência. Os testes de antes ("só o tempo não basta", "só força não basta")
+// saíram; a regra nova tem o arquivo meuMundoAge.test.js.
+test("vira adulto aos 30 dias equivalentes: +20% e saúde 100, uma vez só", () => {
   const s = L.birth(7, T0);
+  s._expWins = 0;
   L.simulate(s, T0 + H);
-  const { events } = L.simulate(s, T0 + 60 * D);
-  assert.equal(events.filter((e) => e.kind === "adult").length, 0);
-  assert.equal(s.growth.stage, "young");
-});
-
-test("força e inteligência no alvo mas antes de 1 mês: espera a idade", () => {
-  const s = L.birth(7, T0);
-  L.simulate(s, T0 + H);
-  s.peaks.strength = s.growth.base.strength + 360;
-  s.peaks.intelligence = s.growth.base.intelligence + 310;
-  s.strength = s.peaks.strength;
-  s.intelligence = s.peaks.intelligence;
-  // (sem comer ele morreria em 20 dias simulados: a idade é que anda aqui)
-  s.growth.from = T0 - 20 * D;
+  s.wearDays = 20;
   L.simulate(s, T0 + 2 * H);
   assert.equal(s.growth.stage, "young", "20 dias: ainda jovem");
-  s.growth.from = T0 - 30 * D + 3 * H; // faz 30 dias daqui a 1 h
+  s.wearDays = 29.99; // faz 30 dias equivalentes daqui a ~15 min
   s.health = 55;
   const before = { intelligence: s.intelligence, strength: s.strength, speed: s.speed };
   const { events } = L.simulate(s, T0 + 5 * H);
   const adult = events.filter((e) => e.kind === "adult");
   assert.equal(adult.length, 1);
   assert.equal(s.growth.stage, "adult");
-  assert.ok(s.growth.at >= T0 + 3 * H && s.growth.at <= T0 + 5 * H, "vira quando faz 30 dias");
+  assert.ok(s.growth.at >= T0 + 2 * H && s.growth.at <= T0 + 5 * H, "vira quando faz 30 dias");
   assert.ok(s.health > 99, `saúde 100 na virada: ${s.health}`);
   assert.ok(adult[0].data.after.speed > before.speed * 1.1, "+20% também na velocidade");
   assert.equal(L.simulate(s, T0 + 8 * H).events.filter((e) => e.kind === "adult").length, 0, "não vira duas vezes");
   assert.equal(L.snapshot(s, T0 + 8 * H).growth.pct, 100);
 });
 
-test("só força não basta: falta inteligência", () => {
-  const s = L.birth(7, T0);
-  L.simulate(s, T0 + H);
-  s.peaks.strength = s.growth.base.strength + 400;
-  s.strength = s.peaks.strength;
-  s.growth.from = T0 - 45 * D;
-  L.simulate(s, T0 + 2 * H);
-  assert.equal(s.growth.stage, "young");
-  const g = L.snapshot(s, T0 + 2 * H).growth;
-  assert.ok(g.pct > 66 && g.pct < 100, `idade e força cheias, inteligência não: ${g.pct}`);
-});
 
 test("hóspede de antes: idade pelo nascimento e partida 25", () => {
   const s = L.birth(7, T0);
