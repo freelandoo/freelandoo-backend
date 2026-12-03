@@ -28,7 +28,9 @@ test("cada prédio tem o seu uso", () => {
   assert.ok(count(I.igreja, "pray") >= 60, "bancos da igreja");
   assert.equal(count(I.pizzaria, "order"), 1);
   assert.equal(count(I.hamburgueria, "order"), 1);
-  assert.equal(count(I.supermercado, "market"), 2, "dois caixas");
+  assert.equal(count(I.supermercado, "market"), 3, "três caixas");
+  // 03/12: um caixa por dieta
+  assert.deepEqual(I.supermercado.spots.filter((s) => s.use === "market").map((s) => s.diet).sort(), ["carne", "deus", "sangue"]);
   assert.equal(count(I.supermercado, "seller"), 1, "a cadeira em frente ao vendedor");
   assert.equal(count(I.delegacia, "police"), 1, "o balcão da delegacia");
   assert.equal(count(I.forja, "forge"), 1, "a bigorna abre a forja");

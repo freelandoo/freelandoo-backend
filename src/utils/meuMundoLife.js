@@ -411,6 +411,11 @@ const PACE = Object.freeze({ NORMAL: 1, TIRED: 0.7, EXHAUSTED: 0.42 });
 // (preço, saciedade, kcal, nutrição, crédito de refeição): a economia não muda. A Raposa ficou
 // com os ids de antes (despensa, recibos, alma e fotos); o Vampiro tem ids novos (PAIR).
 // Plano: MEU MUNDO 3D/planos/2026-11-15-mercado-sangue-e-acougue.md.
+// 03/12/2026 (Alex): os DEUSES ganham comida própria — `diet` = "deus" (o banquete do Céu), de novo um
+// PAR de cada comida da Raposa com os mesmos números (GOD_PAIRS). Quem come o quê agora é por espécie
+// (DIETS): Raposa e os humanos (Sergio, Ekaterina) = carne; Vampiro e os monstros (Ciborgue, Cavaleiro,
+// Golem, Dama das Garras, Brutamontes) = sangue; os deuses = deus. Ninguém mais "come tudo".
+// O Empório tem um caixa por dieta (centro: supermercado, `diet` no checkout).
 const I = (id, kind, name, price, o = {}) =>
   Object.freeze({ id, kind, name, price, currency: "coins", diet: null, meal: 0, kcal: 0, sat: 0, sugar: 0, sodium: 0, nutri: 0, protein: 0, mood: 0, energy: 0, stress: 0, tox: 0, heal: 0, effect: null, ...o });
 
@@ -473,6 +478,28 @@ const VAMPIRE_PAIRS = Object.freeze({
   biscoito_recheado: ["biscoito_sangue", "Biscoito de sangue doce"],
   refrigerante: ["soda_sangue", "Sangue gaseificado"],
 });
+/** 03/12/2026: id da Raposa → [id do deus, nome]. O banquete do Céu; o par herda todos os números. */
+const GOD_PAIRS = Object.freeze({
+  salmao_legumes: ["ambrosia_dourada", "Ambrosia dourada do banquete do Céu"],
+  frango_salada: ["faisao_celeste", "Faisão celeste com ervas de nuvem"],
+  prato_integral: ["prato_salao_dourado", "Prato do salão dourado (grãos de ouro, assado e folhas do Céu)"],
+  bowl_frutas: ["figos_ouro", "Cesto de figos e uvas de ouro"],
+  omelete_legumes: ["ovos_fenix", "Ovos de fênix na frigideira de ouro"],
+  iogurte_aveia: ["creme_nuvem", "Creme de nuvem com mel do Céu"],
+  sopa_legumes: ["sopa_estrelas", "Sopa de estrelas"],
+  prato_feito: ["prato_banquete", "Prato do banquete (cordeiro dourado, pão de mel e uvas)"],
+  hamburguer: ["torta_celeste", "Torta celeste de carne e mel"],
+  pizza: ["pernil_celeste", "Pernil dourado na brasa do Céu"],
+  cachorro_quente: ["espeto_trovao", "Espeto do trovão"],
+  coxinha: ["bolinho_ambrosia", "Bolinho de ambrosia frito"],
+  chocolate: ["doce_ouro", "Doce de ouro em folha"],
+  miojo: ["caldo_nuvem", "Caldo de nuvem"],
+  salgadinho: ["lascas_ouro", "Lascas de pão de ouro"],
+  biscoito_recheado: ["biscoito_estrela", "Biscoito de estrela"],
+  refrigerante: ["espumante_uva_ouro", "Espumante de uva dourada"],
+});
+/** Pares por dieta: id da Raposa → [id do par, nome]. */
+const DIET_PAIRS = Object.freeze({ sangue: VAMPIRE_PAIRS, deus: GOD_PAIRS });
 // Classe de raridade da comida (17/11/2026, pedido do Alex: "comida também tem classe"). Mesma escala
 // das armas (E…Divina, `mmItems/rules/rank.js`); sai da FUNÇÃO e da qualidade que a comida já tem — dentro
 // de cada função a classe maior é a que mais ajuda e mais custa. O par do Vampiro herda a do par da Raposa.
@@ -488,23 +515,37 @@ const FOOD_RANK = Object.freeze({
 const ITEMS = Object.freeze(
   BASE_ITEMS.flatMap((base) => {
     const it = Object.freeze({ ...base, rank: FOOD_RANK[base.id] || "E" });
-    const p = VAMPIRE_PAIRS[it.id];
-    return p ? [it, Object.freeze({ ...it, id: p[0], name: p[1], diet: "sangue" })] : [it];
+    const out = [it];
+    for (const [diet, pairs] of Object.entries(DIET_PAIRS)) {
+      const p = pairs[it.id];
+      if (p) out.push(Object.freeze({ ...it, id: p[0], name: p[1], diet }));
+    }
+    return out;
   }),
 );
 const ITEM_BY_ID = new Map(ITEMS.map((it) => [it.id, it]));
 /** Par da carne ↔ sangue (nos dois sentidos). */
 const PAIR = Object.freeze(Object.fromEntries(Object.entries(VAMPIRE_PAIRS).flatMap(([a, [b]]) => [[a, b], [b, a]])));
+/** Qualquer par (sangue ou deus) → o id da Raposa. */
+const BASE_OF = Object.freeze(Object.fromEntries(Object.values(DIET_PAIRS).flatMap((pairs) => Object.entries(pairs).map(([a, [b]]) => [b, a]))));
 /** O "lugar" da comida no cardápio (o id da Raposa): a alma gosta pelo par. */
-const slotOf = (id) => (ITEM_BY_ID.get(id) && ITEM_BY_ID.get(id).diet === "sangue" ? PAIR[id] : id);
+const slotOf = (id) => BASE_OF[id] || id;
 /** O item equivalente na dieta (sem par ou de todos = o mesmo). */
 const forDiet = (id, diet) => {
   const it = ITEM_BY_ID.get(id);
   if (!it || !it.diet || !diet || it.diet === diet) return id;
-  return PAIR[id] || id;
+  const base = BASE_OF[id] || id;
+  if (diet === "carne") return base;
+  const p = DIET_PAIRS[diet] && DIET_PAIRS[diet][base];
+  return p ? p[0] : id;
 };
-/** Dieta da espécie do personagem (null = come tudo). */
-const DIETS = Object.freeze({ raposa: "carne", vampiro: "sangue" });
+/** Dieta da espécie do personagem (null = espécie desconhecida, come tudo). 03/12: deuses = "deus",
+ * monstros = sangue, humanos = carne (ids das espécies em utils/meuMundoCharacters.js). */
+const DIETS = Object.freeze({
+  raposa: "carne", sergio: "carne", ekaterina: "carne",
+  vampiro: "sangue", ciborgue: "sangue", cavaleiro: "sangue", golem: "sangue", garras: "sangue", brutamontes: "sangue",
+  aurion: "deus", morkhan: "deus", kragor: "deus", zephyra: "deus", maru: "deus", iris: "deus", noctis: "deus", aeryn: "deus", varkos: "deus",
+});
 const dietOf = (species) => DIETS[species] || null;
 const canEat = (it, diet) => !it || !it.diet || !diet || it.diet === diet;
 
@@ -1944,6 +1985,7 @@ function publicCatalog() {
     attributes: { max: ATTR.MAX, usefulH: ATTR.USEFUL_H, floor: ATTR.FLOOR },
     diets: DIETS,
     pairs: PAIR,
+    godPairs: Object.fromEntries(Object.entries(GOD_PAIRS).map(([a, [b]]) => [a, b])),
     routine: { meals: ROUTINE.MEALS, sleepAtEnergy: ROUTINE.SLEEP_AT_ENERGY, restAtStress: ROUTINE.REST_AT_STRESS },
     clock: { offsetMin: CLOCK.OFFSET_MIN, meals: CLOCK.MEALS, beforeH: MEALS.BEFORE_H, afterH: MEALS.AFTER_H, penaltyH: MEALS.PENALTY_H },
     mealPenalty: MEALS.PENALTY,
@@ -2032,6 +2074,7 @@ module.exports = {
   stamina,
   needs,
   VAMPIRE_PAIRS,
+  GOD_PAIRS,
   PAIR,
   slotOf,
   forDiet,

@@ -632,6 +632,8 @@ function buildInterior(plan) {
         anim: it.anim || kind.anim || null,
         kind: it.t,
         center: { x: round(it.x), z: round(it.z) },
+        // 03/12: o caixa do Empório vende a comida de uma dieta (carne | sangue | deus)
+        ...(it.diet ? { diet: it.diet } : {}),
       });
     });
   });

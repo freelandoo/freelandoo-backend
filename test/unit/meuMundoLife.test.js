@@ -559,7 +559,7 @@ test("VS5: todo prato da Raposa tem um par de sangue com os MESMOS números", ()
     assert.equal(L.slotOf(sangue), carne);
     assert.equal(L.slotOf(carne), carne);
   }
-  assert.equal(L.ITEMS.length, 45);
+  assert.equal(L.ITEMS.length, 62);
   for (const id of ["agua_coco", "cafe", "albumina", "calmante", "anabolizante"]) assert.equal(L.ITEM_BY_ID.get(id).diet, null, id);
   assert.equal(L.ITEM_BY_ID.get("bolsa_sangue").name, "Bolsa de sangue fresco");
 });
@@ -567,13 +567,13 @@ test("VS5: todo prato da Raposa tem um par de sangue com os MESMOS números", ()
 test("VS5: Vampiro não come carne e Raposa não bebe sangue; deus e água servem a todos", () => {
   assert.equal(L.dietOf("vampiro"), "sangue");
   assert.equal(L.dietOf("raposa"), "carne");
-  assert.equal(L.dietOf("aurion"), null);
+  assert.equal(L.dietOf("aurion"), "deus");
   assert.equal(L.consume(fresh(), "salmao_legumes", T0 + 3 * H, "sangue").code, "diet");
   assert.equal(L.consume(fresh(), "bolsa_sangue", T0 + 3 * H, "carne").code, "diet");
   assert.ok(L.consume(fresh(), "bolsa_sangue", T0 + 3 * H, "sangue").ok);
   assert.ok(L.consume(fresh(), "salmao_legumes", T0 + 3 * H, "carne").ok);
   assert.ok(L.consume(fresh(), "agua_coco", T0 + 3 * H, "sangue").ok);
-  assert.ok(L.consume(fresh(), "bolsa_sangue", T0 + 3 * H, null).ok, "sem dieta (deus) come tudo");
+  assert.ok(L.consume(fresh(), "bolsa_sangue", T0 + 3 * H, null).ok, "sem dieta (espécie desconhecida) come tudo");
   // o par rende igual
   const a = fresh();
   const b = fresh();
@@ -606,6 +606,46 @@ test("VS5: a rotina do Vampiro come o sangue da despensa e compra o par de sangu
   const r = L.simulate(v, T0 + 4 * H, { coins: 500 }, {}, "sangue");
   const meal = r.events.find((e) => e.kind === "routine_meal");
   assert.ok(meal && L.ITEM_BY_ID.get(meal.data.item).diet === "sangue", JSON.stringify(meal));
+});
+
+// ═══ 03/12/2026: a comida dos DEUSES (o banquete do Céu) e a dieta de cada espécie ═══
+test("deuses: todo prato da Raposa tem um par do Céu com os MESMOS números", () => {
+  const skip = new Set(["id", "name", "diet"]);
+  assert.equal(Object.keys(L.GOD_PAIRS).length, Object.keys(L.VAMPIRE_PAIRS).length);
+  for (const [carne, [ceu]] of Object.entries(L.GOD_PAIRS)) {
+    const a = L.ITEM_BY_ID.get(carne);
+    const b = L.ITEM_BY_ID.get(ceu);
+    assert.ok(a && b, carne);
+    assert.equal(b.diet, "deus");
+    for (const k of Object.keys(a)) if (!skip.has(k)) assert.deepEqual(b[k], a[k], `${ceu}.${k}`);
+    assert.equal(L.slotOf(ceu), carne);
+    assert.equal(L.forDiet(carne, "deus"), ceu);
+    assert.equal(L.forDiet(ceu, "carne"), carne);
+    assert.equal(L.forDiet(ceu, "sangue"), L.VAMPIRE_PAIRS[carne][0]);
+    assert.equal(L.forDiet(L.VAMPIRE_PAIRS[carne][0], "deus"), ceu);
+  }
+  assert.ok(!Object.values(L.GOD_PAIRS).some(([, n]) => /néctar/i.test(n)), "néctar é o recurso dos minijogos, não comida do Empório");
+});
+
+test("deuses comem o banquete do Céu; monstros bebem sangue; humanos comem carne", () => {
+  for (const sp of ["aurion", "morkhan", "kragor", "zephyra", "maru", "iris", "noctis", "aeryn", "varkos"]) assert.equal(L.dietOf(sp), "deus", sp);
+  for (const sp of ["ciborgue", "cavaleiro", "golem", "garras", "brutamontes"]) assert.equal(L.dietOf(sp), "sangue", sp);
+  for (const sp of ["sergio", "ekaterina"]) assert.equal(L.dietOf(sp), "carne", sp);
+  const C = require("../../src/utils/meuMundoCharacters");
+  for (const sp of C.SPECIES_IDS) assert.ok(L.dietOf(sp), `toda espécie tem dieta: ${sp}`);
+  assert.equal(L.consume(fresh(), "salmao_legumes", T0 + 3 * H, "deus").code, "diet");
+  assert.equal(L.consume(fresh(), "bolsa_sangue", T0 + 3 * H, "deus").code, "diet");
+  assert.equal(L.consume(fresh(), "ambrosia_dourada", T0 + 3 * H, "carne").code, "diet");
+  assert.ok(L.consume(fresh(), "ambrosia_dourada", T0 + 3 * H, "deus").ok);
+  assert.ok(L.consume(fresh(), "agua_coco", T0 + 3 * H, "deus").ok, "água é de todos");
+  const kit = L.starterFor("deus");
+  for (const id of Object.keys(kit)) assert.ok(L.canEat(L.ITEM_BY_ID.get(id), "deus"), id);
+  // a rotina do deus compra o par do Céu
+  const v = fresh();
+  L.startActivity(v, "studying", 6, T0, null, "biblioteca");
+  const r = L.simulate(v, T0 + 4 * H, { coins: 500 }, {}, "deus");
+  const meal = r.events.find((e) => e.kind === "routine_meal");
+  assert.ok(meal && L.ITEM_BY_ID.get(meal.data.item).diet === "deus", JSON.stringify(meal));
 });
 
 test("VS7: a cozinha da Raposa é de Lúmen e os tônicos são do mundo (ids iguais)", () => {

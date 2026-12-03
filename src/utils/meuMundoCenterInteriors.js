@@ -164,7 +164,7 @@ function supermercado() {
   for (const x of [-4.0, -1.3, 1.4, 4.1, 6.8, 9.5]) cases.push(["fridge_case", x, 18.92, 0]);
   return {
     level: 0,
-    version: "centro-supermercado-v1",
+    version: "centro-supermercado-v2",
     name: "Supermercado",
     theme: "supermercado",
     door: D(0, 0, 3.4),
@@ -178,9 +178,11 @@ function supermercado() {
         open: [["loja", "fundo"]],
         doors: [D(SX, 4.6, 1.2)],
         furniture: [
-          // Caixas perto da entrada (o cliente paga de frente, o operador atrás).
-          ["checkout", 4.0, 4.0, 0],
-          ["checkout", 8.0, 4.0, 0],
+          // Caixas perto da entrada (o cliente paga de frente, o operador atrás). 03/12/2026 (Alex): um
+          // caixa por dieta — Raposa (carne), Vampiro (sangue) e o terceiro, o banquete do Céu (deuses).
+          ["checkout", 3.6, 4.0, 0, { diet: "carne" }],
+          ["checkout", 7.2, 4.0, 0, { diet: "sangue" }],
+          ["checkout", 10.8, 4.0, 0, { diet: "deus" }],
           ["fruit_stand", -3.6, 2.9, 0],
           ["fruit_stand", -3.6, 5.1, 0],
           ...gondolas,
@@ -203,8 +205,10 @@ function supermercado() {
       },
     ],
     npcs: [
-      { role: "caixa", x: 4.0, z: 4.85, r: 0, talk: "caixa", body: "npc_neide" },
-      { role: "caixa", x: 8.0, z: 4.85, r: 0, talk: "caixa", body: "npc_ronaldo" },
+      { role: "caixa", x: 3.6, z: 4.85, r: 0, talk: "caixa", body: "npc_neide" },
+      { role: "caixa", x: 7.2, z: 4.85, r: 0, talk: "caixa", body: "npc_ronaldo" },
+      // 03/12: o caixa dos deuses — a mesma Neide (pedido do Alex)
+      { role: "caixa", x: 10.8, z: 4.85, r: 0, talk: "caixa", body: "npc_neide" },
       // 22/11: figurantes — clientes e o Kaio repondo as geladeiras
       { role: "cliente", x: -1.8, z: 4.0, r: -90, body: "npc_cliente_vampiro" },
       { role: "cliente", x: 4.25, z: 11.3, r: 90, body: "npc_cliente_raposa" },

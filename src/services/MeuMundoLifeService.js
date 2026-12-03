@@ -359,8 +359,12 @@ class MeuMundoLifeService {
         delete s.woke;
       }
       const needs0 = Life.snapshot(state, now).needs;
-      // mm3d-72 ("Putz! A geladeira tá vazia!"): sem comida nenhuma na geladeira
-      const fridgeEmpty = state.status === "alive" && !Object.entries(pantry).some(([id, n]) => n > 0 && Soul.FOODS.includes(id));
+      // mm3d-72 ("Putz! A geladeira tá vazia!"): sem comida nenhuma na geladeira — 03/12: conta só o que
+      // a dieta do personagem ativo come (o par de sangue ou do Céu vale pelo id da Raposa, slotOf)
+      const dietNow = Life.dietOf(speciesOf((ctx.newRow || row).species, clan0.clan));
+      const fridgeEmpty =
+        state.status === "alive" &&
+        !Object.entries(pantry).some(([id, n]) => n > 0 && Soul.FOODS.includes(Life.slotOf(id)) && Life.canEat(Life.ITEM_BY_ID.get(id), dietNow));
       const needsNow = fridgeEmpty ? [...needs0, { id: "fridge_empty", level: 4 }].sort((x, y) => x.level - y.level) : needs0;
       const notices = await recordNotices(c, idUser, row.id_character, needsNow, [
         ...events,
@@ -421,6 +425,8 @@ class MeuMundoLifeService {
         wallet: { coins: emerald.balance, emerald: emerald.balance, ...(ctx.polens != null ? { polens: ctx.polens, gold: ctx.polens } : {}) },
         avatar,
         look,
+        // 03/12: o que o personagem ativo come (carne | sangue | deus; null = tudo) — o Empório e o balcão filtram por aqui
+        diet: dietNow,
         fridge: Object.fromEntries(Object.entries(pantry).filter(([, n]) => n > 0)),
         ...(extra || {}),
       };
