@@ -18,7 +18,9 @@ const FightSim = require("./meuMundoFight");
 // R6 (2026-11-17): status da classe (número + %) e dano = ataque − defesa com piso de 10% (setup.classGear).
 // R7 (2026-11-17): filtro de dano (piso 5%), % nova da classe, vida dos monstros ÷ 2, kit do Domínio uma classe acima, moedas 20 × nível do monstro (chefão 3×).
 // R8 (2026-11-17): monstros e deuses com a ficha de antes (sem kit de classe).
-const RULES_VERSION = "R8";
+// R9 (2026-12-03): minijogo dá status só em partida multiplayer — vitória sorteia +3…+6 nos dois status do
+// jogo, derrota −1/−2; fora do orçamento do dia (MINIGAME_STATS). Atributo novo: vigor (HP).
+const RULES_VERSION = "R9";
 
 // ═══ XP DE AVENTURA ═══ — por pessoa (atravessa gerações).
 // Para ir do nível n ao n+1: round(BASE × n^EXP). 1→2 = 100, 2→3 = 303,
@@ -58,6 +60,41 @@ const ACTIVITIES = Object.freeze({
   corrida: { main: "dexterity", sec: "intelligence", maxMin: 8, loot: "capacitor" },
   noturno: { main: "dexterity", sec: "speed", maxMin: 10, loot: "rolamento" },
 });
+
+// ═══ STATUS DOS MINIJOGOS (2026-12-03, regra do Alex) ═══
+// "Cada minijogo dá um tipo de status e todos juntos contemplam todos os status, até HP."
+//  • Só em partida MULTIPLAYER (2 ou mais pessoas jogando de verdade — Scores.isMulti).
+//  • Só ganha quem VENCE (a sala decide: metade de cima da classificação — no Jetpack de 4, os dois
+//    primeiros —; no Paint, o time vencedor): cada um dos dois status do jogo sorteia de 3 para cima.
+//  • Quem perde PERDE 1 ou 2 em cada um (sorteio; nunca abaixo do piso — Life.loseAttr).
+//  • Sem cota do dia: quem joga o dia inteiro vai ganhando; o limite é a energia que o jogo consome.
+// Partida solo ou empate (sem resultado) não mexe em status. Lâminas e Boxe são lutas (drop da luta).
+const MINIGAME_STATS = Object.freeze({
+  paint: Object.freeze(["intelligence", "accuracy"]),
+  jetpack: Object.freeze(["speed", "dexterity"]),
+  corrida: Object.freeze(["intelligence", "speed"]),
+  gincana: Object.freeze(["strength", "vigor"]),
+  noturno: Object.freeze(["vigor", "dexterity"]),
+});
+/** Vitória: 3 a 6 por status (de vez em quando, +2 de sorte: até 8). Derrota: 1 ou 2. */
+const MINIGAME_DROP = Object.freeze({ winMin: 3, winMax: 6, luckyChance: 0.15, lucky: 2, lossMin: 1, lossMax: 2 });
+
+/**
+ * O sorteio de status de uma partida: { status: +n } (vitória) ou { status: −n } (derrota).
+ * `decided` = a partida teve resultado (multiplayer e não empatou). `rand` = () => [0,1).
+ */
+function rollMinigameStats(activity, { win, decided }, rand) {
+  const keys = MINIGAME_STATS[activity];
+  if (!keys || !decided) return {};
+  const D = MINIGAME_DROP;
+  const pick = (lo, hi) => lo + Math.floor(rand() * (hi - lo + 1));
+  const out = {};
+  for (const k of keys) {
+    if (win) out[k] = pick(D.winMin, D.winMax) + (rand() < D.luckyChance ? D.lucky : 0);
+    else out[k] = -pick(D.lossMin, D.lossMax);
+  }
+  return out;
+}
 
 /** Por 10 minutos ATIVOS válidos (proporcional). */
 const PER_10MIN = Object.freeze({ main: 1, sec: 0.3 });
@@ -380,6 +417,9 @@ module.exports = {
   UNLOCKS,
   ACTIVITIES,
   PER_10MIN,
+  MINIGAME_STATS,
+  MINIGAME_DROP,
+  rollMinigameStats,
   XP_GAIN,
   FIGHT_COST,
   OUTCOME,

@@ -30,7 +30,7 @@ const AuthStorage = require("../storages/AuthStorage");
 const MeuMundoStorage = require("../storages/MeuMundoStorage");
 const presence = require("./meuMundoPresence");
 const { createLogger } = require("../utils/logger");
-const { PracticeMeter } = require("./meuMundoPractice");
+const { PracticeMeter, topHalfWinners } = require("./meuMundoPractice");
 
 const log = createLogger("meuMundo.jetpack");
 
@@ -347,11 +347,12 @@ class JetpackRoom extends Room {
 
   finish() {
     if (this.meter) {
-      // vitória = quem foi mais longe no túnel (contando os computadores), se for uma pessoa
-      const best = [...this.seats.values(), ...(this.bots || [])].filter((s) => s.run).sort((a, b) => b.run.z - a.run.z)[0];
+      // R9: vence a metade de cima de quem foi mais longe no túnel (contando os computadores): no de 4, os dois primeiros
+      const order = [...this.seats.values(), ...(this.bots || [])].filter((s) => s.run).sort((a, b) => b.run.z - a.run.z);
+      const wins = topHalfWinners(order, (s) => !s.run.gone);
       // N1: placar da semana = os pontos da corrida (os mesmos da tela de resultado)
       const scores = new Map([...this.seats.values()].filter((s) => s.userId && s.run && !s.run.gone).map((s) => [s.userId, s.run.score]));
-      this.meter.settle(null, new Set(best && best.userId ? [best.userId] : []), scores);
+      this.meter.settle(null, wins, scores);
     }
     const rows = [...this.seats.values()]
       .map((s) => {

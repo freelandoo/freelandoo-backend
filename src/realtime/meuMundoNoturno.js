@@ -25,7 +25,7 @@ const presence = require("./meuMundoPresence");
 const { createLogger } = require("../utils/logger");
 
 const log = createLogger("meuMundo.noturno");
-const { PracticeMeter } = require("./meuMundoPractice");
+const { PracticeMeter, topHalfWinners } = require("./meuMundoPractice");
 
 const NOTURNO_ROOM = "noturno";
 const SEATS = 4; // no máximo 4 no rolê; vaga vazia vira computador (Alex, 2026-11-09)
@@ -350,12 +350,12 @@ class NoturnoRoom extends Room {
 
   finish() {
     if (this.meter) {
-      // vitória = a maior pontuação da corrida (com os computadores), se for de uma pessoa
+      // R9: vence a metade de cima da pontuação (com os computadores), se for pessoa
       const all = [...this.seats.values(), ...(this.bots || [])].filter((s) => s.run).sort((a, b) => b.run.score - a.run.score);
-      const best = all[0];
+      const wins = topHalfWinners(all, (s) => !s.run.gone);
       // N1: placar da semana = os pontos da corrida (os mesmos da tela de resultado)
       const scores = new Map([...this.seats.values()].filter((s) => s.userId && s.run && !s.run.gone).map((s) => [s.userId, s.run.score]));
-      this.meter.settle(null, new Set(best && best.userId ? [best.userId] : []), scores);
+      this.meter.settle(null, wins, scores);
     }
     const rows = [...this.seats.values()]
       .map((s) => {

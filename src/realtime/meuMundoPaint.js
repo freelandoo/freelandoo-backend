@@ -609,7 +609,8 @@ class PaintRoom extends Room {
         const r = p ? rows.find((x) => x.slot === p.slot) : null;
         if (s.userId && r) scores.set(s.userId, Math.round(r.dmg || 0));
       }
-      this.meter.settle(null, wins, scores);
+      // R9: empate (sem time vencedor) = ninguém ganha nem perde status
+      this.meter.settle(null, wins, scores, { decided: wt != null });
     }
     this.state.until = Date.now() + timing.closeMs;
     log.info("paint.end", { roomId: this.roomId, mode: this.mode, map: this.mapId, winnerTeam: this.match.result.winnerTeam });

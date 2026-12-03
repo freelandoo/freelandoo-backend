@@ -31,7 +31,7 @@ const { Race, TUNING, SHIPS, shipOf, trackOf, trackDefOf } = require("../utils/m
 const { createLogger } = require("../utils/logger");
 
 const log = createLogger("meuMundo.corrida");
-const { PracticeMeter } = require("./meuMundoPractice");
+const { PracticeMeter, topHalfWinners } = require("./meuMundoPractice");
 
 const CORRIDA_ROOM = "corrida";
 const CARS = 6;
@@ -334,14 +334,16 @@ class CorridaRoom extends Room {
     this.state.until = Date.now() + timing.closeMs;
     log.info("corrida.end", { roomId: this.roomId, winnerHuman: !!(rows[0] && rows[0].human) });
     if (this.meter) {
-      const win = rows[0] && rows[0].human ? [...this.seats.values()].find((s) => s.car === rows[0].car) : null;
+      // R9: vence a metade de cima da chegada (computadores ocupam lugar), se for pessoa e não saiu
+      const seatOf = (car) => [...this.seats.values()].find((s) => s.car === car);
+      const wins = topHalfWinners(rows.map((r) => (r.human && !r.gone ? { userId: (seatOf(r.car) || {}).userId } : null)));
       // N1: placar da semana = o tempo de quem CHEGOU (ms; menor é melhor)
       const scores = new Map();
       for (const s of this.seats.values()) {
         const r = rows.find((x) => x.car === s.car);
         if (s.userId && r && r.time != null && !r.gone) scores.set(s.userId, Math.round(r.time * 1000));
       }
-      this.meter.settle(null, new Set(win ? [win.userId] : []), scores);
+      this.meter.settle(null, wins, scores);
     }
     this.closeTimer = this.clock.setTimeout(() => this.disconnect(), timing.closeMs);
   }

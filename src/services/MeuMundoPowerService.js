@@ -29,6 +29,7 @@ const attrsOf = (s) => ({
   dexterity: s.dexterity,
   intelligence: s.intelligence,
   accuracy: s.accuracy || 0,
+  vigor: s.vigor || 0,
 });
 
 class MeuMundoPowerService {

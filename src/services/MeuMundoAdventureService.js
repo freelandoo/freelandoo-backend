@@ -76,7 +76,8 @@ function publicTicket(t, setup) {
 const r2 = (v) => Math.round(v * 100) / 100;
 
 /** Atributos que a luta usa (sem o benefício de admin: a vida já é a mesma). */
-const fightStats = (s) => ({ strength: s.strength, speed: s.speed, intelligence: s.intelligence, dexterity: s.dexterity });
+// 2026-12-03: + vigor (HP dos minijogos) — entra no ticket e o replay confere com ele
+const fightStats = (s) => ({ strength: s.strength, speed: s.speed, intelligence: s.intelligence, dexterity: s.dexterity, vigor: s.vigor || 0 });
 
 /**
  * N1: grava a partida no placar da semana (mig 440), na MESMA transação do
@@ -254,10 +255,12 @@ class MeuMundoAdventureService {
    * Crédito de um MINIJOGO medido pela sala (mm3d-59 slice 4). A sala é quem
    * mede o tempo ativo (segmentos em epoch ms) — o aparelho não diz nada.
    * `actionKey` = sala + partida + pessoa: repetir não credita de novo.
-   * Prática (orçamento do dia, janela máxima por partida), XP e o material da
-   * família. Custo: energia e saciedade por hora ativa (Adv.applyMinigameCost).
+   * Status (R9, regra do Alex): só em partida multiplayer — vitória sorteia +3…+6 nos dois status
+   * do jogo, derrota tira 1 ou 2 (Adv.rollMinigameStats), sem cota do dia. `decided` = false
+   * quando a partida não teve resultado (empate): status não muda. XP, moedas e o material da
+   * família pelo tempo ativo. Custo: energia e saciedade por hora ativa (Adv.applyMinigameCost).
    */
-  static async creditMinigame(idUser, { activity, actionKey, segments, win = false, score = null, players = 1 }) {
+  static async creditMinigame(idUser, { activity, actionKey, segments, win = false, decided = true, score = null, players = 1 }) {
     const def = Adv.ACTIVITIES[activity];
     if (!def || !actionKey) return fail("origin");
     const source = `minigame:${activity}`;
@@ -270,10 +273,19 @@ class MeuMundoAdventureService {
       const segs = (segments || [])
         .map((g) => ({ from: Math.max(Number(g.from), ctx.now - 24 * 3600 * 1000), to: Math.min(Number(g.to), ctx.now) }))
         .filter((g) => g.to > g.from);
-      // disposição também vale nos minijogos (energia/estresse de agora)
+      // disposição: só informação no recibo (R9: o status do minijogo não depende do tempo nem da disposição)
       const condition = Adv.conditionFactor(s.energy, s.stress);
-      const practice = Adv.practice(s, activity, segs, condition);
-      if (practice.activeMs <= 0) return { receipt: null, replay: false };
+      const activeMs = Adv.clipSegments(segs, def.maxMin * 60000).reduce((a, g) => a + (g.to - g.from), 0);
+      if (activeMs <= 0) return { receipt: null, replay: false };
+      // R9: status só no multiplayer, pelo resultado (sorteio do servidor)
+      const multi = Scores.isMulti(players);
+      const roll = Adv.rollMinigameStats(activity, { win: !!win, decided: !!decided && multi }, GearService().R);
+      const attrs = {};
+      for (const [k, n] of Object.entries(roll)) {
+        const got = n > 0 ? Life.dropAttr(s, k, n) : Life.loseAttr(s, k, -n);
+        if (Math.abs(got) >= 0.005) attrs[k] = r2(got);
+      }
+      const practice = { attrs, activeMs };
       // 02/12: jogar cansa mais que ficar parado (depois da disposição, que é a de antes)
       const cost = Adv.applyMinigameCost(s, practice.activeMs);
       const adv = await Store.lockAdventure(c, idUser);
@@ -295,7 +307,7 @@ class MeuMundoAdventureService {
         actionKey: String(actionKey),
         rules: Adv.RULES_VERSION,
         activeMs: practice.activeMs,
-        result: { activity, win: !!win, condition, players: Math.max(1, Number(players) || 1), ...(score != null && Number.isFinite(Number(score)) ? { score: Number(score) } : {}) },
+        result: { activity, win: !!win, decided: !!decided && multi, condition, players: Math.max(1, Number(players) || 1), ...(score != null && Number.isFinite(Number(score)) ? { score: Number(score) } : {}) },
         deltas: { xp: level, trainer, attrs: practice.attrs, cost, coins: coins + drops.reduce((a, d) => a + (d.overflowCoins || 0), 0) || undefined },
         items: drops,
       });

@@ -44,7 +44,11 @@ const mobKindOf = (k         )                 => {
                
                       
                    
+                                                                                                     
+                
  
+/** Vida a mais pelo vigor (inteira; nunca negativa). */
+const vigorHp = (s                                       ) => Math.max(0, Math.round(Number(s?.vigor) || 0))
 const BASE_STATS        = { strength: 300, speed: 300, intelligence: 300, dexterity: 300 }
 
 // ── o jogador ──────────────────────────────────────────────────────────────
@@ -982,7 +986,7 @@ function heroSheet(body                           , level        , stats        
     // ataque (100 + nível), senão o piso de 10% mataria mais rápido a cada nível.
     const rate = 100 + levelRate(level)
     return {
-      hp: Math.round(((rate * hp) / 100 + flatOf(cls, "hp")) * (1 + g.hp) * pctOf(cls, "hp")),
+      hp: Math.round(((rate * hp) / 100 + flatOf(cls, "hp")) * (1 + g.hp) * pctOf(cls, "hp")) + vigorHp(stats),
       atk: ((rate * atk) / 100 + flatOf(cls, "atk")) * (1 + g.dmg) * pctOf(cls, "atk"),
       def: ((rate * def) / 100 + flatOf(cls, "def")) * (1 + g.def) * pctOf(cls, "def"),
       acc: (((100 + f.strength) * acc) / 100 + flatOf(cls, "acc")) * (1 + g.acc) * pctOf(cls, "acc"),
@@ -990,7 +994,7 @@ function heroSheet(body                           , level        , stats        
     }
   }
   return {
-    hp: Math.round((h.hp * (1 + g.hp) * hp) / 100),
+    hp: Math.round((h.hp * (1 + g.hp) * hp) / 100) + vigorHp(stats),
     atk: ((100 + levelRate(level)) * (1 + g.dmg) * atk) / 100,
     def: ((100 + levelRate(level)) * (1 + g.def) * def) / 100,
     acc: ((100 + f.strength) * (1 + g.acc) * acc) / 100,
@@ -1172,7 +1176,7 @@ class Fight {
       this.fx = { ...this.fx, stamK: this.fx.stamK * this.stamCls }
     }
     this.rate = { acc: Math.max(1, sheet.acc), spd: Math.max(1, sheet.spd), atk: sheet.atk, def: sheet.def }
-    const hpMax = this.rated ? sheet.hp : this.hero.hp
+    const hpMax = this.rated ? sheet.hp : this.hero.hp + vigorHp(stats)
     this.me = {
       x: 0,
       z: -5,
@@ -2268,4 +2272,4 @@ function replayFight(setup            , frames         )               {
   return { ok: true, win: fight.over.win, steps, activeSteps, hits, hitsTaken, mobHpLeft: left / hpMax }
 }
 
-module.exports = { DT, ARENA_R, PLAYER_R, MOB_KINDS, LEGACY_MOB_KIND, mobKindOf, COMBO, MAGE_COMBO, SHOT, RANKS, RANK, rankOdds, POWER, SKILLS, MOB_SKILL_KINDS, MOB_SKILLS, MOB_SHIELD, BOSS_IDS, BOSS_ROAR, BOSSES, bossIdOf, GOD_IDS, GOD_PEER, GOD_KINDS, godIdOf, SOUL_FIGHT, MOBS, GEAR_MAX, PREP_MAX, mobLevelScale, HERO_LEVEL, DEF_MAX, heroLevelScale, heroStats, PEER_ELITE, peerOf, BASE_SHEET, BODY_SHEETS, MOB_SHEETS, mobBase, CLASS_RANKS, CLASS_NUMBER, CLASS_PERCENT, classByLevel, STRIKE_FLOOR, strike, strikeWeighted, mobKit, MOB_SHEETS_V2, heroSheet, DODGE_MAX, autoDodgeChance, hitChance, dodgeChance, damageRatio, rng, statEffects, Fight, mobAttack, REPLAY_MAX_STEPS, REPLAY_IDLE_S, quantizeInput, pushFrame, replayFight };
+module.exports = { DT, ARENA_R, PLAYER_R, MOB_KINDS, LEGACY_MOB_KIND, mobKindOf, vigorHp, COMBO, MAGE_COMBO, SHOT, RANKS, RANK, rankOdds, POWER, SKILLS, MOB_SKILL_KINDS, MOB_SKILLS, MOB_SHIELD, BOSS_IDS, BOSS_ROAR, BOSSES, bossIdOf, GOD_IDS, GOD_PEER, GOD_KINDS, godIdOf, SOUL_FIGHT, MOBS, GEAR_MAX, PREP_MAX, mobLevelScale, HERO_LEVEL, DEF_MAX, heroLevelScale, heroStats, PEER_ELITE, peerOf, BASE_SHEET, BODY_SHEETS, MOB_SHEETS, mobBase, CLASS_RANKS, CLASS_NUMBER, CLASS_PERCENT, classByLevel, STRIKE_FLOOR, strike, strikeWeighted, mobKit, MOB_SHEETS_V2, heroSheet, DODGE_MAX, autoDodgeChance, hitChance, dodgeChance, damageRatio, rng, statEffects, Fight, mobAttack, REPLAY_MAX_STEPS, REPLAY_IDLE_S, quantizeInput, pushFrame, replayFight };

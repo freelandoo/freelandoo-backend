@@ -298,13 +298,18 @@ async function main() {
   const now = Date.now();
   const segs = [{ from: now - 9 * 60000, to: now - 60000 }]; // 8 min ativos
   const [m1, m2] = await Promise.all([
-    Adv.creditMinigame(nu, { activity: "gincana", actionKey: "gincana:r1:1", segments: segs, win: true }),
-    Adv.creditMinigame(nu, { activity: "gincana", actionKey: "gincana:r1:1", segments: segs, win: true }),
+    Adv.creditMinigame(nu, { activity: "gincana", actionKey: "gincana:r1:1", segments: segs, win: true, players: 2 }),
+    Adv.creditMinigame(nu, { activity: "gincana", actionKey: "gincana:r1:1", segments: segs, win: true, players: 2 }),
   ]);
   check("minijogo: mesma partida = mesmo recibo", m1.receipt && m2.receipt && m1.receipt.eventId === m2.receipt.eventId);
   const mr = m1.receipt;
   check("minijogo: janela máxima (Gincana 6 min) no tempo ativo", mr.activeMs === 6 * 60000, String(mr.activeMs));
-  check("minijogo: destreza principal e velocidade secundária", mr.deltas.attrs.dexterity > 0 && mr.deltas.attrs.speed > 0, JSON.stringify(mr.deltas.attrs));
+  // R9: Gincana = força + HP (vigor); vitória no multiplayer sorteia de 3 para cima, sem cota do dia
+  check("minijogo: vitória multiplayer dá força e HP (≥ 3)", mr.deltas.attrs.strength >= 3 && mr.deltas.attrs.vigor >= 3 && Object.keys(mr.deltas.attrs).length === 2, JSON.stringify(mr.deltas.attrs));
+  const lost = (await Adv.creditMinigame(nu, { activity: "gincana", actionKey: "gincana:r1b:1", segments: segs, win: false, players: 2 })).receipt;
+  check("minijogo: derrota multiplayer tira 1 ou 2 de cada", [-1, -2].includes(lost.deltas.attrs.strength) && [-1, -2].includes(lost.deltas.attrs.vigor), JSON.stringify(lost.deltas.attrs));
+  const solo = (await Adv.creditMinigame(nu, { activity: "gincana", actionKey: "gincana:r1c:1", segments: segs, win: true, players: 1 })).receipt;
+  check("minijogo: partida solo não mexe em status", Object.keys(solo.deltas.attrs || {}).length === 0, JSON.stringify(solo.deltas.attrs));
   check("minijogo: pó de refino garantido (weapon-v1)", mr.items.some((i) => i.id === "po_ref_d"), JSON.stringify(mr.items));
   check("minijogo: dropa moedas", mr.deltas.coins > 0, JSON.stringify(mr.deltas));
   const afk = await Adv.creditMinigame(nu, { activity: "paint", actionKey: "paint:r2:1", segments: [] });

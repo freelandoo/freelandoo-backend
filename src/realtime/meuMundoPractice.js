@@ -53,8 +53,10 @@ class PracticeMeter {
    * Set de quem venceu. `scores` (N1) = Map userId → marca da partida medida
    * pela sala (pontos ou tempo em ms; utils/meuMundoScores.js); quem sai no meio
    * é entregue sem marca. Assíncrono e idempotente (recibo por partida+pessoa).
+   * R9: quem sai no meio PERDE (status do minijogo multiplayer); `decided` = false só no
+   * empate (ninguém ganha nem perde status).
    */
-  settle(userId = null, wins = null, scores = null) {
+  settle(userId = null, wins = null, scores = null, { decided = true } = {}) {
     const ids = userId ? [userId] : [...this.users.keys()];
     // legend-v1: quantas pessoas jogaram de verdade a partida (inclusive quem já saiu)
     const players = [...this.users.keys()].filter((k) => this.activeMs(k) >= MULTI_MIN_MS).length;
@@ -65,13 +67,25 @@ class PracticeMeter {
       if (!u.segs.some((g) => g.to > g.from)) continue;
       const Adv = require("../services/MeuMundoAdventureService");
       const score = scores && scores.has(id) ? scores.get(id) : null;
-      Adv.creditMinigame(id, { activity: this.activity, actionKey: `${this.matchKey}:${id}`, segments: u.segs, win: !!(wins && wins.has(id)), score, players })
+      Adv.creditMinigame(id, { activity: this.activity, actionKey: `${this.matchKey}:${id}`, segments: u.segs, win: !!(wins && wins.has(id)), decided, score, players })
         .then((out) => {
           if (out && out.receipt && !out.replay) require("./meuMundoPresence").send(id, "receipt", out.receipt);
         })
         .catch((err) => this.log && this.log.warn("practice_credit_fail", { activity: this.activity, message: err.message }));
     }
   }
+}
+
+/**
+ * R9 (2026-12-03, Alex: "no jetpack que vai 4, só ganha os dois primeiros"): quem VENCE é a metade
+ * de cima da classificação (computadores ocupam lugar; nunca menos de 1). `ordered` = do 1º ao
+ * último; `ok(x)` = pode vencer (pessoa, não saiu…). Devolve o Set de userId.
+ */
+function topHalfWinners(ordered, ok = () => true) {
+  const n = Math.max(1, Math.floor(ordered.length / 2));
+  const out = new Set();
+  for (const x of ordered.slice(0, n)) if (x && x.userId && ok(x)) out.add(x.userId);
+  return out;
 }
 
 /** Assinatura curta da pose (só os números, arredondados: tremida de ponto flutuante não conta). */
@@ -87,4 +101,4 @@ function signature(msg) {
   return out.join("|");
 }
 
-module.exports = { PracticeMeter, GAP_MS, MULTI_MIN_MS, signature };
+module.exports = { PracticeMeter, GAP_MS, MULTI_MIN_MS, signature, topHalfWinners };

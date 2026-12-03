@@ -33,7 +33,7 @@ const G = require("../utils/meuMundoGincana");
 const { createLogger } = require("../utils/logger");
 
 const log = createLogger("meuMundo.gincana");
-const { PracticeMeter } = require("./meuMundoPractice");
+const { PracticeMeter, topHalfWinners } = require("./meuMundoPractice");
 
 const GINCANA_ROOM = "gincana";
 const SEATS = 8;
@@ -364,15 +364,17 @@ class GincanaRoom extends Room {
     log.info("gincana.end", { roomId: this.roomId, phase: this.phase, people: this.seats.size, first: rows[0] ? rows[0].slot : -1 });
     // prática de quem jogou (vitória = chegou em 1º)
     if (this.meter) {
-      // vitória = 1º e classificado (corrida: chegou; sobrevivência: em pé; coleta/zona: com ponto)
-      const first = rows[0] && rows[0].q && !rows[0].bot ? [...this.seats.values()].find((s) => s.slot === rows[0].slot) : null;
+      // R9: vence a metade de cima da classificação, classificado (corrida: chegou; sobrevivência: em pé;
+      // coleta/zona: com ponto), pessoa e sem ter saído
+      const seatOf = (slot) => [...this.seats.values()].find((s) => s.slot === slot);
+      const wins = topHalfWinners(rows.map((r) => (r.q && !r.bot && !r.gone ? { userId: (seatOf(r.slot) || {}).userId } : null)));
       // N1: placar da semana = o tempo de chegada (ms; menor é melhor; quem não chegou fica de fora)
       const scores = new Map();
       for (const s of this.seats.values()) {
         const r = rows.find((x) => x.slot === s.slot);
         if (this.course.mode === "race" && s.userId && r && r.fin >= 0 && !r.gone) scores.set(s.userId, Math.round(r.fin * 1000));
       }
-      this.meter.settle(null, new Set(first ? [first.userId] : []), scores);
+      this.meter.settle(null, wins, scores);
     }
     this.closeTimer = this.clock.setTimeout(() => this.disconnect(), timing.closeMs);
   }

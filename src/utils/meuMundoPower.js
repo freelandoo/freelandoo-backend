@@ -52,7 +52,7 @@ const GEAR_FLAT = 1000
 
                              
                                                                           
-                                           
+                                                                
                                            
                
                          
@@ -98,7 +98,8 @@ function powerScore(rule                , input            )                    
     total += v
   }
   const level = Math.max(1, Math.round(num(input.level) || 1))
-  const hp = num(rule.heroLevelScale(level).hp)
+  // 2026-12-03: o vigor (HP dos minijogos) soma na parcela do HP
+  const hp = num(rule.heroLevelScale(level).hp) + num(input.attrs?.vigor)
   parts.hp = Math.round(hp)
   total += hp
   const gear = input.gear || {}
