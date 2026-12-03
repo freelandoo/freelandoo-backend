@@ -3,6 +3,7 @@
 // Decisões do Alex (24/11/2026, `MEU MUNDO 3D/planos/2026-11-24-gachas-fragmentos-proposta.md`):
 //   • três banners — Armas, Proteções e Personagens — que entregam SÓ fragmentos;
 //   • o giro custa 1 FAÍSCA DE ÉTER (só se ganha jogando; nunca sai de Gold/Esmeralda); 10 giros = 10;
+//     03/12: ou 1 TICKET DE FAÍSCA, comprado com Gold com o Doutor (SHOP); a Faísca é gasta primeiro;
 //   • cada prêmio vale 1/10 da peça daquela classe; faixas Comum 73% · Raro 18% · Épico 7% · Topo 2%;
 //   • Raro-ou-melhor garantido a cada 10 giros; Topo garantido no 40º ("mais generoso");
 //   • Personagens: o Topo dá 20 fragmentos — 50% do ALVO escolhido, 50% de outro jogável; errou, o próximo
@@ -20,6 +21,26 @@ const GACHA_VERSION = "gacha-v1";
 /** O item que paga o giro e quanto custa cada um. */
 const CURRENCY = "faisca_eter";
 const COST_PER_PULL = 1;
+// tickets-v1 (03/12/2026, Alex: "faísca na loja para comprar, o doutor do lado da Nívea vende, bem caro, 10 tiros bem
+// caros"): o TICKET DE FAÍSCA é o giro comprado com Gold (1 Gold = R$ 1). Na Fonte vale o mesmo que 1 Faísca; a
+// Faísca (ganha jogando) é gasta primeiro e o Ticket completa. A Faísca segue sem preço.
+const TICKET = "ticket_faisca";
+/** O que paga o giro, na ordem em que é gasto. */
+const PAY_ORDER = Object.freeze([CURRENCY, TICKET]);
+/** A vitrine do Doutor: pacotes em Gold. */
+const SHOP = Object.freeze([
+  Object.freeze({ id: "t1", tickets: 1, gold: 30 }),
+  Object.freeze({ id: "t10", tickets: 10, gold: 280 }),
+]);
+const SHOP_BY_ID = new Map(SHOP.map((p) => [p.id, p]));
+/** Quanto sai de cada pilha para pagar `cost` giros: Faísca primeiro, Ticket depois. null = não dá. */
+function payPlan(have, cost) {
+  const spark = Math.max(0, have[CURRENCY] | 0);
+  const ticket = Math.max(0, have[TICKET] | 0);
+  if (spark + ticket < cost) return null;
+  const fromSpark = Math.min(spark, cost);
+  return { [CURRENCY]: fromSpark, [TICKET]: cost - fromSpark };
+}
 /** Quantos giros cabem num pedido: 1 ou 10. */
 const BATCH = 10;
 const TIMES = Object.freeze([1, BATCH]);
@@ -152,6 +173,27 @@ function consolidatedTop(p) {
 }
 const pct = (x) => Math.round(x * 100000) / 1000;
 
+/**
+ * 03/12/2026: o consumo de energia que a ficha do banner mostra (por hora; luta = por luta). O deus gasta × GOD_ENERGY
+ * em tudo (meuMundoLife.energySpend). Números BASE: a personalidade (resiliência) e os tônicos mexem por cima.
+ */
+function energyProfile() {
+  const Life = require("../../meuMundoLife");
+  const Adv = require("../../meuMundoAdventure");
+  const r2 = (x) => Math.round(x * 100) / 100;
+  const of = (mult) => ({
+    idle: r2(Life.RATES.idle.energy * mult),
+    working: r2(Life.RATES.working.energy * mult),
+    studying: r2(Life.RATES.studying.energy * mult),
+    training: r2(Life.RATES.training.energy * mult),
+    minigame: r2((Life.RATES.idle.energy + Adv.MINIGAME_COST_PER_H.energy) * mult),
+    fightWin: r2(Adv.FIGHT_COST.win.energy * mult),
+    fightLoss: r2(Adv.FIGHT_COST.loss.energy * mult),
+    sleeping: Life.RATES.sleeping.energy,
+  });
+  return { godMult: Life.GOD_ENERGY, special: of(1), god: of(Life.GOD_ENERGY) };
+}
+
 /** O que a tela publica: chances BASE (sem garantia), garantias e a taxa consolidada do Topo. */
 function publicRules() {
   const classRates = RANKS.map((r) => ({ rank: r, tier: CLASS_TIER[r], base: pct(CLASS_WEIGHT[r] / 1000) }));
@@ -159,6 +201,10 @@ function publicRules() {
   return {
     version: GACHA_VERSION,
     currency: CURRENCY,
+    ticket: TICKET,
+    payOrder: PAY_ORDER,
+    shop: SHOP,
+    energy: energyProfile(),
     costPerPull: COST_PER_PULL,
     times: TIMES,
     pity: PITY,
@@ -190,11 +236,13 @@ function validate(itemById) {
     else if (it.category !== "fragment") errs.push(`não é fragmento ${id}`);
   }
   if (!itemById(CURRENCY)) errs.push(`sem ${CURRENCY}`);
+  if (!itemById(TICKET)) errs.push(`sem ${TICKET}`);
+  for (const p of SHOP) if (!(Number.isInteger(p.tickets) && p.tickets > 0 && Number.isInteger(p.gold) && p.gold > 0)) errs.push(`pacote ${p.id}`);
   return errs;
 }
 
 module.exports = {
-  GACHA_VERSION, CURRENCY, COST_PER_PULL, BATCH, TIMES, PITY, TIERS, CLASS_WEIGHT, CLASS_TIER, CHARACTER_WEIGHT, CHARACTER_QTY,
+  GACHA_VERSION, CURRENCY, TICKET, PAY_ORDER, SHOP, SHOP_BY_ID, payPlan, COST_PER_PULL, BATCH, TIMES, PITY, TIERS, CLASS_WEIGHT, CLASS_TIER, CHARACTER_WEIGHT, CHARACTER_QTY,
   WEAPON_QTY, PROTECTION_QTY, PROTECTION_POOL, CHARACTERS, CHARACTER_BY_ID, SPECIALS, GODS, BANNERS, TARGET,
-  pickWeighted, normalizeTarget, forcedTier, rollOne, rollMany, consolidatedTop, publicRules, validate,
+  energyProfile, pickWeighted, normalizeTarget, forcedTier, rollOne, rollMany, consolidatedTop, publicRules, validate,
 };

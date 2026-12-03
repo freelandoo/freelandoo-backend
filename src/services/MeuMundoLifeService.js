@@ -310,6 +310,8 @@ class MeuMundoLifeService {
       const wallet = { coins, workCap: purse.workCap };
       // VS5: a dieta da espécie do personagem ativo (Raposa: carne; Vampiro: sangue; o resto come tudo)
       const diet = Life.dietOf(speciesOf(row.species, clan0.clan));
+      // 03/12: deus gasta 10% menos energia em tudo (vida, luta, minijogo) — Life.energySpend
+      s._god = Chars.speciesById(speciesOf(row.species, clan0.clan))?.kind === "god";
       const sim = Life.simulate(s, now, wallet, pantry, diet);
       events.push(...sim.events);
       if (admin) Life.adminTopUp(s);
@@ -756,5 +758,21 @@ class MeuMundoLifeService {
  * pedido do Alex para os testes). A suíte da vida desliga para testar a regra.
  */
 MeuMundoLifeService.adminPerks = true;
+
+/**
+ * 03/12/2026: cobrar Gold (Poléns) dentro da transação da vida, de outro serviço (o Doutor vende Tickets de
+ * Faísca: MeuMundoGachaService.buyTickets). Mesma `charge` do mercado: `ref` única = nunca cobra duas vezes.
+ */
+MeuMundoLifeService.chargeGold = (ctx, idUser, { amount, ref, what }) => charge(ctx, idUser, { currency: "polens", amount, ref, what });
+/** Saldo de Gold agora (sem carteira = 0; erro = null, nunca um zero inventado). */
+MeuMundoLifeService.goldNow = async (idUser) => {
+  try {
+    const w = await PolenStorage.getWallet(pool, idUser);
+    return w ? Number(w.balance) : 0;
+  } catch (err) {
+    log.warn("polens_wallet_fail", { message: err.message });
+    return null;
+  }
+};
 
 module.exports = MeuMundoLifeService;

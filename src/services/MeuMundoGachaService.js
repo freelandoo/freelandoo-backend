@@ -27,6 +27,9 @@ const ERRORS = {
   times: ["Escolha 1 ou 10 giros", 400],
   target: ["Escolha um alvo válido para essa Convocação", 400],
   spark: ["Faíscas de Éter insuficientes", 402],
+  pack: ["Pacote de tickets desconhecido", 400],
+  polens: ["Gold insuficiente", 402],
+  stack: ["Você já tem o máximo de Tickets de Faísca", 409],
   rules: ["As Convocações mudaram: atualize a página", 410],
   dead: ["Hóspede sem vida", 409],
   notFound: ["Convocação não encontrada", 404],
@@ -57,6 +60,12 @@ async function sparkOf(c, idUser) {
   const r = await c.query(`SELECT qty FROM tb_mm_gear WHERE id_user = $1 AND item_id = $2`, [idUser, Rules.CURRENCY]);
   return r.rows[0] ? r.rows[0].qty : 0;
 }
+/** 03/12: o saldo de Tickets de Faísca (o giro comprado com Gold). */
+async function ticketsOf(c, idUser) {
+  const r = await c.query(`SELECT qty FROM tb_mm_gear WHERE id_user = $1 AND item_id = $2`, [idUser, Rules.TICKET]);
+  return r.rows[0] ? r.rows[0].qty : 0;
+}
+const rarityOf = (id) => Gear.GEAR_BY_ID.get(id)?.rarity || "epic";
 
 class MeuMundoGachaService {
   /** GET /meu-mundo/admin/gacha — regras publicadas, saldo de Faísca e os contadores da pessoa. */
@@ -67,6 +76,7 @@ class MeuMundoGachaService {
       return {
         rules: Rules.publicRules(),
         spark: await sparkOf(c, idUser),
+        tickets: await ticketsOf(c, idUser),
         states: Rules.BANNERS.map((b) => stateView(b, states[b])),
       };
     });
@@ -91,9 +101,12 @@ class MeuMundoGachaService {
     const out = await GearService().withReceipt(idUser, "gacha_pull", body.key, async (s, ctx) => {
       const c = ctx.client;
       const st = await GachaStore.lockState(c, idUser, banner);
-      const have = (await GearStore.lockItem(c, idUser, Rules.CURRENCY))?.qty || 0;
-      if (have < cost) return fail("spark");
-      if ((await GearStore.addStack(c, idUser, Rules.CURRENCY, -cost)) == null) return fail("spark");
+      // 03/12: Faísca primeiro, Ticket de Faísca depois (rules/gacha.js payPlan); as duas pilhas travadas
+      const have = {};
+      for (const id of Rules.PAY_ORDER) have[id] = (await GearStore.lockItem(c, idUser, id))?.qty || 0;
+      const plan = Rules.payPlan(have, cost);
+      if (!plan) return fail("spark");
+      for (const id of Rules.PAY_ORDER) if (plan[id] > 0 && (await GearStore.addStack(c, idUser, id, -plan[id])) == null) return fail("spark");
       const rolled = Rules.rollMany(banner, target, st, times, ri);
       // junta as linhas iguais para a mochila; o recibo guarda giro a giro
       const sum = {};
@@ -105,7 +118,7 @@ class MeuMundoGachaService {
       const after = { sinceRare: rolled.state.sinceRare, sinceTop: rolled.state.sinceTop, guaranteed: rolled.state.guaranteed, target, pulls: st.pulls + times };
       return {
         result: {
-          banner, times, target, version: Rules.GACHA_VERSION, cost, currency: Rules.CURRENCY,
+          banner, times, target, version: Rules.GACHA_VERSION, cost, currency: Rules.CURRENCY, paid: plan,
           results: rolled.results,
           best: rolled.results.reduce((b, r) => (Rules.TIERS.indexOf(r.tier) > Rules.TIERS.indexOf(b.tier) ? r : b), rolled.results[0]).tier,
           before: { sinceRare: st.sinceRare, sinceTop: st.sinceTop, guaranteed: st.guaranteed },
@@ -114,7 +127,7 @@ class MeuMundoGachaService {
         },
         deltas: {},
         items: [
-          { id: Rules.CURRENCY, qty: -cost, rarity: Gear.GEAR_BY_ID.get(Rules.CURRENCY)?.rarity || "epic", rank: "E" },
+          ...Rules.PAY_ORDER.filter((id) => plan[id] > 0).map((id) => ({ id, qty: -plan[id], rarity: rarityOf(id), rank: "E" })),
           ...delivered,
         ],
       };
@@ -122,7 +135,44 @@ class MeuMundoGachaService {
     if (out && !out.error) {
       log.info("pull", { banner, times, replay: !!out.replay });
       const st = out.receipt?.result?.after;
-      return { ...out, state: stateView(banner, st), spark: await MeuMundoGachaService.sparkNow(idUser) };
+      return { ...out, state: stateView(banner, st), spark: await MeuMundoGachaService.sparkNow(idUser), tickets: await ticketsOf(pool, idUser) };
+    }
+    return out;
+  }
+
+  /**
+   * POST /meu-mundo/admin/gacha/tickets { pack: "t1"|"t10", key } — 03/12/2026: o Doutor do Laboratório vende
+   * TICKETS DE FAÍSCA por Gold (Poléns da carteira oficial). Débito do Gold, tickets na mochila e recibo na MESMA
+   * transação; a chave é o recibo (repetir devolve a mesma compra, nunca cobra de novo) e a ref do débito
+   * (`gacha_ticket:<chave>`) bate no índice único de polen_transactions se outra aba tentar a mesma chave.
+   */
+  static async buyTickets(idUser, body = {}) {
+    const pack = Rules.SHOP_BY_ID.get(String(body.pack || ""));
+    if (!pack) return fail("pack");
+    if (!KEY.test(String(body.key || ""))) return fail("key");
+    const match = (res) => res.pack === pack.id;
+    const out = await GearService().withReceipt(idUser, "gacha_ticket", body.key, async (s, ctx) => {
+      const c = ctx.client;
+      // cheia a pilha, o excedente se perderia depois de pagar: recusa antes de cobrar
+      const have = (await GearStore.lockItem(c, idUser, Rules.TICKET))?.qty || 0;
+      if (have + pack.tickets > Gear.STACK_MAX) return fail("stack");
+      const err = await MeuMundoLifeService.chargeGold(ctx, idUser, {
+        amount: pack.gold,
+        ref: `gacha_ticket:${body.key}`,
+        what: { item: Rules.TICKET, qty: pack.tickets, pack: pack.id },
+      });
+      if (err) return err.code === "polens" ? fail("polens") : err;
+      const delivered = await GearService().deliver(c, idUser, [{ id: Rules.TICKET, qty: pack.tickets }], ctx);
+      ctx.what = `gacha_ticket:${pack.id}`;
+      return {
+        result: { pack: pack.id, tickets: pack.tickets, gold: pack.gold, item: Rules.TICKET },
+        deltas: { gold: -pack.gold },
+        items: delivered,
+      };
+    }, match);
+    if (out && !out.error) {
+      log.info("tickets", { pack: pack.id, replay: !!out.replay });
+      return { ...out, tickets: await ticketsOf(pool, idUser), spark: await sparkOf(pool, idUser), gold: await MeuMundoLifeService.goldNow(idUser) };
     }
     return out;
   }

@@ -128,6 +128,8 @@ router.get("/gacha", ...admin, asyncHandler(MeuMundoController.gachaGet));
 router.post("/gacha/pull", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.gachaPull));
 router.get("/gacha/pull/:key", ...admin, asyncHandler(MeuMundoController.gachaRecover));
 router.get("/gacha/history", ...admin, asyncHandler(MeuMundoController.gachaHistory));
+// 03/12/2026: Tickets de Faísca (o giro comprado com Gold), vendidos pelo Doutor do Laboratório
+router.post("/gacha/tickets", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.gachaTickets));
 // gacha-v1: convites (o convidado registra o cupom na 1ª entrada; quem convidou escolhe o prêmio)
 router.post("/invite/claim", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.inviteClaim));
 router.get("/invite", ...admin, asyncHandler(MeuMundoController.inviteGet));

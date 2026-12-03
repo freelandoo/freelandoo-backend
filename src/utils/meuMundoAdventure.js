@@ -377,7 +377,8 @@ function applyFightCost(s, win, lossesToday, tutorial = false, { noStress = fals
   const stress = noStress || (!win && lossesToday + 1 >= FIGHT_COST.calmAfter) ? 0 : c.stress;
   const e0 = s.energy;
   const s0 = s.stress;
-  s.energy = Math.max(0, Math.min(100, s.energy + c.energy));
+  // 03/12: deus gasta 10% menos (Life.energySpend)
+  s.energy = Math.max(0, Math.min(100, s.energy + Life.energySpend(s, c.energy)));
   s.stress = Math.max(0, Math.min(100, s.stress + stress));
   return { energy: Math.round((s.energy - e0) * 100) / 100, stress: Math.round((s.stress - s0) * 100) / 100 };
 }
@@ -388,7 +389,8 @@ function applyMinigameCost(s, activeMs) {
   const out = {};
   for (const [k, perH] of Object.entries(MINIGAME_COST_PER_H)) {
     const v0 = Number(s[k]) || 0;
-    s[k] = Math.max(0, Math.min(100, v0 + perH * h));
+    const d = k === "energy" ? Life.energySpend(s, perH * h) : perH * h; // 03/12: deus gasta 10% menos
+    s[k] = Math.max(0, Math.min(100, v0 + d));
     out[k] = Math.round((s[k] - v0) * 100) / 100;
   }
   return out;

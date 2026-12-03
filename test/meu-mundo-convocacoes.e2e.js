@@ -297,6 +297,44 @@ async function main() {
     Referral.bind = realBind;
     check("convite: nenhum vínculo financeiro de afiliado foi tentado", bound === 0);
 
+    // ── tickets-v1 (03/12): o Doutor vende Tickets de Faísca por Gold; o giro gasta Faísca e depois Ticket ──
+    const buyer = key();
+    await pool.query(`INSERT INTO tb_user VALUES ($1, 'ticket', 'ticket@mm.test')`, [buyer]);
+    await Life.peek(buyer);
+    const gold = async (u) => Number((await pool.query(`SELECT balance FROM polen_wallets WHERE user_id=$1`, [u])).rows[0]?.balance ?? 0);
+    const setGold = (u, n) => pool.query(`INSERT INTO polen_wallets (user_id, balance, lifetime_earned) VALUES ($1,$2,$2) ON CONFLICT (user_id) DO UPDATE SET balance=$2`, [u, n]);
+    const ticketRecs = async (u) => Number((await pool.query(`SELECT COUNT(*) FROM tb_mm_receipt WHERE id_user=$1 AND source='gacha_ticket'`, [u])).rows[0].count);
+    const t10 = Rules.SHOP_BY_ID.get("t10"), t1 = Rules.SHOP_BY_ID.get("t1");
+    check("tickets: a vitrine é cara (1 = 30 Gold, 10 = 280 Gold)", t1.gold === 30 && t10.gold === 280 && t10.tickets === 10);
+    const broke = await Gacha.buyTickets(buyer, { pack: "t1", key: key() });
+    check("tickets: sem Gold recusa (402) e nada muda", broke.statusCode === 402 && broke.code === "polens" && (await qty(buyer, "ticket_faisca")) === 0 && (await ticketRecs(buyer)) === 0, JSON.stringify(broke));
+    await setGold(buyer, 700);
+    check("tickets: pacote desconhecido", (await Gacha.buyTickets(buyer, { pack: "t5", key: key() })).code === "pack");
+    check("tickets: sem chave", (await Gacha.buyTickets(buyer, { pack: "t1", key: "x" })).code === "key");
+    const kb = key();
+    const bought = await Gacha.buyTickets(buyer, { pack: "t10", key: kb });
+    check("tickets: 10 por 280 Gold, na mochila e com recibo", !bought.error && bought.tickets === 10 && bought.gold === 420 && (await gold(buyer)) === 420 && (await qty(buyer, "ticket_faisca")) === 10 && (await ticketRecs(buyer)) === 1, JSON.stringify(bought));
+    const rebuy = await Gacha.buyTickets(buyer, { pack: "t10", key: kb });
+    check("tickets: a mesma chave devolve a mesma compra sem cobrar", rebuy.replay === true && rebuy.receipt.eventId === bought.receipt.eventId && (await gold(buyer)) === 420 && (await qty(buyer, "ticket_faisca")) === 10);
+    check("tickets: a mesma chave com outro pacote = conflito", (await Gacha.buyTickets(buyer, { pack: "t1", key: kb })).code === "key_conflict" && (await gold(buyer)) === 420);
+    const [p1, p2] = await Promise.all([Gacha.buyTickets(buyer, { pack: "t1", key: key() }), Gacha.buyTickets(buyer, { pack: "t1", key: key() })]);
+    check("tickets: duas compras ao mesmo tempo cobram as duas certo", !p1.error && !p2.error && (await gold(buyer)) === 360 && (await qty(buyer, "ticket_faisca")) === 12);
+    await setGold(buyer, 20);
+    check("tickets: Gold a menos que o preço recusa e não entrega", (await Gacha.buyTickets(buyer, { pack: "t1", key: key() })).code === "polens" && (await gold(buyer)) === 20 && (await qty(buyer, "ticket_faisca")) === 12);
+    const got = await Gacha.get(buyer);
+    check("tickets: o painel mostra o saldo e a vitrine", got.tickets === 12 && got.rules.shop.length === 2 && got.rules.ticket === "ticket_faisca" && got.rules.energy.god.idle > got.rules.energy.special.idle);
+    await setSpark(buyer, 3);
+    const mixed = await Gacha.pull(buyer, { banner: "weapons", times: 10, key: key() });
+    check("giro: 3 Faíscas + 7 Tickets pagam 10 (Faísca primeiro)", !mixed.error && mixed.receipt.result.paid.faisca_eter === 3 && mixed.receipt.result.paid.ticket_faisca === 7 && (await qty(buyer, "faisca_eter")) === 0 && (await qty(buyer, "ticket_faisca")) === 5 && mixed.tickets === 5, JSON.stringify(mixed.receipt?.result?.paid));
+    check("giro: o recibo lista as duas moedas gastas", mixed.receipt.items.some((l) => l.id === "faisca_eter" && l.qty === -3) && mixed.receipt.items.some((l) => l.id === "ticket_faisca" && l.qty === -7));
+    const short = await Gacha.pull(buyer, { banner: "weapons", times: 10, key: key() });
+    check("giro: 5 Tickets não pagam 10 e nada muda", short.code === "spark" && (await qty(buyer, "ticket_faisca")) === 5);
+    const single = await Gacha.pull(buyer, { banner: "weapons", times: 1, key: key() });
+    check("giro: só com Ticket também gira", !single.error && single.receipt.result.paid.ticket_faisca === 1 && (await qty(buyer, "ticket_faisca")) === 4);
+    await setGold(buyer, 1000);
+    await pool.query(`UPDATE tb_mm_gear SET qty = 9995 WHERE id_user=$1 AND item_id='ticket_faisca'`, [buyer]);
+    check("tickets: pilha cheia recusa ANTES de cobrar", (await Gacha.buyTickets(buyer, { pack: "t10", key: key() })).code === "stack" && (await gold(buyer)) === 1000);
+
     console.log(`\n${checks} verificações OK`);
   } finally {
     Gacha.randomInt = realRandom;

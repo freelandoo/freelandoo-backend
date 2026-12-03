@@ -131,6 +131,13 @@ const RATES = Object.freeze({
   jail: { energy: -3, satiety: -5, stress: 2, kcal: 1.0 },
 });
 
+// 03/12/2026 (Alex): "os deuses consomem 10% menos de energia em tudo" — todo GASTO de energia (vida, luta,
+// minijogo) de quem é deus sai × GOD_ENERGY; a recuperação (dormir, deitar, hospital) não muda. `s._god` é
+// marcado pelo MeuMundoLifeService.withLife pela espécie do personagem ativo (não é gravado).
+const GOD_ENERGY = 0.9;
+/** Gasto de energia (negativo) de quem é deus encolhe 10%; ganho fica igual. */
+const energySpend = (s, de) => (de < 0 && s && s._god ? de * GOD_ENERGY : de);
+
 const RULES = Object.freeze({
   BASE_KCAL_H: 70,
   // Na vida real 1 kg de gordura ≈ 7.700 kcal; no jogo o corpo responde 2×
@@ -967,6 +974,7 @@ function stepState(s, t, dt, events, out) {
   // a energia dura o mesmo dia — sem isso ele zerava à tarde e afundava.
   if (de < 0) de *= 1 - (RULES.UNWELL.ENERGY_CAP / 100) * unwellOf(s);
   de -= perH("energy");
+  de = energySpend(s, de);
   s.energy = clamp(s.energy + de * dt);
 
   // Saciedade (internado recebe soro: tende a 60)
@@ -1805,6 +1813,8 @@ function publicCatalog() {
 }
 
 module.exports = {
+  GOD_ENERGY,
+  energySpend,
   noteSleep,
   ATTRS,
   birthDexterity,

@@ -21,8 +21,15 @@ const SPARK = G("faisca_eter", "currency", "Faísca de Éter", "epic", {
   stack: true, sell: 0, use: null, action: null,
   notes: Object.freeze(["Cada Faísca é um giro nas Convocações (Armas, Proteções ou Personagens). Não se compra com Gold nem com Esmeralda."]),
 });
-const ALL = Object.freeze([...ITEMS, SPARK]);
+// tickets-v1 (03/12/2026, Alex): o TICKET DE FAÍSCA é o giro COMPRADO — o Doutor do Laboratório vende por Gold
+// (rules/gacha.js SHOP). Na Fonte vale o mesmo que 1 Faísca; a Faísca continua só jogando.
+const TICKET = G("ticket_faisca", "currency", "Ticket de Faísca", "epic", {
+  stack: true, sell: 0, use: null, action: null,
+  notes: Object.freeze(["Cada Ticket é um giro nas Convocações, na Fonte do Éter. A Faísca de Éter é gasta primeiro; o Ticket, depois."]),
+  source: Object.freeze(["Comprado com Gold com o Doutor, no Laboratório de Criogenia."]),
+});
+const ALL = Object.freeze([...ITEMS, SPARK, TICKET]);
 const DESCRIPTIONS = Object.freeze(Object.fromEntries(TOKENS.map((g) => [`ficha_${g}`,
   g === "hall" ? "Ficha de quem desafia o Hall dos Campeões. Só serve na Loja de troca." : g === "evento" ? "Ficha que toda atividade paga enquanto um evento está ligado. Só serve na loja do evento." : `Ficha de quem joga ${GAME_NAME[g]}: minutos ativos ÷ 2 por partida, mais 1 se venceu.`])));
 
-module.exports = { ITEMS: ALL, DESCRIPTIONS: Object.freeze({ ...DESCRIPTIONS, faisca_eter: "Paga um giro nas Convocações do Meu Mundo. Ganha-se nos Domínios (setores 7 a 10) e na Loja de troca." }) };
+module.exports = { ITEMS: ALL, DESCRIPTIONS: Object.freeze({ ...DESCRIPTIONS, faisca_eter: "Paga um giro nas Convocações do Meu Mundo. Ganha-se nos Domínios (setores 7 a 10) e na Loja de troca.", ticket_faisca: "Paga um giro nas Convocações do Meu Mundo, como a Faísca de Éter. Compra-se com Gold com o Doutor, no Laboratório de Criogenia." }) };

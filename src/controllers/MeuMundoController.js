@@ -373,6 +373,10 @@ async function gachaPull(req, res) {
 async function gachaRecover(req, res) {
   return reply(res, await gacha().recover(req.user.id_user, req.params.key));
 }
+// 03/12/2026: o Doutor do Laboratório vende Tickets de Faísca por Gold
+async function gachaTickets(req, res) {
+  return reply(res, await gacha().buyTickets(req.user.id_user, req.body || {}));
+}
 async function gachaHistory(req, res) {
   return reply(res, await gacha().history(req.user.id_user, req.query || {}));
 }
@@ -556,7 +560,7 @@ async function adminStatus(_req, res) {
 }
 
 module.exports = {
-  gachaGet, gachaPull, gachaRecover, gachaHistory, characterSummon, characterFragmentsBuy, inviteClaim, inviteGet, inviteReward,
+  gachaGet, gachaPull, gachaRecover, gachaHistory, gachaTickets, characterSummon, characterFragmentsBuy, inviteClaim, inviteGet, inviteReward,
   clanGet,
   clanChoose,
   clanChange,

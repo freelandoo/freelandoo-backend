@@ -159,3 +159,51 @@ test("fragmento de personagem: o texto manda despertar no Laboratório só para 
   // sem Cápsula no banner
   for (const c of G.CHARACTERS) assert.strictEqual(c.capsule, undefined, c.id);
 });
+
+// ── tickets-v1 (03/12/2026): Ticket de Faísca (comprado com Gold) e o deus que gasta 10% menos energia ──
+test("tickets: a vitrine do Doutor e a ordem de gasto (Faísca primeiro, Ticket depois)", () => {
+  assert.strictEqual(byId("ticket_faisca").category, "currency");
+  assert.strictEqual(byId("ticket_faisca").sell, 0);
+  assert.deepStrictEqual(G.PAY_ORDER, ["faisca_eter", "ticket_faisca"]);
+  assert.deepStrictEqual(G.SHOP.map((p) => [p.id, p.tickets, p.gold]), [["t1", 1, 30], ["t10", 10, 280]]);
+  assert.deepStrictEqual(G.payPlan({ faisca_eter: 3, ticket_faisca: 10 }, 10), { faisca_eter: 3, ticket_faisca: 7 });
+  assert.deepStrictEqual(G.payPlan({ faisca_eter: 12, ticket_faisca: 10 }, 10), { faisca_eter: 10, ticket_faisca: 0 });
+  assert.deepStrictEqual(G.payPlan({ ticket_faisca: 1 }, 1), { faisca_eter: 0, ticket_faisca: 1 });
+  assert.strictEqual(G.payPlan({ faisca_eter: 4, ticket_faisca: 5 }, 10), null);
+  const pub = G.publicRules();
+  assert.strictEqual(pub.ticket, "ticket_faisca");
+  assert.strictEqual(pub.shop.length, 2);
+});
+
+test("deuses gastam 10% menos energia: vida, luta e minijogo; a recuperação não muda", () => {
+  const L = require("../../src/utils/meuMundoLife");
+  const A = require("../../src/utils/meuMundoAdventure");
+  assert.strictEqual(L.GOD_ENERGY, 0.9);
+  assert.strictEqual(L.energySpend({ _god: true }, -10), -9);
+  assert.strictEqual(L.energySpend({ _god: true }, 12), 12);
+  assert.strictEqual(L.energySpend({}, -10), -10);
+  // luta e minijogo
+  const fight = (god) => { const s = { energy: 80, stress: 20, _god: god }; return A.applyFightCost(s, false, 0).energy; };
+  assert.strictEqual(fight(false), -10);
+  assert.strictEqual(fight(true), -9);
+  const play = (god) => { const s = { energy: 80, satiety: 80, _god: god }; return A.applyMinigameCost(s, 3600000); };
+  assert.strictEqual(play(false).energy, -3.5);
+  assert.strictEqual(play(true).energy, -3.15);
+  assert.strictEqual(play(true).satiety, -1.5); // só a energia
+  // a vida (simulação): 2 h parado gasta 90% do que o especial gasta, com a mesma semente
+  const T0 = Date.UTC(2026, 11, 3, 13, 0, 0);
+  const run = (god) => {
+    const s = L.birth(7, T0);
+    s._god = god;
+    L.simulate(s, T0 + 2 * 3600000, { coins: 0, workCap: 0 }, {}, null);
+    return 80 - s.energy;
+  };
+  const normal = run(false), godly = run(true);
+  assert.ok(normal > 0, `gastou ${normal}`);
+  assert.ok(Math.abs(godly - normal * 0.9) < 1e-6, `${godly} vs ${normal}`);
+  // o que a ficha do banner mostra
+  const e = G.energyProfile();
+  assert.strictEqual(e.god.training, -9.9);
+  assert.strictEqual(e.special.training, -11);
+  assert.strictEqual(e.god.sleeping, e.special.sleeping);
+});
