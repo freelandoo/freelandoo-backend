@@ -538,7 +538,7 @@ function arsenal() {
 function criolab() {
   return {
     level: 0,
-    version: "centro-criolab-v2",
+    version: "centro-criolab-v3",
     name: "Laboratório de Criogenia",
     theme: "criolab",
     door: D(0, 0, 2.2),
@@ -551,6 +551,8 @@ function criolab() {
         ["cryo_pod", -6.3, 8.0, -90],
         ["cryo_console", -4.0, 11.4, 0],
         ["lab_counter", 0, 9.6, 0],
+        // 03/12/2026: o balcão do Doutor (vende Tickets de Faísca por Gold), à direita do da Nívea
+        ["lab_counter", 2.9, 9.6, 0, { w: 1.6, use: "tickets" }],
         ["frag_tank", 6.3, 3.6, 90],
         ["mix_station", 5.95, 7.6, 90],
         ["cryo_pod", 4.2, 11.75, 0],
@@ -560,8 +562,8 @@ function criolab() {
     }],
     npcs: [
       { role: "criogenista", x: 0, z: 10.9, r: 0, talk: "nivea", body: "npc_nivea" },
-      // 22/11: o assistente do laboratório, ao lado da Nívea
-      { role: "assistente", x: 2.8, z: 10.7, r: 0, body: "npc_criogenista" },
+      // 22/11: o assistente do laboratório, ao lado da Nívea; 03/12: é o DOUTOR, que vende os Tickets de Faísca
+      { role: "doutor", x: 2.9, z: 10.7, r: 0, talk: "doutor", body: "npc_criogenista" },
     ],
   };
 }
