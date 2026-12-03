@@ -59,6 +59,10 @@ class ProfileProductStorage {
     attributes = {},
     id_collection = null,
     is_featured = false,
+    listing_kind = "own",
+    external_url = null,
+    external_store = null,
+    price_seen_at = null,
   }) {
     const r = await conn.query(
       `INSERT INTO public.tb_profile_product
@@ -66,8 +70,9 @@ class ProfileProductStorage {
          weight_grams, height_cm, width_cm, length_cm,
          origin_zipcode_override, is_active, id_product_category,
          affiliates_allowed, affiliate_percent, delivery_mode, attributes,
-         id_collection, is_featured)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+         id_collection, is_featured,
+         listing_kind, external_url, external_store, price_seen_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
        RETURNING *`,
       [
         id_profile, name, description || null,
@@ -82,6 +87,10 @@ class ProfileProductStorage {
         JSON.stringify(attributes && typeof attributes === "object" ? attributes : {}),
         id_collection || null,
         is_featured === true,
+        ["sale", "own", "link"].includes(listing_kind) ? listing_kind : "own",
+        external_url || null,
+        external_store || null,
+        price_seen_at || null,
       ]
     );
     return r.rows[0];
@@ -94,6 +103,7 @@ class ProfileProductStorage {
       "origin_zipcode_override", "is_active", "id_product_category",
       "affiliates_allowed", "affiliate_percent", "delivery_mode", "attributes",
       "id_collection", "is_featured",
+      "listing_kind", "external_url", "external_store", "price_seen_at",
     ];
     const sets = [];
     const values = [];

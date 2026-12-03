@@ -98,6 +98,14 @@ const politics = makeLimiter({
   max: 30,
 });
 
+// Ler o link de um produto (mig 479): cada chamada faz o servidor abrir uma
+// página de fora. 20 por minuto cobre colar, corrigir e colar de novo.
+const productLink = makeLimiter({
+  name: "product-link",
+  windowMs: 60 * 1000,
+  max: 20,
+});
+
 const checkout = makeLimiter({
   name: "checkout",
   windowMs: 60 * 1000,
@@ -122,4 +130,4 @@ const global = rateLimit({
   skip: (req) => isDev || req.method === "OPTIONS" || req.path === "/health",
 });
 
-module.exports = { auth, lookup, upload, chat, checkout, mmItems, politics, global };
+module.exports = { auth, lookup, upload, chat, checkout, mmItems, politics, productLink, global };

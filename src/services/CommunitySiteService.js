@@ -300,24 +300,33 @@ async function loadStore(id_profile) {
   const out = [];
   for (const r of rows.slice(0, 24)) {
     const media = mediaMap.get(String(r.id_profile_product)) || [];
+    // Mig 479: só `sale` leva as taxas da Loja; contato e link mostram o
+    // preço do cadastro, que é o que a pessoa vai pagar ao vendedor/na loja.
     let display = Number(r.price_amount) || 0;
-    try {
-      const pricing = await StoreGovernanceService.computeFeesFor(r.price_amount, {
-        affiliatesAllowed: r.affiliates_allowed === true,
-        affiliatePercent: r.affiliate_percent,
-      });
-      if (Number(pricing?.display_price_cents) > 0) display = Number(pricing.display_price_cents);
-    } catch {
-      /* sem régua de taxa, mostra o preço cadastrado */
+    if (r.listing_kind === "sale") {
+      try {
+        const pricing = await StoreGovernanceService.computeFeesFor(r.price_amount, {
+          affiliatesAllowed: r.affiliates_allowed === true,
+          affiliatePercent: r.affiliate_percent,
+        });
+        if (Number(pricing?.display_price_cents) > 0) display = Number(pricing.display_price_cents);
+      } catch {
+        /* sem régua de taxa, mostra o preço cadastrado */
+      }
     }
     out.push({
       id_profile_product: Number(r.id_profile_product),
       name: r.name,
       description: r.description || "",
       price_cents: display,
-      in_stock: Number(r.stock_quantity) > 0,
+      in_stock: r.listing_kind === "link" || Number(r.stock_quantity) > 0,
       image_url: media[0]?.media_url || null,
       provider_profile_id: id_profile,
+      // Mig 479: o card decide o botão — `link` abre a outra loja (o link do
+      // vendedor), `own` leva à página do produto, onde está "Tenho interesse".
+      listing_kind: r.listing_kind || "own",
+      external_url: r.listing_kind === "link" ? r.external_url || null : null,
+      external_store: r.listing_kind === "link" ? r.external_store || null : null,
     });
   }
   return out;
@@ -359,15 +368,19 @@ async function loadCatalog(id_profile) {
     const media = (mediaMap.get(String(r.id_profile_product)) || []).filter(
       (m) => m.media_type === "image" && m.media_url
     );
+    // Mig 479: só `sale` leva as taxas da Loja; contato e link mostram o
+    // preço do cadastro, que é o que a pessoa vai pagar ao vendedor/na loja.
     let display = Number(r.price_amount) || 0;
-    try {
-      const pricing = await StoreGovernanceService.computeFeesFor(r.price_amount, {
-        affiliatesAllowed: r.affiliates_allowed === true,
-        affiliatePercent: r.affiliate_percent,
-      });
-      if (Number(pricing?.display_price_cents) > 0) display = Number(pricing.display_price_cents);
-    } catch {
-      /* sem régua de taxa, mostra o preço cadastrado */
+    if (r.listing_kind === "sale") {
+      try {
+        const pricing = await StoreGovernanceService.computeFeesFor(r.price_amount, {
+          affiliatesAllowed: r.affiliates_allowed === true,
+          affiliatePercent: r.affiliate_percent,
+        });
+        if (Number(pricing?.display_price_cents) > 0) display = Number(pricing.display_price_cents);
+      } catch {
+        /* sem régua de taxa, mostra o preço cadastrado */
+      }
     }
     products.push({
       id_profile_product: Number(r.id_profile_product),
@@ -377,6 +390,8 @@ async function loadCatalog(id_profile) {
       price_cents: display,
       stock: Math.max(0, Number(r.stock_quantity) || 0),
       is_featured: r.is_featured === true,
+      listing_kind: r.listing_kind || "own",
+      external_url: r.listing_kind === "link" ? r.external_url || null : null,
       images: media.map((m) => m.media_url),
       created_at: r.created_at,
     });

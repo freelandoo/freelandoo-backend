@@ -14,6 +14,8 @@ const { parseAffiliateOptIn } = require("../utils/affiliateOptIn");
 const { createLogger, runWithLogs } = require("../utils/logger");
 const { isProfilePaid } = require("../utils/profilePaywall");
 const ProductCollectionService = require("./ProductCollectionService");
+const ProductLinkService = require("./ProductLinkService");
+const { normalizeProductUrl, storeLabelFromUrl } = require("../utils/productLink");
 
 const log = createLogger("ProfileProductService");
 
@@ -58,6 +60,17 @@ function publicProduct(p) {
   if (!p) return p;
   const { origin_zipcode_override, ...rest } = p;
   return rest;
+}
+
+// Mig 479: só o produto `sale` passa pelo checkout e leva as taxas da Loja no
+// preço. `own` (contato) e `link` (outra loja) mostram o preço do cadastro —
+// a Freelandoo não cobra nada deles, então não há taxa para somar.
+async function pricingFor(p) {
+  if (p.listing_kind !== "sale") return null;
+  return StoreGovernanceService.computeFeesFor(p.price_amount, {
+    affiliatesAllowed: p.affiliates_allowed === true,
+    affiliatePercent: p.affiliate_percent,
+  });
 }
 
 // "Pago" no sentido de loja liberada: assinatura ativa OU perfil-conta.
@@ -209,7 +222,67 @@ function validateInput(payload, { partial = false } = {}) {
   const optInErr = parseAffiliateOptIn(payload, out);
   if (optInErr) return { error: optInErr };
 
+  // Jeito de anunciar (mig 479). O cliente escolhe só entre `own` e `link`:
+  // `sale` (checkout) não nasce mais pelo formulário.
+  if (!partial || Object.prototype.hasOwnProperty.call(payload, "listing_kind")) {
+    const k = payload.listing_kind == null || payload.listing_kind === "" ? "own" : payload.listing_kind;
+    if (k !== "own" && k !== "link") return { error: "Jeito de anunciar inválido" };
+    out.listing_kind = k;
+  }
+  if (Object.prototype.hasOwnProperty.call(payload, "external_url")) {
+    if (payload.external_url === null || payload.external_url === "") {
+      out.external_url = null;
+    } else {
+      const n = normalizeProductUrl(payload.external_url);
+      if (n.error) return { error: n.error };
+      out.external_url = n.url;
+    }
+  }
+  if (out.listing_kind === "link" && !out.external_url && !partial) {
+    return { error: "Cole o link do produto" };
+  }
+
   return { data: out };
+}
+
+// Processa e grava uma mídia de produto (R2 + linha). Quem chama já conferiu
+// dono e produto. Serve ao upload do formulário e à foto que veio do link.
+async function storeProductMedia(id_profile, id_profile_product, file) {
+  const mimetype = String(file.mimetype || "").toLowerCase();
+  const mediaType = mimetype.startsWith("image/")
+    ? "image"
+    : mimetype.startsWith("video/")
+      ? "video"
+      : null;
+  if (!mediaType) return { error: "Tipo de arquivo não permitido" };
+
+  const processedFile = await processPortfolioMedia(file, mediaType);
+
+  const r2Result = await uploadProductMediaToR2({
+    id_profile,
+    id_profile_product: String(id_profile_product),
+    file: processedFile,
+  });
+
+  const meta = processedFile.mediaMetadata || {};
+  const media = await ProfileProductMediaStorage.create(pool, {
+    id_profile_product: Number(id_profile_product),
+    id_profile,
+    media_url: r2Result.url,
+    media_type: mediaType,
+    thumbnail_url: r2Result.thumbnail_url,
+    storage_key: r2Result.key,
+    thumbnail_key: r2Result.thumbnail_key,
+    original_filename: meta.original_filename || file.originalname,
+    mime_type: meta.mime_type || processedFile.mimetype,
+    width: meta.width || null,
+    height: meta.height || null,
+    size_bytes: meta.size_bytes || processedFile.size || null,
+    duration_seconds: meta.duration_seconds || null,
+    sort_order: 0,
+  });
+
+  return { media };
 }
 
 class ProfileProductService {
@@ -291,9 +364,17 @@ class ProfileProductService {
           };
         }
 
+        const linkFields =
+          v.data.listing_kind === "link"
+            ? { external_store: storeLabelFromUrl(v.data.external_url), price_seen_at: new Date() }
+            : { external_url: null, external_store: null, price_seen_at: null };
         const product = await ProfileProductStorage.create(client, {
           id_profile,
           ...v.data,
+          ...linkFields,
+          // Sem checkout, a comissão de afiliado da Loja não tem de onde sair.
+          affiliates_allowed: false,
+          affiliate_percent: null,
         });
 
         // Se policy disse "review", marca produto e bloqueia visibilidade pública.
@@ -354,6 +435,30 @@ class ProfileProductService {
             !(await ProductCollectionService.belongsTo(client, id_profile, v.data.id_collection))) {
           await client.query("ROLLBACK");
           return { error: "Coleção não encontrada" };
+        }
+
+        // Jeito de anunciar (mig 479): link exige endereço; trocar link ou preço
+        // renova o "preço visto em"; sair do link limpa os campos dele.
+        const has = (k) => Object.prototype.hasOwnProperty.call(v.data, k);
+        const willKind = has("listing_kind") ? v.data.listing_kind : existing.listing_kind;
+        if (willKind === "link") {
+          const willUrl = has("external_url") ? v.data.external_url : existing.external_url;
+          if (!willUrl) {
+            await client.query("ROLLBACK");
+            return { error: "Cole o link do produto" };
+          }
+          if (has("external_url")) v.data.external_store = storeLabelFromUrl(willUrl);
+          if (has("external_url") || has("price_amount") || existing.listing_kind !== "link") {
+            v.data.price_seen_at = new Date();
+          }
+        } else if (has("listing_kind")) {
+          v.data.external_url = null;
+          v.data.external_store = null;
+          v.data.price_seen_at = null;
+        }
+        if (has("affiliates_allowed")) {
+          v.data.affiliates_allowed = false;
+          v.data.affiliate_percent = null;
         }
 
         // Se está reativando (ou criando ativo) e o sub não é mais pago, bloqueia.
@@ -477,10 +582,7 @@ class ProfileProductService {
       const enriched = await Promise.all(products.map(async (p) => ({
         ...publicProduct(p),
         media: mediaMap.get(String(p.id_profile_product)) || [],
-        pricing: await StoreGovernanceService.computeFeesFor(p.price_amount, {
-          affiliatesAllowed: p.affiliates_allowed === true,
-          affiliatePercent: p.affiliate_percent,
-        }),
+        pricing: await pricingFor(p),
       })));
       return { products: enriched };
     });
@@ -508,10 +610,7 @@ class ProfileProductService {
         return { error: "Produto não encontrado" };
       }
       const media = await ProfileProductMediaStorage.listByProduct(pool, Number(id_profile_product));
-      const pricing = await StoreGovernanceService.computeFeesFor(product.price_amount, {
-        affiliatesAllowed: product.affiliates_allowed === true,
-        affiliatePercent: product.affiliate_percent,
-      });
+      const pricing = await pricingFor(product);
       return { product: { ...publicProduct(product), media, pricing } };
     });
   }
@@ -535,41 +634,36 @@ class ProfileProductService {
       // Ver `hasUpload`: o arquivo chega em DISCO, sem buffer.
       if (!hasUpload(file)) return { error: "Arquivo não enviado" };
 
-      const mimetype = String(file.mimetype || "").toLowerCase();
-      const mediaType = mimetype.startsWith("image/")
-        ? "image"
-        : mimetype.startsWith("video/")
-          ? "video"
-          : null;
-      if (!mediaType) return { error: "Tipo de arquivo não permitido" };
+      return storeProductMedia(id_profile, id_profile_product, file);
+    });
+  }
 
-      const processedFile = await processPortfolioMedia(file, mediaType);
+  /**
+   * POST /:id_profile_product/media/from-url  { url }  (mig 479)
+   *
+   * A foto que o link da loja trouxe vira mídia NOSSA, no R2 — apontar para a
+   * loja quebraria (hotlink recusado, endereço que expira). O navegador não
+   * consegue baixar a foto de outra loja (CORS), então quem baixa é o servidor,
+   * com as mesmas travas de SSRF da leitura do link.
+   */
+  static async importMediaFromUrl(user, params, body = {}) {
+    return runWithLogs(log, "importMediaFromUrl", () => ({ id_user: user?.id_user, ...params }), async () => {
+      if (!user?.id_user) return { error: "Não autenticado" };
+      const { id_profile, id_profile_product } = params;
+      if (!id_profile || !UUID_RE.test(id_profile)) return { error: "id_profile inválido" };
+      if (!id_profile_product || isNaN(Number(id_profile_product))) return { error: "id_profile_product inválido" };
 
-      const r2Result = await uploadProductMediaToR2({
-        id_profile,
-        id_profile_product: String(id_profile_product),
-        file: processedFile,
-      });
+      const own = await assertOwnerWithProfile(pool, id_profile, user.id_user);
+      if (own.error) return { error: own.error };
+      const prod = await assertProductOfProfile(pool, id_profile, id_profile_product);
+      if (prod.error) return prod;
 
-      const meta = processedFile.mediaMetadata || {};
-      const media = await ProfileProductMediaStorage.create(pool, {
-        id_profile_product: Number(id_profile_product),
-        id_profile,
-        media_url: r2Result.url,
-        media_type: mediaType,
-        thumbnail_url: r2Result.thumbnail_url,
-        storage_key: r2Result.key,
-        thumbnail_key: r2Result.thumbnail_key,
-        original_filename: meta.original_filename || file.originalname,
-        mime_type: meta.mime_type || processedFile.mimetype,
-        width: meta.width || null,
-        height: meta.height || null,
-        size_bytes: meta.size_bytes || processedFile.size || null,
-        duration_seconds: meta.duration_seconds || null,
-        sort_order: 0,
-      });
+      const current = await ProfileProductMediaStorage.listByProduct(pool, Number(id_profile_product));
+      if (current.length >= 8) return { error: "Máximo de 8 arquivos por produto." };
 
-      return { media };
+      const dl = await ProductLinkService.downloadImage(body.url);
+      if (dl.error) return { error: dl.error };
+      return storeProductMedia(id_profile, id_profile_product, dl.file);
     });
   }
 

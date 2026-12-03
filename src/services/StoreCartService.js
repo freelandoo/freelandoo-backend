@@ -184,6 +184,11 @@ class StoreCartService {
             return { error: "Um dos produtos não está mais à venda.", statusCode: 409 };
           }
           if (!p.profile_is_paid) return { error: "Loja indisponível.", statusCode: 409 };
+          // Mig 479: a Loja não cobra mais — `own` é negociado com o vendedor e
+          // `link` é comprado na outra loja. Só `sale` passa por aqui.
+          if (p.listing_kind !== "sale") {
+            return { error: "Este produto é negociado direto com o vendedor.", statusCode: 409 };
+          }
           if (seller && String(seller.id_profile) !== String(p.id_profile)) {
             return { error: "O carrinho tem produtos de lojas diferentes." };
           }

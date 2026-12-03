@@ -62,6 +62,11 @@ class ProfileProductOrderService {
       }
       if (product.profile_is_clan) return { error: "Produto não encontrado" };
       if (!product.profile_is_paid) return { error: "Loja indisponível" };
+      // Mig 479: a Loja não cobra mais — `own` é negociado com o vendedor e
+      // `link` é comprado na outra loja. Só `sale` passa por aqui.
+      if (product.listing_kind !== "sale") {
+        return { error: "Este produto é negociado direto com o vendedor.", statusCode: 409 };
+      }
       if (String(product.owner_id_user) === String(user.id_user)) {
         return { error: "Você não pode comprar o seu próprio produto." };
       }

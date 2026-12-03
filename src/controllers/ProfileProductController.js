@@ -1,5 +1,6 @@
 const ProfileProductService = require("../services/ProfileProductService");
 const ShippingService = require("../services/ShippingService");
+const ProductLinkService = require("../services/ProductLinkService");
 const { sendServiceResult } = require("../utils/sendServiceResult");
 
 class ProfileProductController {
@@ -34,6 +35,17 @@ class ProfileProductController {
       req.params.id_profile_product
     );
     return sendServiceResult(res, result);
+  }
+
+  // Mig 479: lê nome/foto/preço do link de uma loja para pré-preencher o formulário.
+  static async linkPreview(req, res) {
+    const result = await ProductLinkService.preview(req.user, req.body || {});
+    return sendServiceResult(res, result);
+  }
+
+  static async importMediaFromUrl(req, res) {
+    const result = await ProfileProductService.importMediaFromUrl(req.user, req.params, req.body || {});
+    return sendServiceResult(res, result, 201);
   }
 
   // ─── Mídias ──────────────────────────────────────────────────────────
