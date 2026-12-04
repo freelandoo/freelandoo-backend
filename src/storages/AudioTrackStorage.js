@@ -42,6 +42,50 @@ class AudioTrackStorage {
     return rows;
   }
 
+  // "Mais tocadas" (mig 482): vezes escolhida + visualizações únicas dos
+  // posts/bees que a usam. Post apagado ou bee removido não conta.
+  static async topUsed(conn, { limit = 10, useWeight = 25 } = {}) {
+    const { rows } = await conn.query(
+      `WITH u AS (
+         SELECT u.id_audio_track, u.target_kind, u.id_target
+           FROM public.tb_audio_track_use u
+           LEFT JOIN public.tb_profile_portfolio_item p
+             ON u.target_kind = 'post' AND p.id_portfolio_item = u.id_target
+           LEFT JOIN public.tb_story s
+             ON u.target_kind = 'bee' AND s.id_story = u.id_target
+          WHERE (u.target_kind = 'post' AND p.status = 'published')
+             OR (u.target_kind = 'bee' AND s.id_story IS NOT NULL AND s.deleted_at IS NULL)
+       ), agg AS (
+         SELECT u.id_audio_track, COUNT(*)::int AS uses, COALESCE(SUM(v.n), 0)::int AS views
+           FROM u
+           LEFT JOIN LATERAL (
+             SELECT COUNT(*) AS n FROM public.tb_reach_action r
+              WHERE r.target_kind = u.target_kind AND r.id_target = u.id_target AND r.action = 'view'
+           ) v ON TRUE
+          GROUP BY u.id_audio_track
+       )
+       SELECT t.*, agg.uses, agg.views
+         FROM agg
+         JOIN public.tb_audio_track t ON t.id_audio_track = agg.id_audio_track AND t.is_active = TRUE
+        ORDER BY (agg.uses * $2 + agg.views) DESC, agg.uses DESC, t.title ASC
+        LIMIT $1`,
+      [limit, useWeight]
+    );
+    return rows;
+  }
+
+  // Vídeo com música editada: as faixas dos trechos (sem audio_track_id).
+  static async recordUses(conn, targetKind, idTarget, trackIds) {
+    const ids = [...new Set((trackIds || []).filter(Boolean))];
+    if (!ids.length || !idTarget) return;
+    await conn.query(
+      `INSERT INTO public.tb_audio_track_use (target_kind, id_target, id_audio_track)
+       SELECT $1, $2, t.id_audio_track FROM public.tb_audio_track t WHERE t.id_audio_track = ANY($3::uuid[])
+       ON CONFLICT DO NOTHING`,
+      [targetKind, idTarget, ids]
+    );
+  }
+
   static async getBySourceRef(conn, source, sourceRef) {
     const { rows } = await conn.query(
       `SELECT * FROM public.tb_audio_track WHERE source = $1 AND source_ref = $2 LIMIT 1`,

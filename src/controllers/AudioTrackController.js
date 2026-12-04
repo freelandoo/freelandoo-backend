@@ -7,6 +7,10 @@ class AudioTrackController {
     return sendServiceResult(res, await AudioTrackService.listPublic({ q: req.query?.q, genre: req.query?.genre }));
   }
 
+  static async listTop(req, res) {
+    return sendServiceResult(res, await AudioTrackService.listTop());
+  }
+
   // Admin
   static async adminList(req, res) {
     return sendServiceResult(res, await AudioTrackService.adminList({ q: req.query?.q }));

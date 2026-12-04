@@ -2,6 +2,7 @@
 const pool = require("../../databases");
 const ProfileStorage = require("../../storages/ProfileStorage");
 const PortfolioStorage = require("../../storages/PortfolioStorage");
+const AudioTrackStorage = require("../../storages/AudioTrackStorage");
 const uploadPortfolioMediaToR2 = require("../../integrations/r2/uploadPortfolioMedia");
 const { createLogger, runWithLogs } = require("../../utils/logger");
 const { processPortfolioMedia, composeVideoFromFile } = require("../../utils/mediaJobs");
@@ -260,6 +261,11 @@ module.exports = class UploadPortfolioMediaService {
             : {}),
         },
       });
+
+      // Música editada no vídeo (sem audio_track_id): conta nas "Mais tocadas".
+      if (serverCompose && compose.audio?.clips?.length) {
+        await AudioTrackStorage.recordUses(client, "post", id_portfolio_item, compose.audio.clips.map((c) => c.track_id));
+      }
 
       await client.query("COMMIT");
       return { message: "Upload realizado com sucesso", media };

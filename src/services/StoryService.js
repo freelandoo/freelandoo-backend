@@ -462,6 +462,10 @@ class StoryService {
               audio_clip_ms: audioClipMs,
               id_community,
             });
+            // Música editada no vídeo (sem audio_track_id): conta nas "Mais tocadas".
+            if (serverCompose && compose.audio?.clips?.length) {
+              await AudioTrackStorage.recordUses(client, "bee", story.id_story, compose.audio.clips.map((c) => c.track_id));
+            }
             await client.query("COMMIT");
             stories.push(mapStory(story));
           } catch (err) {

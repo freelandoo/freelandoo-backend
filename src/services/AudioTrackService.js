@@ -67,6 +67,9 @@ function parseBool(v, fallback = true) {
   return s === "true" || s === "1" || s === "yes";
 }
 
+const TOP_TTL_MS = 10 * 60 * 1000;
+let topCache = null;
+
 class AudioTrackService {
   // ---------- Público (picker do composer) ----------
   // Busca enquanto digita: com 3+ letras usa o índice (exatas + relacionadas);
@@ -95,6 +98,22 @@ class AudioTrackService {
         related: related.map((r) => toPicker(r)),
         genres,
       };
+    });
+  }
+
+  // "Mais tocadas" (mig 482): top 10 por escolhas + visualizações. Muda
+  // devagar — guarda 10 min em memória para não somar o alcance a cada aba.
+  static listTop() {
+    return runWithLogs(log, "listTop", () => ({}), async () => {
+      const now = Date.now();
+      if (!topCache || now - topCache.at > TOP_TTL_MS) {
+        const rows = await AudioTrackStorage.topUsed(pool, { limit: 10 });
+        topCache = {
+          at: now,
+          tracks: rows.map((r) => ({ ...toPicker(r), uses: Number(r.uses) || 0, views: Number(r.views) || 0 })),
+        };
+      }
+      return { tracks: topCache.tracks };
     });
   }
 
