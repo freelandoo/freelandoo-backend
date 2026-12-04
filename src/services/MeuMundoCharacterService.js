@@ -184,7 +184,7 @@ async function claimGrants(c, idUser, now, avoid = null) {
     n.status = "capsule";
     // 02/12/2026 (Alex): todo personagem que chega na cápsula já tem 15 anos (jovem completo)
     n.growth = Chars.arrivalGrowth(n.growth, now);
-    n.soul = Soul.bornSoul(n.seed, avoid);
+    n.soul = Soul.bornSoul(n.seed, avoid, now);
     const origin = ORIGIN_OF_SOURCE[g.source] || "gift";
     const row = await LS.insert(c, idUser, await LS.nextGeneration(c, idUser), n, {
       species: g.species,
@@ -259,7 +259,7 @@ async function thawInto(c, ctx, target, before) {
   const neverPlayed = !!target.frozen_at && !!target.born_at && ms(target.frozen_at) === ms(target.born_at);
   if (neverPlayed && before && Soul.soulOf(ts).temper === before) {
     const petName = ts.soul.petName || null;
-    ts.soul = { ...Soul.bornSoul(ts.seed, before), petName };
+    ts.soul = { ...Soul.bornSoul(ts.seed, before, ts.bornAt), petName };
     await LS.setBirthTemper(c, target.id_character, ts.soul.temper);
   }
   Soul.soulOf(ts);

@@ -782,7 +782,7 @@ class MeuMundoLifeService {
       const after = { inherit: null };
       const n = Life.birth(crypto.randomInt(1, 2 ** 31 - 1), ctx.now);
       // 25/11: o herdeiro é outro — nunca com a personalidade de quem se foi
-      n.soul = Soul.bornSoul(n.seed, Soul.soulOf(s).temper);
+      n.soul = Soul.bornSoul(n.seed, Soul.soulOf(s).temper, ctx.now);
       // B3: o herdeiro é da mesma espécie, filho de quem morreu (linhagem do certificado).
       ctx.newRow = await MeuMundoLifeStorage.insert(ctx.client, idUser, await MeuMundoLifeStorage.nextGeneration(ctx.client, idUser), n, {
         species: ctx.row.species || null,

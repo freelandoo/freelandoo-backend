@@ -20,7 +20,31 @@ test("mesma semente = mesma alma; quem é de antes nasce pela semente", () => {
 test("as cinco personalidades aparecem no sorteio", () => {
   const seen = new Set();
   for (let i = 1; i < 400; i++) seen.add(Soul.bornSoul(i).temper);
-  assert.deepEqual([...seen].sort(), [...Soul.TEMPERS].sort());
+  assert.deepEqual([...seen].sort(), [...Soul.LEGACY_TEMPERS].sort());
+});
+
+test("2026-11-15: quem nasce depois de NEW_FROM pode tirar o narcisista e o preguiçoso; quem é de antes não muda", () => {
+  const seen = new Set();
+  for (let i = 1; i < 600; i++) {
+    seen.add(Soul.bornSoul(i, null, Soul.NEW_FROM + 1).temper);
+    assert.deepEqual(Soul.bornSoul(i, null, Soul.NEW_FROM - 1), Soul.bornSoul(i));
+  }
+  assert.deepEqual([...seen].sort(), [...Soul.BORN_TEMPERS].sort());
+  assert.ok(Soul.BORN_TEMPERS.includes("narcisista") && Soul.BORN_TEMPERS.includes("preguicoso"));
+  for (const t of Soul.BORN_TEMPERS) assert.ok(Soul.TEMPERS.includes(t));
+  // a alma lazy usa a data de nascimento do personagem
+  const novo = Soul.soulOf({ ...life(5), bornAt: Soul.NEW_FROM + 1 });
+  assert.equal(novo.temper, Soul.bornSoul(5, null, Soul.NEW_FROM + 1).temper);
+});
+
+test("as personalidades só de voz também pedem desejos (ninguém trava)", () => {
+  for (const temper of Soul.TEMPERS) {
+    assert.ok(Array.isArray(Soul.WISHES[temper]) && Soul.WISHES[temper].length > 0, temper);
+    const s = { ...life(9), bornAt: Soul.NEW_FROM + 1 };
+    const so = Soul.soulOf(s);
+    so.temper = temper;
+    Soul.applyEvents(s, [], T0 + 30 * 3600 * 1000);
+  }
 });
 
 test("comilão tem o apetite do corpo no alto; covarde odeia lutar; psicopata gosta", () => {
@@ -143,20 +167,20 @@ test("VS5: o Vampiro gosta e odeia pelo PAR de sangue da comida", () => {
 });
 
 test("25/11: pegou outro personagem = outra personalidade (a de quem está jogando sai do sorteio)", () => {
-  for (const avoid of Soul.TEMPERS) {
+  for (const avoid of Soul.LEGACY_TEMPERS) {
     const seen = new Set();
     for (let seed = 1; seed <= 400; seed++) {
       const t = Soul.bornSoul(seed, avoid).temper;
       assert.notEqual(t, avoid);
       seen.add(t);
     }
-    assert.equal(seen.size, Soul.TEMPERS.length - 1, `as outras quatro aparecem (sem ${avoid})`);
+    assert.equal(seen.size, Soul.LEGACY_TEMPERS.length - 1, `as outras quatro aparecem (sem ${avoid})`);
   }
   // sem `avoid` o sorteio é o de sempre; com um `avoid` diferente do sorteado, nada muda
   for (let seed = 1; seed <= 100; seed++) {
     const base = Soul.bornSoul(seed);
     assert.deepEqual(Soul.bornSoul(seed, null), base);
-    const other = Soul.TEMPERS.find((t) => t !== base.temper);
+    const other = Soul.LEGACY_TEMPERS.find((t) => t !== base.temper);
     assert.deepEqual(Soul.bornSoul(seed, other), base);
   }
 });

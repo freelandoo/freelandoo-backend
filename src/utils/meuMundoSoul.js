@@ -2,8 +2,8 @@
 //
 // Pedido do Alex (2026-11-07): "quero humanizar o personagem". Regra única (o
 // cliente só mostra):
-//  - PERSONALIDADE nova, uma de cinco: psicopata, covarde, comilão, bondoso,
-//    competitivo. Os 6 números antigos (meuMundoLife `personality`) seguem por
+//  - PERSONALIDADE nova: psicopata, covarde, comilão, bondoso, competitivo e,
+//    desde 2026-11-15, oito só de voz (preguiçoso, narcisista… ver TEMPERS). Os 6 números antigos (meuMundoLife `personality`) seguem por
 //    baixo mexendo no corpo; o que aparece é o tipo. Quem já existia recebe o
 //    tipo pela própria semente (fixo, sem sorteio novo).
 //  - AFETO: quanto ele gosta do dono, de 0 sem teto (nasce em 50). Sobe quando o
@@ -21,7 +21,20 @@ const HOUR = 3600 * 1000;
 // "comer mais" e "comida favorita" valem pelo par (slotOf devolve o id da Raposa).
 const { slotOf } = require("./meuMundoLife");
 
-const TEMPERS = Object.freeze(["psicopata", "covarde", "comilao", "bondoso", "competitivo"]);
+/** As cinco primeiras: quem nasceu antes de NEW_FROM sorteia SÓ entre elas (o sorteio pela semente não muda). */
+const LEGACY_TEMPERS = Object.freeze(["psicopata", "covarde", "comilao", "bondoso", "competitivo"]);
+/**
+ * Todas que existem (uma alma gravada com qualquer uma delas vale). As oito novas (2026-11-15)
+ * são só voz: mudam as falas do front (banter.ts), não mexem em luta, monstro nem fome.
+ */
+const TEMPERS = Object.freeze([...LEGACY_TEMPERS, "preguicoso", "vaidoso", "rabugento", "palhaco", "carente", "paoduro", "fofoqueiro", "narcisista"]);
+/**
+ * As que um personagem NOVO pode tirar: só as que já têm as falas prontas no
+ * front (cada fatia de falas acrescenta a dela aqui), para ninguém nascer mudo.
+ */
+const BORN_TEMPERS = Object.freeze([...LEGACY_TEMPERS, "narcisista", "preguicoso"]);
+/** Nascido a partir daqui sorteia em BORN_TEMPERS (2026-11-15 00:00 de Brasília). */
+const NEW_FROM = Date.UTC(2026, 10, 15, 3);
 
 /** Comidas que entram no sorteio do gosto/ódio (ids de meuMundoLife ITEMS). */
 const FOODS = Object.freeze([
@@ -61,6 +74,12 @@ const WISHES = Object.freeze({
   comilao: [{ id: "eat_more", h: 4 }, { id: "fav_food", h: 8 }],
   bondoso: [{ id: "pray", h: 12 }, { id: "rest", h: 10 }],
   competitivo: [{ id: "minigame", h: 6 }, { id: "fight", h: 8 }],
+  // as novas (só voz) pedem de tudo um pouco
+  ...Object.fromEntries(
+    ["preguicoso", "vaidoso", "rabugento", "palhaco", "carente", "paoduro", "fofoqueiro", "narcisista"].map((k) => [k, [
+      { id: "fight", h: 6 }, { id: "eat_more", h: 4 }, { id: "fav_food", h: 8 }, { id: "pray", h: 12 }, { id: "rest", h: 10 }, { id: "minigame", h: 6 },
+    ]]),
+  ),
 });
 /** Intervalo entre um desejo e o próximo (h). */
 const WISH_GAP_H = 10;
@@ -82,8 +101,10 @@ function rng(seed) {
  * sai do sorteio — pegou outro, ele vem com OUTRA personalidade ("eu estava com um vampiro
  * covarde, mudei pro Varkos e ele também era covarde: não faz sentido"). Sem `avoid` o sorteio é
  * o de sempre (quem já existe não muda).
+ * `bornAt` (opcional): nascido a partir de NEW_FROM sorteia entre BORN_TEMPERS; sem ele, ou
+ * antes, entre as cinco de sempre.
  */
-function bornSoul(seed, avoid = null) {
+function bornSoul(seed, avoid = null, bornAt = null) {
   const r = rng((seed ^ 0x5f3759df) >>> 0);
   const pick = (list, not) => {
     let x;
@@ -91,9 +112,10 @@ function bornSoul(seed, avoid = null) {
     while (x === not);
     return x;
   };
-  let temper = TEMPERS[Math.floor(r() * TEMPERS.length)];
-  if (avoid && temper === avoid && TEMPERS.includes(avoid)) {
-    const rest = TEMPERS.filter((t) => t !== avoid);
+  const pool = Number(bornAt) >= NEW_FROM ? BORN_TEMPERS : LEGACY_TEMPERS;
+  let temper = pool[Math.floor(r() * pool.length)];
+  if (avoid && temper === avoid && pool.includes(avoid)) {
+    const rest = pool.filter((t) => t !== avoid);
     temper = rest[Math.floor(r() * rest.length)];
   }
   const likeFood = pick(FOODS);
@@ -115,7 +137,7 @@ function bornSoul(seed, avoid = null) {
 
 /** A alma do hóspede (cria/completa; quem é de antes da mig 327 nasce aqui pela semente). */
 function soulOf(s) {
-  if (!s.soul || !TEMPERS.includes(s.soul.temper)) s.soul = { ...bornSoul(s.seed), ...(s.soul && s.soul.petName ? { petName: s.soul.petName } : {}) };
+  if (!s.soul || !TEMPERS.includes(s.soul.temper)) s.soul = { ...bornSoul(s.seed, null, s.bornAt), ...(s.soul && s.soul.petName ? { petName: s.soul.petName } : {}) };
   const so = s.soul;
   if (!(so.affection >= 0)) so.affection = AFFECTION.START;
   // comilão tem fome de verdade: o apetite do corpo vai para o alto
@@ -281,6 +303,9 @@ function temperOf(s) {
 
 module.exports = {
   TEMPERS,
+  LEGACY_TEMPERS,
+  BORN_TEMPERS,
+  NEW_FROM,
   FOODS,
   ACTS,
   AFFECTION,
