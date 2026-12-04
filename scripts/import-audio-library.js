@@ -43,6 +43,8 @@ const GENRE = { sertanejo: "Sertanejo", funk: "Funk", rock: "Rock", pagode: "Pag
     seenTitle.set(t.title, n);
     // Só a versão original de cada música entra; a 2ª versão do Mureka fica de fora.
     if (n > 1) { extras++; continue; }
+    // Trap saiu da biblioteca (pedido de 04/12): não sobe mais.
+    if (t.estilo === "trap") { extras++; continue; }
     const title = t.title;
     if (await AudioTrackStorage.getBySourceRef(pool, "mureka", id)) { ja++; continue; }
     const file = path.join(dir, "mp3", t.file);
@@ -64,6 +66,6 @@ const GENRE = { sertanejo: "Sertanejo", funk: "Funk", rock: "Rock", pagode: "Pag
     novos++;
     console.log("ok", title);
   }
-  console.log(`novas: ${novos} · já estavam: ${ja} · 2ª versão ignorada: ${extras}`);
+  console.log(`novas: ${novos} · já estavam: ${ja} · ignoradas (2ª versão/trap): ${extras}`);
   await pool.end?.();
 })().catch((e) => { console.error(e.message); process.exit(1); });
