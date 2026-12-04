@@ -29,7 +29,7 @@ const pool = require("../src/databases");
 const AudioTrackStorage = require("../src/storages/AudioTrackStorage");
 const { uploadAudioFile } = require("../src/integrations/r2/uploadAudioTrack");
 
-const GENRE = { sertanejo: "Sertanejo", funk: "Funk", rock: "Rock", pagode: "Pagode", piseiro: "Piseiro" };
+const GENRE = { sertanejo: "Sertanejo", funk: "Funk", rock: "Rock", pagode: "Pagode", piseiro: "Piseiro", trap: "Trap" };
 
 (async () => {
   const cat = JSON.parse(fs.readFileSync(path.join(dir, "catalogo.json"), "utf8"));
