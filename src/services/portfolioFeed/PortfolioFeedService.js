@@ -103,6 +103,7 @@ function shapeRow(row) {
       ? {
           id_audio_track: row.audio_track_id,
           start_ms: row.audio_start_ms || 0,
+          clip_ms: row.audio_clip_ms || null,
           title: row.audio_title || null,
           artist: row.audio_artist || null,
           audio_url: row.audio_storage_key ? audioPublicUrl(row.audio_storage_key) : null,

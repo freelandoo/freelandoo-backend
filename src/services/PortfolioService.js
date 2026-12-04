@@ -1,6 +1,7 @@
 const pool = require("../databases");
 const ProfileStorage = require("../storages/ProfileStorage");
 const PortfolioStorage = require("../storages/PortfolioStorage");
+const { normalizeAudioClipMs } = require("../utils/audioClip");
 const AudioTrackStorage = require("../storages/AudioTrackStorage");
 const ClanStorage = require("../storages/ClanStorage");
 const XpStorage = require("../storages/XpStorage");
@@ -244,6 +245,7 @@ class PortfolioService {
     const render_meta = normalizeRenderMeta(payload?.render_meta);
     if (render_meta?.error) return render_meta;
     const audio_start_ms = normalizeAudioStartMs(payload?.audio_start_ms);
+    const audio_clip_ms = normalizeAudioClipMs(payload?.audio_clip_ms);
 
     const client = await pool.connect();
     try {
@@ -290,6 +292,7 @@ class PortfolioService {
         feed_kind,
         audio_track_id,
         audio_start_ms: audio_track_id ? audio_start_ms : 0,
+        audio_clip_ms: audio_track_id ? audio_clip_ms : null,
         render_meta: render_meta === undefined ? null : render_meta,
       });
 

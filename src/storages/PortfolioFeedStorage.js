@@ -162,6 +162,7 @@ function buildCandidateQuery(mode) {
 
       ppi.audio_track_id,
       ppi.audio_start_ms,
+      ppi.audio_clip_ms,
       aud.title       AS audio_title,
       aud.artist      AS audio_artist,
       aud.storage_key AS audio_storage_key,

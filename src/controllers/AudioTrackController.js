@@ -4,7 +4,7 @@ const { sendServiceResult } = require("../utils/sendServiceResult");
 class AudioTrackController {
   // Público — picker de música do composer
   static async listPublic(req, res) {
-    return sendServiceResult(res, await AudioTrackService.listPublic({ q: req.query?.q }));
+    return sendServiceResult(res, await AudioTrackService.listPublic({ q: req.query?.q, genre: req.query?.genre }));
   }
 
   // Admin

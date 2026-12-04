@@ -14,7 +14,7 @@ const BEE_SELECT = `
   s.id_story, s.id_profile, s.id_user, s.kind, s.id_community,
   s.video_url, s.thumbnail_url, s.duration_seconds, s.width, s.height,
   s.caption, s.metadata, s.location, s.links,
-  s.audio_track_id, s.audio_start_ms,
+  s.audio_track_id, s.audio_start_ms, s.audio_clip_ms,
   s.likes_count, s.comments_count, s.shares_count, s.impressions_count,
   s.engagement_score, s.created_at,
   s.reach_level, s.reach_city_name, s.reach_uf,

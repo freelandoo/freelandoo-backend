@@ -39,6 +39,8 @@ function canStreamCopy(info, plan) {
 
   // Qualquer coisa desenhada por cima ou mexida na cor exige encode.
   if (plan.hasLut || plan.hasOverlay || plan.hasPip) return false;
+  // Música editada é mistura de áudio: exige encode.
+  if (plan.hasMusic) return false;
   if (Number(plan.grain || 0) > 0.001) return false;
 
   // Áudio: AAC passa copiado; outro codec (opus do webm) exigiria encode.

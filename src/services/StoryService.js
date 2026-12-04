@@ -11,6 +11,7 @@ const ConversationService = require("./ConversationService");
 const { processPortfolioMedia, splitVideoIntoChunks, composeVideoFromFile } = require("../utils/mediaJobs");
 const { ensureFileBuffer } = require("../utils/mediaProcessing");
 const { parseComposeParams } = require("../utils/composeParams");
+const { withComposeAudio, normalizeAudioClipMs } = require("../utils/audioClip");
 const { assertProfileCanPublish } = require("../utils/profilePaywall");
 const { assertMinorPermission } = require("../utils/supervision");
 const { createLogger, runWithLogs } = require("../utils/logger");
@@ -168,6 +169,7 @@ function mapStory(row) {
       ? {
           id_audio_track: row.audio_track_id,
           start_ms: row.audio_start_ms || 0,
+          clip_ms: row.audio_clip_ms || null,
           title: row.audio_title || null,
           artist: row.audio_artist || null,
           audio_url: row.audio_storage_key ? audioPublicUrl(row.audio_storage_key) : null,
@@ -320,6 +322,7 @@ class StoryService {
         if (communityGuard) return communityGuard;
         const audioTrackId = await resolveAudioTrackId(body?.audio_track_id);
         const audioStartMs = audioTrackId ? normalizeAudioStartMs(body?.audio_start_ms) : 0;
+        const audioClipMs = audioTrackId ? normalizeAudioClipMs(body?.audio_clip_ms) : null;
         // Modera caption + localização + rótulos dos links numa chamada só.
         const moderatedText = [caption, location, ...links.map((l) => l.label)]
           .filter(Boolean)
@@ -385,7 +388,8 @@ class StoryService {
           let processedFile;
           try {
             if (serverCompose) {
-              processedFile = await composeVideoFromFile(file.path, {
+              processedFile = await withComposeAudio(compose.audio, (audioPlan) => composeVideoFromFile(file.path, {
+                audioPlan,
                 aspect: compose.aspect,
                 zoom: compose.zoom,
                 panX: compose.panX,
@@ -398,7 +402,7 @@ class StoryService {
                 // que acontecer no ffmpeg, não na hora de gravar.
                 maxSeconds: 60,
                 originalname: file.originalname,
-              });
+              }));
             } else {
               const chunkFile = {
                 ...file,
@@ -455,6 +459,7 @@ class StoryService {
               },
               audio_track_id: audioTrackId,
               audio_start_ms: audioStartMs,
+              audio_clip_ms: audioClipMs,
               id_community,
             });
             await client.query("COMMIT");
@@ -615,6 +620,7 @@ class StoryService {
         const renderMeta = normalizeFilterMeta(body?.render_meta);
         const audioTrackId = await resolveAudioTrackId(body?.audio_track_id);
         const audioStartMs = audioTrackId ? normalizeAudioStartMs(body?.audio_start_ms) : 0;
+        const audioClipMs = audioTrackId ? normalizeAudioClipMs(body?.audio_clip_ms) : null;
 
         const storageKey = body?.storage_key;
         const thumbnailKey = body?.thumbnail_key || null;
@@ -709,6 +715,7 @@ class StoryService {
             metadata,
             audio_track_id: audioTrackId,
             audio_start_ms: audioStartMs,
+              audio_clip_ms: audioClipMs,
             render_meta: renderMeta,
             id_community,
           });

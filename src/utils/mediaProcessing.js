@@ -8,6 +8,7 @@ const ffmpegPath = require("ffmpeg-static");
 const { probeMedia } = require("./videoProbe");
 const { canStreamCopy, sizeCapBitrate } = require("./composePlan");
 const { buildCubeLut } = require("./composerLut");
+const { buildAudioMix } = require("./audioClip");
 
 const MB = 1024 * 1024;
 
@@ -1024,6 +1025,7 @@ async function composeVideoFromFile(inputPath, params = {}) {
       hasOverlay: !!params.overlayPath,
       hasPip: !!params.pipPath,
       grain,
+      hasMusic: !!params.audioPlan,
       maxSeconds: cap,
       inputBytes,
       maxBytes: MAX_VIDEO_OUTPUT_BYTES,
@@ -1089,6 +1091,17 @@ async function composeVideoFromFile(inputPath, params = {}) {
     }
 
     parts.push(`[${cur}]format=yuv420p[v]`);
+
+    // Música editada (trechos da biblioteca + volume do som original): vira
+    // trilha do próprio arquivo. Sem plano, o áudio do original segue intacto.
+    let audioMap = ["-map", "0:a:0?"];
+    if (params.audioPlan) {
+      const mix = buildAudioMix(params.audioPlan, nextInput, !!info.hasAudio);
+      inputs.push(...mix.inputs);
+      nextInput += mix.inputs.filter((x) => x === "-i").length;
+      parts.push(...mix.parts);
+      audioMap = mix.label ? ["-map", `[${mix.label}]`] : [];
+    }
     const filterComplex = parts.join(";");
 
     async function encode(outPath, crf) {
@@ -1107,8 +1120,7 @@ async function composeVideoFromFile(inputPath, params = {}) {
           // O áudio do original é PRESERVADO. O caminho antigo o perdia (o
           // canvas não carrega som), e Curto mudo é Curto quebrado. O `?` torna
           // o mapeamento opcional: vídeo sem trilha não falha.
-          "-map",
-          "0:a:0?",
+          ...audioMap,
           "-c:v",
           "libx264",
           "-preset",

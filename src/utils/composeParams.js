@@ -11,6 +11,8 @@
 // otimizar esse vídeo", falando do encoder em vez do pedido. Validando aqui,
 // tudo que chega ao ffmpeg é número finito e dentro de faixa, por construção.
 
+const { normalizeComposeAudio } = require("./audioClip");
+
 // Proporções que o composer oferece — 9:16 (0.5625) até 16:9 (1.778). A faixa
 // é generosa de propósito (o front pode ganhar uma proporção nova sem migração
 // aqui), mas fechada: aspect fora dela não é enquadramento, é entrada torta.
@@ -102,6 +104,12 @@ function parseComposeParams(raw) {
       scale: clamp(finite(data.pip.scale, 0.4), 0.05, 1),
     };
   }
+
+  // Edição de música do vídeo: trechos de faixas da biblioteca misturados no
+  // arquivo (utils/audioClip). Inválida = recusa, como o aspect.
+  const audio = normalizeComposeAudio(data.audio);
+  if (audio?.error) return { error: audio.error };
+  out.audio = audio;
 
   return out;
 }

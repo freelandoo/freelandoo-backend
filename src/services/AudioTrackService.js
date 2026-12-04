@@ -71,18 +71,29 @@ class AudioTrackService {
   // ---------- Público (picker do composer) ----------
   // Busca enquanto digita: com 3+ letras usa o índice (exatas + relacionadas);
   // sem busca (ou 1–2 letras) devolve a vitrine na ordem do admin.
-  static listPublic({ q = null } = {}) {
-    return runWithLogs(log, "listPublic", () => ({ q }), async () => {
+  // `genre` (select do picker) filtra as duas listas; `genres` volta sempre,
+  // para o select mostrar só gêneros que existem na biblioteca.
+  static listPublic({ q = null, genre = null } = {}) {
+    return runWithLogs(log, "listPublic", () => ({ q, genre }), async () => {
       const query = sanitizeText(q, 80);
-      if (!query || audioSearch.norm(query).length < 3) {
-        const rows = await AudioTrackStorage.list(pool, { onlyActive: true, limit: 100 });
-        return { tracks: rows.map((r) => toPicker(r)), related: [] };
-      }
+      const g = audioSearch.norm(sanitizeText(genre, 40) || "");
       const index = await audioSearch.getIndex(() => AudioTrackStorage.listActiveForSearch(pool));
-      const { tracks, related } = audioSearch.search(index, q);
+      const genres = [...new Map(index.filter((e) => e.genre).map((e) => [e.genre, e.track.genre])).values()]
+        .sort((a, b) => a.localeCompare(b, "pt-BR"));
+      const byGenre = (e) => !g || e.genre === g;
+      if (!query || audioSearch.norm(query).length < 3) {
+        if (!g) {
+          const rows = await AudioTrackStorage.list(pool, { onlyActive: true, limit: 100 });
+          return { tracks: rows.map((r) => toPicker(r)), related: [], genres };
+        }
+        const rows = index.filter(byGenre).slice(0, 150).map((e) => e.track);
+        return { tracks: rows.map((r) => toPicker(r)), related: [], genres };
+      }
+      const { tracks, related } = audioSearch.search(g ? index.filter(byGenre) : index, q);
       return {
         tracks: tracks.map((r) => toPicker(r, query)),
         related: related.map((r) => toPicker(r)),
+        genres,
       };
     });
   }

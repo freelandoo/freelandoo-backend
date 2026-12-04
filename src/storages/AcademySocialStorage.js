@@ -98,7 +98,7 @@ module.exports = {
          ppi.impressions_count, ppi.profile_clicks_count,
          ppi.whatsapp_clicks_count, ppi.social_clicks_count,
          ppi.comments_count, ppi.engagement_score, ppi.feed_kind,
-         ppi.audio_track_id, ppi.audio_start_ms,
+         ppi.audio_track_id, ppi.audio_start_ms, ppi.audio_clip_ms,
          aud.title AS audio_title, aud.artist AS audio_artist,
          aud.storage_key AS audio_storage_key, aud.cover_key AS audio_cover_key,
          aud.duration_ms AS audio_duration_ms,

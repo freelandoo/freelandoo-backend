@@ -6,6 +6,7 @@ const uploadPortfolioMediaToR2 = require("../../integrations/r2/uploadPortfolioM
 const { createLogger, runWithLogs } = require("../../utils/logger");
 const { processPortfolioMedia, composeVideoFromFile } = require("../../utils/mediaJobs");
 const { parseComposeParams } = require("../../utils/composeParams");
+const { withComposeAudio } = require("../../utils/audioClip");
 const { MAX_VIDEO_INPUT_BYTES } = require("../../utils/mediaProcessing");
 
 const log = createLogger("UploadPortfolioMediaService");
@@ -213,7 +214,8 @@ module.exports = class UploadPortfolioMediaService {
         throw err;
       }
       const processedFile = serverCompose
-        ? await composeVideoFromFile(file.path, {
+        ? await withComposeAudio(compose.audio, (audioPlan) => composeVideoFromFile(file.path, {
+            audioPlan,
             aspect: compose.aspect,
             zoom: compose.zoom,
             panX: compose.panX,
@@ -223,7 +225,7 @@ module.exports = class UploadPortfolioMediaService {
             pipPath: pipFile?.path || null,
             pip: compose.pip,
             originalname: file.originalname,
-          })
+          }))
         : await processPortfolioMedia(file, media_type, { feedKind });
       const finalMediaType = processedFile.mediaMetadata?.media_type || media_type;
 

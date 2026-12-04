@@ -27,6 +27,7 @@ const STORY_COLUMNS = `
   s.metadata,
   s.audio_track_id,
   s.audio_start_ms,
+  s.audio_clip_ms,
   s.created_at,
   s.expires_at,
   s.deleted_at,
@@ -88,7 +89,7 @@ class StoryStorage {
         id_profile, id_user, kind,
         video_url, thumbnail_url, storage_key, thumbnail_key,
         duration_seconds, width, height, caption, metadata,
-        audio_track_id, audio_start_ms, render_meta,
+        audio_track_id, audio_start_ms, render_meta, audio_clip_ms,
         location, links,
         id_community,
         expires_at
@@ -96,7 +97,7 @@ class StoryStorage {
         $1, $2, $3,
         $4, $5, $6, $7,
         $8, $9, $10, $11, COALESCE($12, '{}'::jsonb),
-        $13, COALESCE($14, 0), $15,
+        $13, COALESCE($14, 0), $15, $19,
         $16, COALESCE($17, '[]'::jsonb),
         $18,
         NOW() + INTERVAL '7 days'
@@ -124,6 +125,8 @@ class StoryStorage {
         // Mig 208: NULL é o normal (bee do /bees e da StoryBar). Preenchido
         // significa "este bee nasceu no mural daquela comunidade".
         data.id_community || null,
+        // Mig 481: duração do trecho da música (NULL = faixa inteira).
+        data.audio_clip_ms || null,
       ]
     );
     return rows[0] || null;

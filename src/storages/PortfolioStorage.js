@@ -38,6 +38,7 @@ class PortfolioStorage {
       feed_kind,
       audio_track_id = null,
       audio_start_ms = 0,
+      audio_clip_ms = null,
       render_meta = null,
     }
   ) {
@@ -48,12 +49,12 @@ class PortfolioStorage {
     const r = await conn.query(
       `
       INSERT INTO public.tb_profile_portfolio_item
-        (id_profile, title, description, project_url, is_featured, sort_order, created_by, updated_by, feed_kind, published_at, audio_track_id, audio_start_ms, render_meta)
+        (id_profile, title, description, project_url, is_featured, sort_order, created_by, updated_by, feed_kind, published_at, audio_track_id, audio_start_ms, render_meta, audio_clip_ms)
       VALUES
-        ($1, $2, $3, $4, $5, $6, $7, $7, $8, NOW(), $9, $10, $11)
+        ($1, $2, $3, $4, $5, $6, $7, $7, $8, NOW(), $9, $10, $11, $12)
       RETURNING
         id_portfolio_item, id_profile, title, description, project_url,
-        is_featured, sort_order, feed_kind, audio_track_id, audio_start_ms,
+        is_featured, sort_order, feed_kind, audio_track_id, audio_start_ms, audio_clip_ms,
         render_meta, created_at, updated_at, is_active, published_at
       `,
       [
@@ -68,6 +69,7 @@ class PortfolioStorage {
         audio_track_id,
         audio_start_ms || 0,
         render_meta,
+        audio_clip_ms || null,
       ]
     );
     return r.rows[0];
@@ -313,6 +315,7 @@ class PortfolioStorage {
         i.feed_kind,
         i.audio_track_id,
         i.audio_start_ms,
+        i.audio_clip_ms,
         i.render_meta,
         i.created_at,
         i.updated_at,
