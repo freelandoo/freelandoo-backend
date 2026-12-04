@@ -7,7 +7,7 @@
  * <pasta> tem catalogo.json ({ id: {title, file, dur_ms, tema, estilo, tags, lyrics} })
  * e a subpasta mp3/. Cada faixa sobe pro R2 (audio-library/) e vira uma linha em
  * tb_audio_track com source='mureka' e source_ref=id — rodar de novo não duplica.
- * Quando a mesma música tem 2 versões, a segunda entra como "Título (versão 2)".
+ * Quando a mesma música tem 2 versões, só a primeira entra (a "versão 2" fica de fora).
  * Banco remoto só com --prod (trava 0B).
  */
 const fs = require("fs");
@@ -35,13 +35,15 @@ const GENRE = { sertanejo: "Sertanejo", funk: "Funk", rock: "Rock", pagode: "Pag
   const cat = JSON.parse(fs.readFileSync(path.join(dir, "catalogo.json"), "utf8"));
   const items = Object.entries(cat).filter(([k]) => k !== "__meta");
   const seenTitle = new Map();
-  let novos = 0, ja = 0;
+  let novos = 0, ja = 0, extras = 0;
   // ordem estável: por tema, estilo, título, id
   items.sort(([a, x], [b, y]) => `${x.tema}${x.estilo}${x.title}${a}`.localeCompare(`${y.tema}${y.estilo}${y.title}${b}`));
   for (const [id, t] of items) {
     const n = (seenTitle.get(t.title) || 0) + 1;
     seenTitle.set(t.title, n);
-    const title = n > 1 ? `${t.title} (versão ${n})` : t.title;
+    // Só a versão original de cada música entra; a 2ª versão do Mureka fica de fora.
+    if (n > 1) { extras++; continue; }
+    const title = t.title;
     if (await AudioTrackStorage.getBySourceRef(pool, "mureka", id)) { ja++; continue; }
     const file = path.join(dir, "mp3", t.file);
     if (!fs.existsSync(file)) { console.warn("sem arquivo:", t.file); continue; }
@@ -62,6 +64,6 @@ const GENRE = { sertanejo: "Sertanejo", funk: "Funk", rock: "Rock", pagode: "Pag
     novos++;
     console.log("ok", title);
   }
-  console.log(`novas: ${novos} · já estavam: ${ja}`);
+  console.log(`novas: ${novos} · já estavam: ${ja} · 2ª versão ignorada: ${extras}`);
   await pool.end?.();
 })().catch((e) => { console.error(e.message); process.exit(1); });
