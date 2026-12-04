@@ -43,7 +43,7 @@ function resolveFeedKind(raw, fallback) {
 
 function makeFeedHandler(defaultKind) {
   return async function feedHandler(req, res) {
-    const { id_machine, id_category, estado, id_region, level_min, exclude_ids, cursor, limit, kind, country } =
+    const { id_machine, id_category, estado, id_region, level_min, exclude_ids, cursor, limit, kind, country, pin } =
       req.query;
 
     let normalizedCountry = null;
@@ -63,6 +63,8 @@ function makeFeedHandler(defaultKind) {
         exclude_ids: parseExcludeIds(exclude_ids),
         feed_kind: resolveFeedKind(kind, defaultKind),
         country: normalizedCountry,
+        // Link compartilhado (/p/<id>): esse post abre o feed, na 1ª página.
+        pin_id: typeof pin === "string" && UUID_RE.test(pin) ? pin : null,
       },
       pagination: {
         limit: parseIntOrNull(limit),

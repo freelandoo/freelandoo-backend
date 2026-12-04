@@ -258,6 +258,21 @@ class PortfolioFeedService {
             }
           }
         }
+        // Post do link compartilhado: abre a 1ª página (sem cursor), com a
+        // MESMA régua do feed global — post de comunidade privada, banido ou
+        // de perfil sem assinatura não vem (o front cai na página do post).
+        // Sai do resto da página para não aparecer duas vezes seguidas.
+        if (filters?.pin_id && !parsed.seed) {
+          const [pinRow] = await PortfolioFeedStorage.listEligibleByIds(db, {
+            ids: [filters.pin_id],
+            viewer_id_user: viewer?.id_user || null,
+          });
+          if (pinRow) {
+            const at = slice.findIndex((r) => r.post_id === pinRow.post_id);
+            if (at >= 0) slice.splice(at, 1);
+            slice.unshift(pinRow);
+          }
+        }
         // Cópia rasa: as linhas do pool são compartilhadas entre requisições
         // dentro do mix, então marcar direto vazaria estado entre chamadas.
         const items = slice.map((row) =>

@@ -387,6 +387,22 @@ async function main() {
     const anon = await feed(null);
     assert.ok(anon.items.every((i) => i.my_reach === null));
   });
+  await check("link compartilhado: o post fixado abre o feed (anônimo), sem repetir, só na 1ª página", async () => {
+    const pin = pCamp.id_portfolio_item;
+    const r = await feed(null, { pin_id: pin });
+    assert.strictEqual(r.items[0].post_id, pin);
+    assert.strictEqual(r.items.filter((i) => i.post_id === pin).length, 1);
+    const seed = r.next_cursor.split(":")[0];
+    const page = (filters) => PortfolioFeedService.getFeed({ db: pool, filters, pagination: { limit: 24, cursor: `${seed}:0` }, viewer: null });
+    const withPin = (await page({ pin_id: pin })).items.map((i) => i.post_id);
+    const noPin = (await page({})).items.map((i) => i.post_id);
+    assert.deepStrictEqual(withPin, noPin, "com cursor o pin não mexe na página");
+    // post fora da régua do feed global (inativo) não vem fixado
+    await db.query(`UPDATE tb_profile_portfolio_item SET is_active = FALSE WHERE id_portfolio_item=$1`, [pNada.id_portfolio_item]);
+    const off = await feed(null, { pin_id: pNada.id_portfolio_item });
+    assert.ok(!off.items.some((i) => i.post_id === pNada.id_portfolio_item));
+    await db.query(`UPDATE tb_profile_portfolio_item SET is_active = TRUE WHERE id_portfolio_item=$1`, [pNada.id_portfolio_item]);
+  });
 
   // ═══ 7. bees ══════════════════════════════════════════════════════════
   console.log("\n━━━ 7. bees ━━━");
