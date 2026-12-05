@@ -469,6 +469,8 @@ class MeuMundoCharacterService {
   /**
    * POST /characters/test-grant { species, sex } — TESTE (hoje só admin joga): ganha um
    * personagem da espécie na cápsula, respeitando as vagas. Sai quando o jogo abrir.
+   * 04/12 (Alex: "liberar todos esses personagens para o admin usar, pra eu testar"): monstro v3
+   * (kind monster) não olha a vaga, e com `play` já vira o ativo (o de agora vai para a cápsula).
    */
   static async testGrant(idUser, body = {}) {
     const species = String(body.species || "");
@@ -478,10 +480,20 @@ class MeuMundoCharacterService {
     return LifeService().withLife(idUser, async (s, ctx) => {
       const c = ctx.client;
       if (!(await MeuMundoStorage.isAdmin(c, idUser))) return fail("admin");
-      if ((await LS.capsuleCount(c, idUser)) >= Chars.CAPSULE.SLOTS) return fail("full");
-      await LS.addGrant(c, idUser, { species, sex: Chars.speciesSex(species, body.sex), source: "admin_test", ref: crypto.randomUUID() });
-      const created = await claimGrants(c, idUser, ctx.now, Soul.soulOf(s).temper);
-      return { granted: created };
+      const monster = Chars.speciesById(species).kind === "monster";
+      if (!monster && (await LS.capsuleCount(c, idUser)) >= Chars.CAPSULE.SLOTS) return fail("full");
+      const grant = await LS.addGrant(c, idUser, { species, sex: Chars.speciesSex(species, body.sex), source: "admin_test", ref: crypto.randomUUID() });
+      const before = Soul.soulOf(s).temper;
+      const created = await claimGrants(c, idUser, ctx.now, before);
+      if (!(monster && body.play === true)) return { granted: created };
+      const idCharacter = grant && (await LS.grantCharacter(c, grant));
+      const target = idCharacter && (await LS.lockCharacter(c, idUser, idCharacter));
+      if (!target) return fail("notFound");
+      ctx.what = `test-play:${species}`;
+      const frozen = await freezeActive(c, s, ctx, "admin_test");
+      if (frozen) return frozen;
+      await thawInto(c, ctx, target, before);
+      return { granted: created, playing: target.id_character };
     }).then((out) => (out && !out.error ? MeuMundoCharacterService.withList(idUser, out) : out));
   }
 

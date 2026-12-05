@@ -122,6 +122,12 @@ async function main() {
   for (let i = 0; i < 3; i++) await Chars.testGrant(A, { species: "garras" });
   const full = await Chars.testGrant(A, { species: "garras" });
   check("cápsula cheia recusa (5 vagas)", full.code === "full", JSON.stringify(full));
+  // 04/12: com a cápsula cheia o admin ainda joga um monstro v3 (não ocupa vaga) e ele vira o ativo
+  const play = await Chars.testGrant(A, { species: "mon_pinguim", play: true });
+  const now = play.characters && play.characters.list.find((c) => c.status === "alive");
+  check("teste do admin: monstro v3 com a cápsula cheia vira o ativo", !play.error && !!now && now.species === "mon_pinguim" && play.avatar === "mon_pinguim", JSON.stringify(play.error || play.code || (now && now.species)));
+  const back2 = await Chars.use(A, play.characters.list.find((c) => c.status === "capsule" && c.species !== "garras" && c.species !== "mon_elefante").id);
+  check("e volta para o de antes", !back2.error, JSON.stringify(back2.error || back2.code));
 
   // ── mistura: só adultos; resultado fixo — o primeiro passa personalidade e 20% dos atributos, a espécie é escolhida
   const notAdult = await Chars.fuse(A, { a: active0.id, b: aur.id, species: "aurion" });
