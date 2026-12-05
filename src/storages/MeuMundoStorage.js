@@ -15,9 +15,11 @@ const MOB_BODIES = Object.freeze(["brutamontes"]);
 // mm3d-50 (mig 313): os deuses — corpo = id do personagem.
 // mm3d-58: os corpos das classes (calculados, nunca gravados em avatar_pref).
 // 25/11: + os corpos JOVENS (`<espécie>_jovem`, meuMundoCharacters.js YOUNG_SPECIES) — até a virada para adulto.
-const { YOUNG_SPECIES, YOUNG_SUFFIX } = require("../utils/meuMundoCharacters");
+const { YOUNG_SPECIES, YOUNG_SUFFIX, MONSTER_KIT } = require("../utils/meuMundoCharacters");
 const YOUNG_BODIES = YOUNG_SPECIES.map((s) => s + YOUNG_SUFFIX);
-const BODIES = ["sergio", "ekaterina", "aurion", "morkhan", "kragor", "zephyra", "maru", "iris", "noctis", "aeryn", "varkos", "ciborgue", "cavaleiro", "golem", "garras", ...CLAN_BODIES, ...MOB_BODIES, ...YOUNG_BODIES];
+// 04/12: os monstros dos Domínios v3 como personagem de teste do admin (corpo = espécie; fora do CHECK, nunca gravado).
+const MONSTER_BODIES = Object.keys(MONSTER_KIT);
+const BODIES = ["sergio", "ekaterina", "aurion", "morkhan", "kragor", "zephyra", "maru", "iris", "noctis", "aeryn", "varkos", "ciborgue", "cavaleiro", "golem", "garras", ...CLAN_BODIES, ...MOB_BODIES, ...YOUNG_BODIES, ...MONSTER_BODIES];
 
 // Uma chave só para TODA alocação de residência. É ela que impede dois
 // pedidos simultâneos de pegarem a mesma casa e — o caso mais sutil — de cada

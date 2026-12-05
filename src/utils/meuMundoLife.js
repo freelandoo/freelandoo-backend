@@ -546,7 +546,9 @@ const DIETS = Object.freeze({
   vampiro: "sangue", ciborgue: "sangue", cavaleiro: "sangue", golem: "sangue", garras: "sangue", brutamontes: "sangue",
   aurion: "deus", morkhan: "deus", kragor: "deus", zephyra: "deus", maru: "deus", iris: "deus", noctis: "deus", aeryn: "deus", varkos: "deus",
 });
-const dietOf = (species) => DIETS[species] || null;
+// 04/12: os monstros dos Domínios v3 (personagem de teste do admin) também bebem sangue.
+const { MONSTER_KIT } = require("./meuMundoCharacters");
+const dietOf = (species) => DIETS[species] || (MONSTER_KIT[species] ? "sangue" : null);
 const canEat = (it, diet) => !it || !it.diet || !diet || it.diet === diet;
 
 // ═══ UTILIDADES ═══

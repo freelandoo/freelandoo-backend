@@ -112,7 +112,14 @@ async function main() {
 
   // ── vagas: até 5 na cápsula pelo grant de teste
   check("sem versão jovem não vira personagem (02/12/2026)", (await Chars.testGrant(A, { species: "golem" })).code === "notPlayable");
-  for (let i = 0; i < 4; i++) await Chars.testGrant(A, { species: "garras" });
+  // 04/12: os monstros v3 viram personagem de teste do admin, do tamanho final e com o corpo deles
+  const mon = await Chars.testGrant(A, { species: "mon_elefante" });
+  const monC = mon.characters && mon.characters.list.find((c) => c.species === "mon_elefante");
+  check("teste do admin: monstro v3 entra na cápsula", !mon.error && !!monC && monC.status === "capsule", JSON.stringify(mon.error || mon.code));
+  check("monstro v3 nasce do tamanho final (4 m) e o corpo é ele", require("../src/utils/meuMundoSpecies").characterHeight({ species: "mon_elefante", growth: { stage: "young", from: Date.now() } }) === 4
+    && require("../src/utils/meuMundoSpecies").characterBody({ species: "mon_elefante", stage: "young" }) === "mon_elefante");
+  check("monstro v3 de cajado luta de maga, de pesada com martelo", require("../src/utils/meuMundoClans").clanOfBody("mon_pinguim") === "raposa" && require("../src/utils/meuMundoClans").usesHammer("mon_condor"));
+  for (let i = 0; i < 3; i++) await Chars.testGrant(A, { species: "garras" });
   const full = await Chars.testGrant(A, { species: "garras" });
   check("cápsula cheia recusa (5 vagas)", full.code === "full", JSON.stringify(full));
 

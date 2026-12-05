@@ -27,8 +27,9 @@
 /** Espécie: id (= id do corpo, salvo as classes), altura final, altura de jovem e sexo. */
                              
             
-                                                                                           
-                                  
+                                                                                        
+                                                                                                          
+                                              
                                     
                
                                                                            
@@ -46,6 +47,28 @@ const youngOf = (adult        ) => {
 }
 const god = (id        , adult        , sex           )             => ({ id, kind: "god", adult, young: youngOf(adult), sex })
 const special = (id        , adult        , sex           )             => ({ id, kind: "special", adult, young: youngOf(adult), sex })
+
+/**
+ * 04/12 (Alex: "liberar todos esses personagens para o admin usar, pra eu testar"): os 35 monstros dos
+ * Domínios v3 (front monster-bodies.ts). Corpo = id; um corpo só, do tamanho do porte desde o nascimento
+ * (M1 1,5 · M2 2,2 · M3 2,5 · M4 3,0 · M5 4,0 m). O kit da luta segue a arma deles: espada = cortes do
+ * vampiro, cajado = maga da raposa, pesada = golpes do Brutamontes. Fora da loja, dos fragmentos e da gacha.
+ */
+                                                     
+const MONSTER_DEFS                                          = [
+  ["mon_corujinha", 1.5, "staff"], ["mon_texugo", 2.2, "sword"], ["mon_cervo", 2.5, "sword"], ["mon_urso_casca", 3.0, "hammer"], ["mon_rei_gorila", 4.0, "hammer"],
+  ["mon_suricato", 1.5, "sword"], ["mon_chacal", 2.2, "sword"], ["mon_abutre", 2.5, "staff"], ["mon_carneiro", 3.0, "hammer"], ["mon_bisao", 4.0, "sword"],
+  ["mon_pinguim", 1.5, "staff"], ["mon_foca", 2.2, "staff"], ["mon_tubarao", 2.5, "sword"], ["mon_morsa", 3.0, "sword"], ["mon_leviata", 4.0, "sword"],
+  ["mon_pardal", 1.5, "staff"], ["mon_corvo", 2.2, "sword"], ["mon_gaviao", 2.5, "staff"], ["mon_casuar", 3.0, "sword"], ["mon_condor", 4.0, "hammer"],
+  ["mon_salamandra", 1.5, "staff"], ["mon_bode", 2.2, "staff"], ["mon_javali", 2.5, "sword"], ["mon_crocodilo", 3.0, "sword"], ["mon_tatu", 4.0, "sword"],
+  ["mon_androide", 1.5, "staff"], ["mon_sentinela", 2.2, "staff"], ["mon_camaleao", 2.5, "staff"], ["mon_mech_leao", 3.0, "sword"], ["mon_colosso", 4.0, "sword"],
+  ["mon_corvo_escudeiro", 1.5, "sword"], ["mon_hiena", 2.2, "sword"], ["mon_lobo_guerra", 2.5, "sword"], ["mon_rinoceronte", 3.0, "sword"], ["mon_elefante", 4.0, "sword"],
+]
+const monster = (id        , adult        )             => ({ id, kind: "monster", adult, young: { m: adult, f: adult }, sex: "m" })
+/** Kit da luta de cada monstro jogável (espelho da arma em monster-bodies MONSTER_WEAPON). */
+const MONSTER_KIT                                       = Object.freeze(Object.fromEntries(MONSTER_DEFS.map(([id, , k]) => [id, k])))
+/** Os corpos de monstro de um kit (as listas de espada/martelo e a maga das classes leem daqui). */
+const monsterBodiesOfKit = (k            )           => MONSTER_DEFS.filter((d) => d[2] === k).map((d) => d[0])
 
 const SPECIES                        = Object.freeze([
   { id: "raposa", kind: "clan", adult: 2.4, young: CLAN_YOUNG, sex: null },
@@ -66,6 +89,7 @@ const SPECIES                        = Object.freeze([
   special("brutamontes", 4.0, "m"),
   special("sergio", 1.8, "m"),
   special("ekaterina", 1.8, "f"),
+  ...MONSTER_DEFS.map(([id, h]) => monster(id, h)),
 ]                )
 
 const SPECIES_IDS                    = Object.freeze(SPECIES.map((s) => s.id))
@@ -117,9 +141,10 @@ const DAY_MS = 86400000
 const at01 = (v        ) => (v < 0 ? 0 : v > 1 ? 1 : v)
 const r2 = (v        ) => Math.round(v * 100) / 100
 
-/** Altura ao nascer (m) da espécie: deus 1,40; o resto 1,00. */
+/** Altura ao nascer (m) da espécie: deus 1,40; monstro já do tamanho final; o resto 1,00. */
 function birthHeight(species                           )         {
   const d = speciesById(species)
+  if (d && d.kind === "monster") return d.adult
   return d && d.kind === "god" ? GROW.GOD_BIRTH : GROW.BIRTH
 }
 
@@ -377,7 +402,8 @@ const FRAGMENT_NEED = Object.freeze({ special: 200, god: 250 })
  */
 function playableSpecies(species                           )          {
   const d = speciesById(species)
-  return !!d && (d.kind === "clan" || YOUNG_SPECIES.includes(d.id))
+  // 04/12: os monstros v3 também (só nascem pelo teste do admin; fora de fragmento e loja)
+  return !!d && (d.kind === "clan" || d.kind === "monster" || YOUNG_SPECIES.includes(d.id))
 }
 
 /** Fragmentos que despertam a espécie (null = não se desperta por fragmento: classe, sem jovem ou desconhecida). */
@@ -448,4 +474,4 @@ const LEGACY_SPECIES                                                            
   "vampira-adulta": { species: "vampiro", sex: "f" },
 })
 
-module.exports = { SPECIES, SPECIES_IDS, speciesById, YOUNG_SUFFIX, YOUNG_SPECIES, adultBody, speciesSex, speciesBody, GROW, birthHeight, speciesHeight, activeDays, trainedDays, CAPSULE, FUSION, FUSION_ATTRS, fusionInherit, fusionSpecies, fusionSeed, fusionPersonality, fusionTemper, MIX_GRADE, mixGrade, mixPercent, mixInherit, mixSpecies, canMix, BIRTH_ATTRS, mixOutlook, mixCount, FRAGMENT_NEED, playableSpecies, fragmentNeed, FRAGMENT_SHOP, fragmentPrice, arrivalGrowth, serialText, LEGACY_SPECIES };
+module.exports = { MONSTER_KIT, monsterBodiesOfKit, SPECIES, SPECIES_IDS, speciesById, YOUNG_SUFFIX, YOUNG_SPECIES, adultBody, speciesSex, speciesBody, GROW, birthHeight, speciesHeight, activeDays, trainedDays, CAPSULE, FUSION, FUSION_ATTRS, fusionInherit, fusionSpecies, fusionSeed, fusionPersonality, fusionTemper, MIX_GRADE, mixGrade, mixPercent, mixInherit, mixSpecies, canMix, BIRTH_ATTRS, mixOutlook, mixCount, FRAGMENT_NEED, playableSpecies, fragmentNeed, FRAGMENT_SHOP, fragmentPrice, arrivalGrowth, serialText, LEGACY_SPECIES };
