@@ -53,6 +53,7 @@ const special = (id        , adult        , sex           )             => ({ id
  * Domínios v3 (front monster-bodies.ts). Corpo = id; um corpo só, do tamanho do porte desde o nascimento
  * (M1 1,5 · M2 2,2 · M3 2,5 · M4 3,0 · M5 4,0 m). O kit da luta segue a arma deles: espada = cortes do
  * vampiro, cajado = maga da raposa, pesada = golpes do Brutamontes. Fora da loja, dos fragmentos e da gacha.
+ * 05/12 (Alex: "o leão tem que ser do tamanho do urso polar"): Mech-Leão 3,0 → 4,0 m, igual ao Leviatã.
  */
                                                      
 const MONSTER_DEFS                                          = [
@@ -61,7 +62,7 @@ const MONSTER_DEFS                                          = [
   ["mon_pinguim", 1.5, "staff"], ["mon_foca", 2.2, "staff"], ["mon_tubarao", 2.5, "sword"], ["mon_morsa", 3.0, "sword"], ["mon_leviata", 4.0, "sword"],
   ["mon_pardal", 1.5, "staff"], ["mon_corvo", 2.2, "sword"], ["mon_gaviao", 2.5, "staff"], ["mon_casuar", 3.0, "sword"], ["mon_condor", 4.0, "hammer"],
   ["mon_salamandra", 1.5, "staff"], ["mon_bode", 2.2, "staff"], ["mon_javali", 2.5, "sword"], ["mon_crocodilo", 3.0, "sword"], ["mon_tatu", 4.0, "sword"],
-  ["mon_androide", 1.5, "staff"], ["mon_sentinela", 2.2, "staff"], ["mon_camaleao", 2.5, "staff"], ["mon_mech_leao", 3.0, "sword"], ["mon_colosso", 4.0, "sword"],
+  ["mon_androide", 1.5, "staff"], ["mon_sentinela", 2.2, "staff"], ["mon_camaleao", 2.5, "staff"], ["mon_mech_leao", 4.0, "sword"], ["mon_colosso", 4.0, "sword"],
   ["mon_corvo_escudeiro", 1.5, "sword"], ["mon_hiena", 2.2, "sword"], ["mon_lobo_guerra", 2.5, "sword"], ["mon_rinoceronte", 3.0, "sword"], ["mon_elefante", 4.0, "sword"],
 ]
 const monster = (id        , adult        )             => ({ id, kind: "monster", adult, young: { m: adult, f: adult }, sex: "m" })
