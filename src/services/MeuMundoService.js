@@ -19,6 +19,7 @@
 const pool = require("../databases");
 const MeuMundoStorage = require("../storages/MeuMundoStorage");
 const { CLANS, ARTIFACT, isClan, isSex } = require("../utils/meuMundoClans");
+const Chars = require("../utils/meuMundoCharacters");
 const MeuMundoVisitStorage = require("../storages/MeuMundoVisitStorage");
 const MeuMundoVehicleStorage = require("../storages/MeuMundoVehicleStorage");
 const AuthStorage = require("../storages/AuthStorage");
@@ -319,9 +320,13 @@ class MeuMundoService {
   /** Escolha (uma vez, ao entrar pela primeira vez depois das classes). */
   static async chooseClan(idUser, body) {
     const clan = body?.clan;
-    const sex = body?.sex;
+    let sex = body?.sex;
     if (!isClan(clan) || !isSex(sex)) return { error: "Classe inválida", statusCode: 400, code: "bad_clan" };
-    const r = await MeuMundoStorage.chooseClan(pool, idUser, clan, sex);
+    // 05/12: `line` = uma linha de corpo da classe (Brasa, Rochedo, Manopla, Bruxa); o sexo é o da linha.
+    const line = body?.line == null || body.line === "" ? null : String(body.line);
+    if (line && !Chars.linesOfClan(clan).includes(line)) return { error: "Classe inválida", statusCode: 400, code: "bad_clan" };
+    if (line) sex = Chars.speciesSex(line, sex);
+    const r = await MeuMundoStorage.chooseClan(pool, idUser, clan, sex, line);
     if (r.error) return r;
     return MeuMundoService.clanState(idUser);
   }

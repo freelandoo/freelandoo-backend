@@ -547,8 +547,9 @@ const DIETS = Object.freeze({
   aurion: "deus", morkhan: "deus", kragor: "deus", zephyra: "deus", maru: "deus", iris: "deus", noctis: "deus", aeryn: "deus", varkos: "deus",
 });
 // 04/12: os monstros dos Domínios v3 (personagem de teste do admin) também bebem sangue.
-const { MONSTER_KIT } = require("./meuMundoCharacters");
-const dietOf = (species) => DIETS[species] || (MONSTER_KIT[species] ? "sangue" : null);
+// 05/12: as linhas de corpo das classes comem como a classe (vampir* = sangue, raposa* = carne).
+const { MONSTER_KIT, lineClan } = require("./meuMundoCharacters");
+const dietOf = (species) => DIETS[species] || (MONSTER_KIT[species] ? "sangue" : lineClan(species) ? DIETS[lineClan(species)] : null);
 const canEat = (it, diet) => !it || !it.diet || !diet || it.diet === diet;
 
 // ═══ UTILIDADES ═══

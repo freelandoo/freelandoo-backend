@@ -72,6 +72,47 @@ const MONSTER_KIT                                       = Object.freeze(Object.f
 /** Os corpos de monstro de um kit (as listas de espada/martelo e a maga das classes leem daqui). */
 const monsterBodiesOfKit = (k            )           => MONSTER_DEFS.filter((d) => d[2] === k).map((d) => d[0])
 
+/**
+ * 05/12 (Alex: "o jovem magrinho que vira musculoso já existe; quero corpos diferentes — um troncudo,
+ * quadradinho, que vira um gigantão parrudo igual os golem; um bem fininho; uma feminina parrudona"):
+ * as LINHAS DE CORPO das classes, 3 vampiros e 3 raposas. Cada uma é uma espécie de sexo fixo com o
+ * corpo JOVEM (`<id>_jovem`, YOUNG_SPECIES) e o ADULTO (`<id>`), a mesma virada dos deuses. Classe =
+ * prefixo do id (vampir* / raposa*): dieta, bairro e golpes da classe. Kit da luta: o Rochedo luta com
+ * os golpes do Brutamontes (pesada); os outros com o da classe (vampiro = espada, raposa = cajado).
+ * Escolhe-se na entrada (POST /clan com `line`). [id, sexo, altura jovem, altura adulta, kit]
+ * 06/12 (Alex, pelas inspirações dele — MEU MUNDO 3D/arte/personagens-novos/PLANO.md): 4 desenhos, cada um
+ * com menino e menina — Brasa (diabrete → demônio de chama roxa), Rochedo (rapaz demônio → gigante de
+ * armadura, pesada), Manopla (raposa das mãos mecânicas: atira com as mãos, o cajado fica nas costas — por
+ * ora luta como a maga) e Bruxa (raposinho de chapéu → bruxo encapuzado, cajado).
+ */
+                                                            
+const LINE_DEFS                                                          = [
+  ["vampiro_brasa", "m", 1.7, 2.9, "sword"],
+  ["vampira_brasa", "f", 1.65, 2.85, "sword"],
+  ["vampiro_rochedo", "m", 1.6, 4.0, "hammer"],
+  ["vampira_rochedo", "f", 1.6, 3.6, "hammer"],
+  ["raposa_manopla", "m", 1.7, 2.8, "hands"],
+  ["raposa_manopla_f", "f", 1.65, 2.7, "hands"],
+  ["raposa_bruxa", "m", 1.3, 2.8, "staff"],
+  ["raposa_bruxa_f", "f", 1.3, 2.7, "staff"],
+]
+const line = (id        , sex           , young        , adult        )             => ({ id, kind: "special", adult, young: { m: young, f: young }, sex })
+/** As espécies das linhas de corpo (id = corpo adulto). */
+const LINE_SPECIES                    = Object.freeze(LINE_DEFS.map((d) => d[0]))
+/** Kit da luta de cada linha. */
+const LINE_KIT                                    = Object.freeze(Object.fromEntries(LINE_DEFS.map((d) => [d[0], d[4]])))
+/** As linhas de um kit (as listas de espada/martelo/cajado das classes leem daqui). */
+// "hands" (a Manopla) entra no cajado: luta como a maga até a regra das mãos chegar
+const lineSpeciesOfKit = (k         )           => LINE_DEFS.filter((d) => d[4] === k || (k === "staff" && d[4] === "hands")).map((d) => d[0])
+/** Classe de uma linha de corpo (null = não é linha). */
+function lineClan(species                           )                              {
+  const s = species || ""
+  if (!LINE_SPECIES.includes(s)) return null
+  return s.slice(0, 6) === "raposa" ? "raposa" : "vampiro"
+}
+/** As linhas que a pessoa pode escolher na entrada de uma classe. */
+const linesOfClan = (clan                           )           => LINE_SPECIES.filter((s) => lineClan(s) === clan)
+
 const SPECIES                        = Object.freeze([
   { id: "raposa", kind: "clan", adult: 2.4, young: CLAN_YOUNG, sex: null },
   { id: "vampiro", kind: "clan", adult: 2.4, young: CLAN_YOUNG, sex: null },
@@ -92,6 +133,7 @@ const SPECIES                        = Object.freeze([
   special("sergio", 1.8, "m"),
   special("ekaterina", 1.8, "f"),
   ...MONSTER_DEFS.map(([id, h]) => monster(id, h)),
+  ...LINE_DEFS.map(([id, sex, young, adult]) => line(id, sex, young, adult)),
 ]                )
 
 const SPECIES_IDS                    = Object.freeze(SPECIES.map((s) => s.id))
@@ -111,7 +153,8 @@ const CLAN_BODY                                                                 
  * dois monstros que eram Raposas (Ciborgue, Dama das Garras). Quem não está aqui tem um corpo só.
  */
 const YOUNG_SUFFIX = "_jovem"
-const YOUNG_SPECIES                    = Object.freeze(["aurion", "morkhan", "kragor", "zephyra", "maru", "iris", "noctis", "aeryn", "varkos", "ciborgue", "garras"])
+// 05/12: + as linhas de corpo das classes (LINE_SPECIES), jovem → adulto como os deuses.
+const YOUNG_SPECIES                    = Object.freeze(["aurion", "morkhan", "kragor", "zephyra", "maru", "iris", "noctis", "aeryn", "varkos", "ciborgue", "garras", ...LINE_SPECIES])
 /** Corpo jovem → o corpo adulto da espécie (o resto volta igual). Fichas de luta, armas e golpes valem pelo adulto. */
 function adultBody(body                           )         {
   const b = body || ""
@@ -476,4 +519,4 @@ const LEGACY_SPECIES                                                            
   "vampira-adulta": { species: "vampiro", sex: "f" },
 })
 
-module.exports = { MONSTER_KIT, monsterBodiesOfKit, SPECIES, SPECIES_IDS, speciesById, YOUNG_SUFFIX, YOUNG_SPECIES, adultBody, speciesSex, speciesBody, GROW, birthHeight, speciesHeight, activeDays, trainedDays, CAPSULE, FUSION, FUSION_ATTRS, fusionInherit, fusionSpecies, fusionSeed, fusionPersonality, fusionTemper, MIX_GRADE, mixGrade, mixPercent, mixInherit, mixSpecies, canMix, BIRTH_ATTRS, mixOutlook, mixCount, FRAGMENT_NEED, playableSpecies, fragmentNeed, FRAGMENT_SHOP, fragmentPrice, arrivalGrowth, serialText, LEGACY_SPECIES };
+module.exports = { MONSTER_KIT, monsterBodiesOfKit, LINE_SPECIES, LINE_KIT, lineSpeciesOfKit, lineClan, linesOfClan, SPECIES, SPECIES_IDS, speciesById, YOUNG_SUFFIX, YOUNG_SPECIES, adultBody, speciesSex, speciesBody, GROW, birthHeight, speciesHeight, activeDays, trainedDays, CAPSULE, FUSION, FUSION_ATTRS, fusionInherit, fusionSpecies, fusionSeed, fusionPersonality, fusionTemper, MIX_GRADE, mixGrade, mixPercent, mixInherit, mixSpecies, canMix, BIRTH_ATTRS, mixOutlook, mixCount, FRAGMENT_NEED, playableSpecies, fragmentNeed, FRAGMENT_SHOP, fragmentPrice, arrivalGrowth, serialText, LEGACY_SPECIES };

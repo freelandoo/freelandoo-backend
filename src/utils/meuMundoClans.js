@@ -23,21 +23,24 @@ const CLAN_BODIES = Object.freeze(
 
 // 25/11: o corpo JOVEM (`<espécie>_jovem`, meuMundoCharacters.js YOUNG_SPECIES) luta e usa as
 // armas do adulto — cada lista abaixo leva junto os jovens das espécies dela.
-const { YOUNG_SPECIES, YOUNG_SUFFIX, monsterBodiesOfKit } = require("./meuMundoCharacters");
+const { YOUNG_SPECIES, YOUNG_SUFFIX, monsterBodiesOfKit, lineSpeciesOfKit, lineClan, adultBody } = require("./meuMundoCharacters");
 const withYoung = (list) => Object.freeze([...list, ...list.filter((b) => YOUNG_SPECIES.includes(b)).map((b) => b + YOUNG_SUFFIX)]);
 
 // mm3d-66 (regra do Alex): os personagens que usam espada, além dos vampiros — eles
 // lutam com o kit de espada (a pasta de golpes do vampiro) em qualquer conta.
 // 04/12: + os monstros v3 de espada (personagem de teste do admin; kit em meuMundoCharacters MONSTER_KIT).
-const SWORD_BODIES = withYoung(["aurion", "morkhan", "zephyra", ...monsterBodiesOfKit("sword")]);
+// 05/12: + as linhas de corpo de espada (Vampiro Esguio, Vampira Parruda; meuMundoCharacters LINE_KIT).
+const SWORD_BODIES = withYoung(["aurion", "morkhan", "zephyra", ...monsterBodiesOfKit("sword"), ...lineSpeciesOfKit("sword")]);
 
 // mm3d-67 (regra do Alex): Soldado de Pedra (corpo golem), Marú e Kragor lutam com
 // os golpes do Brutamontes e usam os machados, martelos e tridentes da aba Hammers.
 // O Brutamontes (personagem de teste) é o dono desses golpes e entra na mesma lista.
-const HAMMER_BODIES = withYoung(["golem", "maru", "kragor", "brutamontes", ...monsterBodiesOfKit("hammer")]);
+// 05/12: + os Rochedos (o troncudo que vira gigante, das duas classes).
+const HAMMER_BODIES = withYoung(["golem", "maru", "kragor", "brutamontes", ...monsterBodiesOfKit("hammer"), ...lineSpeciesOfKit("hammer")]);
 
 // 04/12: os monstros v3 de cajado lutam como a maga das Raposas.
-const STAFF_BODIES = Object.freeze(monsterBodiesOfKit("staff"));
+// 05/12: + as linhas de cajado das Raposas (Esguia, Parruda), com o corpo jovem.
+const STAFF_BODIES = withYoung([...monsterBodiesOfKit("staff"), ...lineSpeciesOfKit("staff")]);
 
 // mm3d-69 (regra do Alex): Íris e Aeryn são as arqueiras: usam só os arcos da loja e
 // atiram flechas de luz (a regra do tiro é a da maga; o desenho é outro).
@@ -58,6 +61,9 @@ function clanBody(clan, sex, stage) {
   return BODY[clan][isSex(sex) ? sex : "m"][stage === "adult" ? "adult" : "young"];
 }
 
+/** 05/12: a classe de uma linha de corpo (jovem ou adulta); null = não é linha. */
+const lineClanOfBody = (body) => lineClan(adultBody(body));
+
 /** O kit que o corpo do personagem impõe (raposa/vampiro); null = o corpo não decide. */
 function clanOfBody(body) {
   if (CLAN_BODIES.includes(body)) return String(body).startsWith("raposa") ? "raposa" : "vampiro";
@@ -77,4 +83,4 @@ const usesBow = (body) => ARCHER_BODIES.includes(body);
 /** Quem atira com arma de fogo e compra na aba Guns. */
 const usesGun = (body) => GUN_BODIES.includes(body);
 
-module.exports = { CLANS, SEXES, CLAN_BODIES, SWORD_BODIES, HAMMER_BODIES, ARCHER_BODIES, GUN_BODIES, usesBow, usesGun, ARTIFACT, isClan, isSex, clanBody, clanOfBody, usesSword, usesHammer };
+module.exports = { CLANS, SEXES, CLAN_BODIES, SWORD_BODIES, HAMMER_BODIES, ARCHER_BODIES, GUN_BODIES, usesBow, usesGun, ARTIFACT, isClan, isSex, clanBody, clanOfBody, lineClanOfBody, usesSword, usesHammer };

@@ -73,7 +73,15 @@ const GODS = Object.freeze([
 // Os jogáveis que os fragmentos despertam no Laboratório (POST /characters/summon): só quem tem versão jovem
 // (Chars.fragmentNeed; 02/12/2026, Alex — Cavaleiro, Golem e Brutamontes saíram). Os outros continuam caindo
 // nos Domínios, como os guardiões, e ficam guardados.
-const PLAYABLE = new Set([...CHARACTERS, ...GODS].map((c) => c.id).filter((id) => Chars.fragmentNeed(id) != null));
+// 05–06/12 (Alex): as LINHAS DE CORPO das classes (Chars.LINE_SPECIES: Brasa, Rochedo, Manopla, Bruxa; menino e menina) se escolhem no
+// Laboratório: só a loja de fragmentos da Dra. Nívea vende (não caem nos Domínios nem na convocação).
+const LINE_NAMES = Object.freeze({
+  vampiro_brasa: "Vampiro Brasa", vampira_brasa: "Vampira Brasa", vampiro_rochedo: "Vampiro Rochedo", vampira_rochedo: "Vampira Rochedo",
+  raposa_manopla: "Raposo Manopla", raposa_manopla_f: "Raposa Manopla", raposa_bruxa: "Raposo Bruxo", raposa_bruxa_f: "Raposa Bruxa",
+});
+const LINES = Object.freeze(Chars.LINE_SPECIES.map((id) => Object.freeze({ id, name: LINE_NAMES[id] || id })));
+
+const PLAYABLE = new Set([...CHARACTERS, ...GODS, ...LINES].map((c) => c.id).filter((id) => Chars.fragmentNeed(id) != null));
 const CRIO_USE = "No Laboratório de Criogenia, \"Usar fragmentos\" desperta o personagem, com 15 anos.";
 const CRIO_SOON = "Esse personagem ainda não é jogável: guarde os fragmentos até ele chegar.";
 const crioText = (id) => (PLAYABLE.has(id) ? CRIO_USE : CRIO_SOON);
@@ -93,6 +101,10 @@ const CHARACTER_FRAGMENTS = CHARACTERS.map((c) => G(`frag_personagem_${c.id}`, "
   // `character` = a espécie que os fragmentos despertam no Laboratório (não aponta item)
   fragment: Object.freeze({ character: c.id, need: NEED.character, powder: powderPerFragment(4) }),
   origin: Object.freeze({ region: c.domain, boss: null, table: `domain:${c.domain}:${c.sectors.join(",")}`, kind: c.guardian ? "guardian" : "elite" }),
+}));
+const LINE_FRAGMENTS = LINES.map((c) => G(`frag_personagem_${c.id}`, "fragment", `Fragmento de personagem: ${c.name}`, "epic", {
+  stack: true, sell: 0,
+  fragment: Object.freeze({ character: c.id, need: NEED.character, powder: powderPerFragment(4) }),
 }));
 const GOD_EMBRYOS = GODS.map((g) => G(`embriao_${g.id}`, "material", `Cápsula: ${g.name}`, "legendary", { stack: true, domain: g.domain, sell: 0 }));
 const GOD_FRAGMENTS_ITEMS = GODS.map((g) => G(`frag_deus_${g.id}`, "fragment", `Fragmento do deus: ${g.name}`, "legendary", {
@@ -139,13 +151,14 @@ const DESCRIPTIONS = Object.freeze({
   ...Object.fromEntries(CHARACTERS.map((c) => [`frag_personagem_${c.id}`, `Junte ${NEED.character} para despertar ${c.name}. ${crioText(c.id)} ${c.guardian ? "O guardião do setor 9 deixa 1 a cada vitória." : "Cai com 25% a cada vitória contra o elite dos setores 7 e 8."}`])),
   ...Object.fromEntries(CHARACTERS.map((c) => [`embriao_${c.id}`, `Saiu do jogo: virou de novo os fragmentos de ${c.name}.`])),
   ...Object.fromEntries(GODS.map((g) => [`frag_deus_${g.id}`, `Junte ${NEED.god} para despertar ${g.name}. ${crioText(g.id)} O deus deixa 1 a cada vitória e mais ${GOD_FRAGMENTS.first} na primeira.`])),
+  ...Object.fromEntries(LINES.map((c) => [`frag_personagem_${c.id}`, `Junte ${NEED.character} para despertar ${c.name}. ${crioText(c.id)} Só a loja de fragmentos do Laboratório vende.`])),
   ...Object.fromEntries(GODS.map((g) => [`embriao_${g.id}`, `Saiu do jogo: virou de novo os fragmentos de ${g.name}.`])),
 });
 
-const FRAGMENTS = Object.freeze([...AMULET_FRAGMENTS, ...CHARACTER_FRAGMENTS, ...GOD_FRAGMENTS_ITEMS]);
+const FRAGMENTS = Object.freeze([...AMULET_FRAGMENTS, ...CHARACTER_FRAGMENTS, ...LINE_FRAGMENTS, ...GOD_FRAGMENTS_ITEMS]);
 
 module.exports = {
   PLAYABLE, OLD_CAPSULE_NEED,
-  NEED, ELITE_CHANCE, GOD_FRAGMENTS, AMULETS, CHARACTERS, GODS, RECIPES, DESCRIPTIONS, FRAGMENTS, domainAdds,
+  NEED, ELITE_CHANCE, GOD_FRAGMENTS, AMULETS, CHARACTERS, GODS, LINES, RECIPES, DESCRIPTIONS, FRAGMENTS, domainAdds,
   ITEMS: Object.freeze([...AMULET_ITEMS, ...FRAGMENTS, ...CHARACTER_EMBRYOS, ...GOD_EMBRYOS]),
 };

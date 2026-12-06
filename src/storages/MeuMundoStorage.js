@@ -15,11 +15,11 @@ const MOB_BODIES = Object.freeze(["brutamontes"]);
 // mm3d-50 (mig 313): os deuses — corpo = id do personagem.
 // mm3d-58: os corpos das classes (calculados, nunca gravados em avatar_pref).
 // 25/11: + os corpos JOVENS (`<espécie>_jovem`, meuMundoCharacters.js YOUNG_SPECIES) — até a virada para adulto.
-const { YOUNG_SPECIES, YOUNG_SUFFIX, MONSTER_KIT } = require("../utils/meuMundoCharacters");
+const { YOUNG_SPECIES, YOUNG_SUFFIX, MONSTER_KIT, LINE_SPECIES } = require("../utils/meuMundoCharacters");
 const YOUNG_BODIES = YOUNG_SPECIES.map((s) => s + YOUNG_SUFFIX);
 // 04/12: os monstros dos Domínios v3 como personagem de teste do admin (corpo = espécie; fora do CHECK, nunca gravado).
 const MONSTER_BODIES = Object.keys(MONSTER_KIT);
-const BODIES = ["sergio", "ekaterina", "aurion", "morkhan", "kragor", "zephyra", "maru", "iris", "noctis", "aeryn", "varkos", "ciborgue", "cavaleiro", "golem", "garras", ...CLAN_BODIES, ...MOB_BODIES, ...YOUNG_BODIES, ...MONSTER_BODIES];
+const BODIES = ["sergio", "ekaterina", "aurion", "morkhan", "kragor", "zephyra", "maru", "iris", "noctis", "aeryn", "varkos", "ciborgue", "cavaleiro", "golem", "garras", ...CLAN_BODIES, ...MOB_BODIES, ...YOUNG_BODIES, ...MONSTER_BODIES, ...LINE_SPECIES]; // 05/12: + os adultos das linhas de corpo (os jovens vêm em YOUNG_BODIES)
 
 // Uma chave só para TODA alocação de residência. É ela que impede dois
 // pedidos simultâneos de pegarem a mesma casa e — o caso mais sutil — de cada
@@ -216,7 +216,7 @@ class MeuMundoStorage {
   }
 
   /** Escolha da classe (uma vez). Muda a residência na mesma transação. */
-  static async chooseClan(pool, idUser, clan, sex) {
+  static async chooseClan(pool, idUser, clan, sex, line = null) {
     const c = await pool.connect();
     try {
       await c.query("BEGIN");
@@ -229,7 +229,8 @@ class MeuMundoStorage {
       await c.query(`INSERT INTO tb_mm_clan (id_user, clan, sex) VALUES ($1, $2, $3)`, [idUser, clan, sex]);
       await MeuMundoStorage.moveToClan(c, idUser, clan);
       // B3: o personagem que ainda não tinha espécie vira a da classe escolhida.
-      await c.query(`UPDATE tb_mm_character SET species = $2, sex = $3 WHERE id_user = $1 AND species IS NULL`, [idUser, clan, sex]);
+      // 05/12: escolheu uma linha de corpo → a espécie é a linha (vampiro_brasa, raposa_bruxa_f…).
+      await c.query(`UPDATE tb_mm_character SET species = $2, sex = $3 WHERE id_user = $1 AND species IS NULL`, [idUser, line || clan, sex]);
       await c.query("COMMIT");
       return { ok: true };
     } catch (err) {
