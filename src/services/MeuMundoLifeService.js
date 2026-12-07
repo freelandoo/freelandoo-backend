@@ -297,7 +297,7 @@ class MeuMundoLifeService {
       const pantry = { ...pantry0 };
       const events = [];
       // B3: a classe do jogador dá a espécie de quem não tem (e do primeiro personagem).
-      const clan0 = (await c.query(`SELECT clan, sex FROM tb_mm_clan WHERE id_user = $1`, [idUser])).rows[0] || { clan: null, sex: null };
+      const clan0 = (await c.query(`SELECT clan, sex, line FROM tb_mm_clan WHERE id_user = $1`, [idUser])).rows[0] || { clan: null, sex: null, line: null };
       if (await MeuMundoLifeStorage.claimPantrySeed(c, idUser)) {
         // VS5: o kit de chegada vem na dieta da classe (Vampiro: sangue)
         for (const [id, n] of Object.entries(Life.starterFor(Life.dietOf(clan0.clan)))) pantry[id] = Math.min(Life.FRIDGE.MAX_STACK, (pantry[id] || 0) + n);
@@ -305,9 +305,10 @@ class MeuMundoLifeService {
       if (!row) {
         const s0 = Life.birth(crypto.randomInt(1, 2 ** 31 - 1), now);
         row = await MeuMundoLifeStorage.insert(c, idUser, await MeuMundoLifeStorage.nextGeneration(c, idUser), s0, {
-          species: clan0.clan || null,
+          // 07/12 (mig 483): a linha escolhida (Brasa, Bruxa…) vale antes da classe
+          species: clan0.line || clan0.clan || null,
           sex: clan0.sex || null,
-          genetics: CharacterService().geneticsOf(s0, {}, clan0.clan || null),
+          genetics: CharacterService().geneticsOf(s0, {}, clan0.line || clan0.clan || null),
         });
         events.push({ at: now, kind: "born", data: { generation: row.generation } });
       }

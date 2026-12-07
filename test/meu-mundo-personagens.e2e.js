@@ -216,7 +216,8 @@ async function main() {
   const noc = shop.find((o) => o.species === "noctis");
   const cib = shop.find((o) => o.species === "ciborgue");
   check("loja: deus pede 250 a 3.600; especial 200 a 1.500; 10 por dia", noc && noc.need === 250 && noc.price === 3600 && noc.left === 10 && noc.item === "frag_deus_noctis" && cib && cib.need === 200 && cib.price === 1500 && cib.item === "frag_personagem_ciborgue", JSON.stringify([noc, cib]));
-  check("loja: só os 9 jogáveis com jovem (sem raposa, Aurion, Golem, Cavaleiro, Brutamontes)", !shop.some((o) => ["raposa", "aurion", "golem", "cavaleiro", "brutamontes"].includes(o.species)) && shop.length === 9, JSON.stringify(shop.map((o) => o.species)));
+  // 05/12: + as 8 linhas de corpo das classes (Brasa, Rochedo, Manopla, Bruxa — menino e menina)
+  check("loja: só os 9 jogáveis com jovem + as 8 linhas (sem raposa, Aurion, Golem, Cavaleiro, Brutamontes)", !shop.some((o) => ["raposa", "aurion", "golem", "cavaleiro", "brutamontes"].includes(o.species)) && shop.length === 17 && shop.filter((o) => /_(brasa|rochedo|manopla|bruxa)/.test(o.species)).length === 8, JSON.stringify(shop.map((o) => o.species)));
   check("loja: raposa não se vende", (await Chars.buyFragments(B, { species: "raposa", qty: 1, key: "frag-0000" })).code === "fragShop");
   check("loja: quantidade fora do lote é recusada", (await Chars.buyFragments(B, { species: "noctis", qty: 5, key: "frag-0001" })).code === "fragQty");
   await pool.query(`UPDATE emerald_wallets SET balance = 0 WHERE user_id = $1`, [B]);
@@ -272,6 +273,30 @@ async function main() {
   check("o corpo vai para o freezer com metade e marcado como final", body.status === "capsule" && Number(body.strength) === 200 && Number(body.pk) === 250 && body.growth && body.growth.final, JSON.stringify(body));
   check("um vivo por pessoa depois da Nívea", Number((await pool.query(`SELECT COUNT(*) FROM tb_mm_character WHERE id_user = $1 AND status = 'alive'`, [Cc])).rows[0].count) === 1);
   check("o morto não descongela", (await Chars.use(Cc, act)).code === "final");
+
+  // 07/12 (mig 483): conta ZERADA (sem personagem) escolhe uma LINHA → entra com ela, não com o clássico.
+  // A escolha (POST /clan) vem antes do personagem nascer: ele nasce no withLife (nome do personagem).
+  const Mm = require("../src/services/MeuMundoService");
+  const cases = [
+    ["vampiro", "f", "vampiro_brasa", "vampiro_brasa", "m"], // a linha manda no sexo
+    ["raposa", "m", "raposa_bruxa_f", "raposa_bruxa_f", "f"],
+    ["vampiro", "f", null, "vampiro", "f"], // o clássico segue igual
+  ];
+  for (const [clan, sex, line, species, sx] of cases) {
+    const U = crypto.randomUUID();
+    await pool.query(`INSERT INTO tb_user VALUES ($1, $2, $3, FALSE)`, [U, `l${U.slice(0, 6)}`, `${U.slice(0, 6)}@mm.test`]);
+    const ch = await Mm.chooseClan(U, line ? { clan, sex, line } : { clan, sex });
+    const k = (await pool.query(`SELECT clan, sex, line FROM tb_mm_clan WHERE id_user = $1`, [U])).rows[0];
+    check(`escolha ${line || clan}: a linha fica na classe`, !ch.error && k && k.line === line && k.sex === sx, JSON.stringify([ch.error, k]));
+    await Life.setPetName(U, "Teste");
+    const born = (await pool.query(`SELECT species, sex FROM tb_mm_character WHERE id_user = $1 AND status = 'alive'`, [U])).rows[0];
+    check(`escolha ${line || clan}: o personagem nasce com ela`, born && born.species === species && born.sex === sx, JSON.stringify(born));
+    const MmS = require("../src/storages/MeuMundoStorage");
+    const bodyNow = await MmS.getBody(pool, U);
+    check(`escolha ${line || clan}: o corpo do jogo é o dela`, line ? String(bodyNow).startsWith(line) : !/_(brasa|rochedo|manopla|bruxa)/.test(String(bodyNow)), String(bodyNow));
+  }
+  const bad = await Mm.chooseClan(crypto.randomUUID(), { clan: "raposa", sex: "m", line: "vampiro_brasa" });
+  check("linha de outra classe é recusada", bad.code === "bad_clan");
 
 
   console.log(`\n${PASS} ok, ${FAIL} falha(s)`);

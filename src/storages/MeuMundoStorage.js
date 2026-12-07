@@ -226,7 +226,8 @@ class MeuMundoStorage {
         await c.query("ROLLBACK");
         return { error: "Você já escolheu sua classe", statusCode: 409, code: "clan_chosen" };
       }
-      await c.query(`INSERT INTO tb_mm_clan (id_user, clan, sex) VALUES ($1, $2, $3)`, [idUser, clan, sex]);
+      // 07/12 (mig 483): a linha fica na classe — o personagem pode ainda não existir (nasce no withLife)
+      await c.query(`INSERT INTO tb_mm_clan (id_user, clan, sex, line) VALUES ($1, $2, $3, $4)`, [idUser, clan, sex, line || null]);
       await MeuMundoStorage.moveToClan(c, idUser, clan);
       // B3: o personagem que ainda não tinha espécie vira a da classe escolhida.
       // 05/12: escolheu uma linha de corpo → a espécie é a linha (vampiro_brasa, raposa_bruxa_f…).
