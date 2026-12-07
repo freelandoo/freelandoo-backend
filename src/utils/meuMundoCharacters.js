@@ -84,13 +84,15 @@ const monsterBodiesOfKit = (k            )           => MONSTER_DEFS.filter((d) 
  * com menino e menina — Brasa (diabrete → demônio de chama roxa), Rochedo (rapaz demônio → gigante de
  * armadura, pesada), Manopla (raposa das mãos mecânicas: atira com as mãos, o cajado fica nas costas — por
  * ora luta como a maga) e Bruxa (raposinho de chapéu → bruxo encapuzado, cajado).
+ * 07/12 (os 16 do Tripo do Alex): o Rochedo adulto virou o demônio de cabelo branco e sobretudo prata (não é
+ * mais o gigante de 4 m) → 2,8 m / 2,7 m; a Bruxa adulta é a fera de juba com o cristal verde.
  */
                                                             
 const LINE_DEFS                                                          = [
   ["vampiro_brasa", "m", 1.7, 2.9, "sword"],
   ["vampira_brasa", "f", 1.65, 2.85, "sword"],
-  ["vampiro_rochedo", "m", 1.6, 4.0, "hammer"],
-  ["vampira_rochedo", "f", 1.6, 3.6, "hammer"],
+  ["vampiro_rochedo", "m", 1.6, 2.8, "hammer"],
+  ["vampira_rochedo", "f", 1.6, 2.7, "hammer"],
   ["raposa_manopla", "m", 1.7, 2.8, "hands"],
   ["raposa_manopla_f", "f", 1.65, 2.7, "hands"],
   ["raposa_bruxa", "m", 1.3, 2.8, "staff"],
