@@ -905,6 +905,25 @@ function useGrace(s) {
   if (s.spent && s.spent.grace > 0) s.spent = { ...s.spent, grace: s.spent.grace - 1 };
 }
 
+/**
+ * 07/12 (Alex: "poder escolher o personagem já adulto ou jovem, para testar todos os corpos"): o ADMIN põe o
+ * personagem jovem ou adulto na hora — quem chama confere o papel. Altura cheia da etapa (jovem com os 30 dias
+ * de crescer, adulto com os 30 dias de esticar) e a idade pela experiência no meio da etapa (jovem 15, adulto
+ * AGE.ADULT) para a regra não virar sozinha. Sem o bônus de virar adulto (trocar e destrocar não infla
+ * atributo) e sem o velho.
+ */
+function setStageForTest(s, stage, t) {
+  const g = s.growth || {};
+  const { old: _old, base: _base, days: _days, at: _at, ...keep } = g;
+  const raw = ageOf({ ...s, growth: { ...keep, ageOff: 0 } });
+  const target = stage === "adult" ? AGE.ADULT : AGE.ADULT / 2;
+  const fromFull = t - 30 * DAY;
+  const from = Math.min(Number(keep.from) || t, fromFull);
+  const next = { ...keep, from, ageV: 1, wins: r2(winsOf(s)), ageOff: r2(target - raw) };
+  s.growth = stage === "adult" ? { ...next, stage: "adult", at: fromFull } : { ...next, stage: "young" };
+  return ageStage(s);
+}
+
 /** Etapa da vida: young | adult | old. */
 const ageStage = (s) => (s.growth && s.growth.old ? "old" : s.growth && s.growth.stage === "adult" ? "adult" : "young");
 
@@ -2009,6 +2028,7 @@ module.exports = {
   SPENT,
   ageOf,
   ageStage,
+  setStageForTest,
   markSpent,
   canFight,
   canPlay,

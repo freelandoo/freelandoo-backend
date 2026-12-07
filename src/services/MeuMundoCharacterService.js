@@ -41,6 +41,7 @@ const ERRORS = {
   full: ["A cápsula está cheia", 409],
   badSpecies: ["Espécie inválida", 400],
   admin: ["Só para administrador", 403],
+  stage: ["Idade inválida", 400],
   coins: ["Moedas insuficientes", 402],
   key: ["Pedido inválido", 400],
   gone: ["Esse personagem não está vivo nem na cápsula", 409],
@@ -494,6 +495,22 @@ class MeuMundoCharacterService {
       if (frozen) return frozen;
       await thawInto(c, ctx, target, before);
       return { granted: created, playing: target.id_character };
+    }).then((out) => (out && !out.error ? MeuMundoCharacterService.withList(idUser, out) : out));
+  }
+
+  /**
+   * POST /characters/admin-stage { stage: "young" | "adult" } — 07/12 (Alex: testar todos os corpos — distorção,
+   * peso, animação): o ADMIN põe o personagem ativo jovem ou adulto na hora e troca quando quiser (Life.setStageForTest).
+   * Jogador comum recebe 403: ele cresce pela regra de idade. A trava é o papel no banco, nunca o que o aparelho diz.
+   */
+  static async adminStage(idUser, body = {}) {
+    const stage = body && body.stage;
+    if (stage !== "young" && stage !== "adult") return fail("stage");
+    return LifeService().withLife(idUser, async (s, ctx) => {
+      if (!(await MeuMundoStorage.isAdmin(ctx.client, idUser))) return fail("admin");
+      if (s.status !== "alive" || Life.isFinal(s)) return fail("gone");
+      ctx.what = `admin-stage:${stage}`;
+      return { stage: Life.setStageForTest(s, stage, ctx.now) };
     }).then((out) => (out && !out.error ? MeuMundoCharacterService.withList(idUser, out) : out));
   }
 

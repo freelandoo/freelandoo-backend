@@ -190,6 +190,8 @@ router.post("/life/newcomer", ...admin, asyncHandler(MeuMundoController.lifeNewc
 router.get("/characters", ...admin, asyncHandler(MeuMundoController.characters));
 router.post("/characters/fuse", ...admin, asyncHandler(MeuMundoController.characterFuse));
 router.post("/characters/test-grant", ...ferramenta, asyncHandler(MeuMundoController.characterTestGrant));
+// 07/12: o admin põe o personagem ativo jovem ou adulto (testar os corpos); o serviço também confere o papel.
+router.post("/characters/admin-stage", ...ferramenta, asyncHandler(MeuMundoController.characterAdminStage));
 router.post("/characters/:id/use", ...admin, asyncHandler(MeuMundoController.characterUse));
 // B12 (mig 410): Laboratório de Criogenia.
 // 02/12/2026: Laboratório refeito — "Usar fragmentos" (desperta o personagem) e a loja de fragmentos.

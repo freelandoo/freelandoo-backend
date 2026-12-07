@@ -104,6 +104,7 @@ const FAKE = "00000000-0000-4000-8000-0000000000aa";
       ["get", "/evento/config"],
       ["post", "/evento/config"],
       ["post", "/characters/test-grant"],
+      ["post", "/characters/admin-stage"],
       ["get", "/status"],
     ];
     for (const [m, p] of TOOLS) {

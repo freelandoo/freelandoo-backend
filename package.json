@@ -77,6 +77,7 @@
     "test:meu-mundo-itens": "node test/meu-mundo-itens.e2e.js",
     "test:meu-mundo-placar": "node test/meu-mundo-placar.e2e.js",
     "test:meu-mundo-personagens": "node test/meu-mundo-personagens.e2e.js",
+    "test:meu-mundo-idade": "node test/meu-mundo-idade-admin.e2e.js",
     "test:meu-mundo-centro": "node test/meu-mundo-centro.e2e.js",
     "test:meu-mundo-monstros": "node test/meu-mundo-monstros.e2e.js",
     "test:meu-mundo-coliseu": "node test/meu-mundo-coliseu.e2e.js",

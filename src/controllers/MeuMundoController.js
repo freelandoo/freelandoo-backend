@@ -547,6 +547,11 @@ async function characterTestGrant(req, res) {
   return reply(res, await MeuMundoCharacterService.testGrant(req.user.id_user, req.body || {}));
 }
 
+// 07/12 (só admin): o personagem ativo fica jovem ou adulto na hora, para testar os corpos.
+async function characterAdminStage(req, res) {
+  return reply(res, await MeuMundoCharacterService.adminStage(req.user.id_user, req.body || {}));
+}
+
 // Público (sem login): certificado do personagem pelo código da página.
 async function certificate(req, res) {
   const out = await MeuMundoCharacterService.certificate(req.params.code);
@@ -682,5 +687,6 @@ module.exports = {
   characterUse,
   characterFuse,
   characterTestGrant,
+  characterAdminStage,
   certificate,
 };

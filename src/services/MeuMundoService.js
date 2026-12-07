@@ -326,8 +326,17 @@ class MeuMundoService {
     const line = body?.line == null || body.line === "" ? null : String(body.line);
     if (line && !Chars.linesOfClan(clan).includes(line)) return { error: "Classe inválida", statusCode: 400, code: "bad_clan" };
     if (line) sex = Chars.speciesSex(line, sex);
+    // 07/12: `stage` (jovem/adulto) só de ADMIN — testar os corpos. Recusa ANTES de gravar a escolha; o comum
+    // começa jovem e cresce pela regra de idade (sem `stage`, ou "young", segue como sempre).
+    const stage = body?.stage == null || body.stage === "" ? null : body.stage;
+    if (stage != null && stage !== "young" && stage !== "adult") return { error: "Idade inválida", statusCode: 400, code: "stage" };
+    if (stage != null && !(await AuthStorage.isAdmin(pool, idUser))) return { error: "Só para administrador", statusCode: 403, code: "admin" };
     const r = await MeuMundoStorage.chooseClan(pool, idUser, clan, sex, line);
     if (r.error) return r;
+    if (stage) {
+      const st = await require("./MeuMundoCharacterService").adminStage(idUser, { stage });
+      if (st && st.error) return st;
+    }
     return MeuMundoService.clanState(idUser);
   }
 
