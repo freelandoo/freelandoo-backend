@@ -65,6 +65,8 @@ const fail = (code) => {
 };
 
 // "skin" = valor gravado na mig 340 (os primeiros personagens, "fundadores"); não existe skin no jogo.
+/** Espécies fora do jogo que só o teste do admin joga (sem vaga, já como ativo). */
+const ADMIN_PLAY_ONLY = new Set(["golem"]);
 const ORIGIN_OF_SOURCE = { skin: "skin", prize: "prize", gift: "gift", admin_test: "admin_test", lab: "lab" };
 const KEY_RE = /^[A-Za-z0-9_-]{8,64}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -476,12 +478,15 @@ class MeuMundoCharacterService {
   static async testGrant(idUser, body = {}) {
     const species = String(body.species || "");
     if (!Chars.speciesById(species)) return fail("badSpecies");
-    if (!Chars.playableSpecies(species)) return fail("notPlayable"); // 02/12/2026: sem versão jovem não vira personagem
+    // 07/12 (Alex: "libera o golem pro admin, pra eu testar o motor de luta dele"): o Golem de Pedra não tem
+    // jovem, mas o admin pode JOGAR com ele (só com `play`, sem ocupar vaga). Fora disso segue não jogável.
+    const adminOnly = ADMIN_PLAY_ONLY.has(species) && body.play === true;
+    if (!adminOnly && !Chars.playableSpecies(species)) return fail("notPlayable"); // 02/12/2026: sem versão jovem não vira personagem
     if (body.sex != null && body.sex !== "m" && body.sex !== "f") return fail("sex");
     return LifeService().withLife(idUser, async (s, ctx) => {
       const c = ctx.client;
       if (!(await MeuMundoStorage.isAdmin(c, idUser))) return fail("admin");
-      const monster = Chars.speciesById(species).kind === "monster";
+      const monster = Chars.speciesById(species).kind === "monster" || adminOnly;
       if (!monster && (await LS.capsuleCount(c, idUser)) >= Chars.CAPSULE.SLOTS) return fail("full");
       const grant = await LS.addGrant(c, idUser, { species, sex: Chars.speciesSex(species, body.sex), source: "admin_test", ref: crypto.randomUUID() });
       const before = Soul.soulOf(s).temper;

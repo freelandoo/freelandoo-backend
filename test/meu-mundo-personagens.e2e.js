@@ -128,6 +128,12 @@ async function main() {
   check("teste do admin: monstro v3 com a cápsula cheia vira o ativo", !play.error && !!now && now.species === "mon_pinguim" && play.avatar === "mon_pinguim", JSON.stringify(play.error || play.code || (now && now.species)));
   const back2 = await Chars.use(A, play.characters.list.find((c) => c.status === "capsule" && c.species !== "garras" && c.species !== "mon_elefante").id);
   check("e volta para o de antes", !back2.error, JSON.stringify(back2.error || back2.code));
+  // 07/12: o Golem de Pedra (sem jovem) só entra pelo "Jogar" do admin, já como ativo
+  const prevId = back2.characters.list.find((c) => c.status === "alive").id;
+  const gp = await Chars.testGrant(A, { species: "golem", play: true });
+  const gNow = gp.characters && gp.characters.list.find((c) => c.status === "alive");
+  check("teste do admin: Golem com play vira o ativo (corpo golem)", !gp.error && !!gNow && gNow.species === "golem" && gp.avatar === "golem", JSON.stringify(gp.error || gp.code || (gNow && gNow.species)));
+  check("e volta para o de antes depois do Golem", !(await Chars.use(A, prevId)).error);
 
   // ── mistura: só adultos; resultado fixo — o primeiro passa personalidade e 20% dos atributos, a espécie é escolhida
   const notAdult = await Chars.fuse(A, { a: active0.id, b: aur.id, species: "aurion" });
