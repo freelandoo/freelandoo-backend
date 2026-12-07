@@ -182,4 +182,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { gameTables, outsideRefs, fkOrder, KEEP };
+module.exports = { main, gameTables, outsideRefs, fkOrder, KEEP };
