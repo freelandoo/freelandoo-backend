@@ -134,6 +134,13 @@ async function main() {
   const gNow = gp.characters && gp.characters.list.find((c) => c.status === "alive");
   check("teste do admin: Golem com play vira o ativo (corpo golem)", !gp.error && !!gNow && gNow.species === "golem" && gp.avatar === "golem", JSON.stringify(gp.error || gp.code || (gNow && gNow.species)));
   check("e volta para o de antes depois do Golem", !(await Chars.use(A, prevId)).error);
+  // 07/12: o "Jogar" do admin vale para qualquer jogável (deus, linha de vampiro/raposa), mesmo com a cápsula cheia
+  for (const sp of ["noctis", "raposa_bruxa_f", "vampiro"]) {
+    const pj = await Chars.testGrant(A, { species: sp, play: true });
+    const pNow = pj.characters && pj.characters.list.find((c) => c.status === "alive");
+    check(`teste do admin: ${sp} com play e cápsula cheia vira o ativo`, !pj.error && !!pNow && pNow.species === sp, JSON.stringify(pj.error || pj.code || (pNow && pNow.species)));
+  }
+  check("e volta para o de antes depois dos jogáveis", !(await Chars.use(A, prevId)).error);
 
   // ── mistura: só adultos; resultado fixo — o primeiro passa personalidade e 20% dos atributos, a espécie é escolhida
   const notAdult = await Chars.fuse(A, { a: active0.id, b: aur.id, species: "aurion" });
