@@ -236,6 +236,27 @@ async function settleFight(s, ctx, idUser, fight, verdict) {
       if (pact) rec.pact = pact;
     }
   }
+  // Runas v2 (F3b): Domínio 7–9 / chefe / elite da rua podem entregar uma runa (mesma transação do recibo)
+  if (rec && verdict.win && !verdict.abandoned && lootGiven) {
+    const RV = require("../utils/mmItems/rules/runesV2");
+    const spec = RV.fightRuneDrop({
+      origin,
+      domain: setup.domain,
+      sector: setup.sector,
+      boss: !!setup.boss,
+      first: !!lootFirst,
+      elite: origin === "mob" && RewardService().isElite(setup.level, setup.hero),
+    }, GearService().R);
+    if (spec) {
+      const born = await require("./MeuMundoRuneService").grant(c, idUser, spec, { fight: fight.id_fight, receipt: rec.id_receipt });
+      if (born && !born.error) {
+        const line = { id: born.id, key: born.key, grade: born.grade, set: born.set ?? null, origin: born.origin };
+        await c.query(`UPDATE tb_mm_receipt SET result = result || jsonb_build_object('rune', $2::jsonb) WHERE id_receipt = $1`, [rec.id_receipt, JSON.stringify(line)]);
+        rec.result = { ...(rec.result || {}), rune: line };
+        rec.rune = born;
+      }
+    }
+  }
   // N4: a vitória conferida derruba o deus solto para TODOS (na mesma transação do recibo)
   if (origin === "god" && rec && verdict.win && !verdict.abandoned && setup.god) {
     rec.god = await require("./MeuMundoGodService").settle(c, idUser, setup.god, fight.id_fight, ctx.now);

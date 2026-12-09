@@ -32,7 +32,7 @@ async function bootstrap(pool) {
   for (const file of fs.readdirSync(dir).filter((f) => /^\d{3}_meu_mundo/.test(f) && Number(f.slice(0, 3)) >= 291 && !/^(303|312)_/.test(f)).sort()) {
     const sql = fs.readFileSync(path.join(dir, file), "utf8");
     await pool.query(sql);
-    if (file.startsWith("469_")) await pool.query(sql); // idempotente
+    if (file.startsWith("469_") || file.startsWith("485_")) await pool.query(sql); // idempotente
   }
 }
 
@@ -208,7 +208,7 @@ async function main() {
     check("outra pessoa não recupera o meu giro", (await Gacha.recover(other, k1)).statusCode === 404);
     check("cursor inválido recusa", (await Gacha.history(me, { before: "ontem" })).code === "cursor");
     const view = await Gacha.get(me);
-    check("GET: regras publicadas + saldo + 3 contadores", view.rules.version === Rules.GACHA_VERSION && view.spark === 0 && view.states.length === 3);
+    check("GET: regras publicadas + saldo + 4 contadores (com Runas)", view.rules.version === Rules.GACHA_VERSION && view.spark === 0 && view.states.length === 4);
     check("GET: faltam N giros para cada garantia", view.states.every((s) => s.toTop >= 1 && s.toTop <= 40 && s.toRare >= 1 && s.toRare <= 10));
 
     // ══ CONVITES (mig 470) ══
@@ -334,6 +334,27 @@ async function main() {
     await setGold(buyer, 1000);
     await pool.query(`UPDATE tb_mm_gear SET qty = 9995 WHERE id_user=$1 AND item_id='ticket_faisca'`, [buyer]);
     check("tickets: pilha cheia recusa ANTES de cobrar", (await Gacha.buyTickets(buyer, { pack: "t10", key: key() })).code === "stack" && (await gold(buyer)) === 1000);
+
+    // ── Runas v2 (F3b): 4º banner entrega runas-entidade (tb_mm_rune, origem gacha), não fragmento ──
+    const rk = key();
+    await pool.query(`INSERT INTO tb_user VALUES ($1, 'runas', 'runas@mm.test')`, [rk]);
+    await Life.peek(rk);
+    await setSpark(rk, 20);
+    Gacha.randomInt = (n) => (n === 1000 ? 999 : 0);
+    const rkey = key();
+    const rp = await Gacha.pull(rk, { banner: "runes", times: 10, target: "kragor", key: rkey });
+    const runeRows = (await pool.query(`SELECT * FROM tb_mm_rune WHERE id_user=$1 ORDER BY created_at, id_rune`, [rk])).rows;
+    check("runas: 10 giros = 10 runas nascidas (origem gacha) e 10 Faíscas gastas", !rp.error && runeRows.length === 10 && runeRows.every((r) => r.origin === "gacha") && (await qty(rk, "faisca_eter")) === 10, JSON.stringify(rp.error ? rp : rp.receipt?.result?.results?.[0]));
+    check("runas: grau V com alvo cai no conjunto do alvo", runeRows.every((r) => Number(r.grade) === 5 && r.set_id === "kragor"));
+    const ids = new Set(runeRows.map((r) => r.id_rune));
+    check("runas: o recibo aponta o id de cada runa e não há fragmento na mochila", rp.receipt.result.results.every((x) => ids.has(x.rune)) && rp.receipt.items.every((l) => l.id === "faisca_eter"));
+    const evs = Number((await pool.query(`SELECT COUNT(*) FROM tb_mm_rune_event WHERE id_user=$1 AND kind='born'`, [rk])).rows[0].count);
+    check("runas: cada nascimento no histórico da runa", evs === 10);
+    check("runas: estado do banner gravado (CHECK aceita runes)", (await state(rk, "runes"))?.pulls === 10);
+    const rAgain = await Gacha.pull(rk, { banner: "runes", times: 10, target: "kragor", key: rkey });
+    const after = Number((await pool.query(`SELECT COUNT(*) FROM tb_mm_rune WHERE id_user=$1`, [rk])).rows[0].count);
+    check("runas: replay da chave não cria runa nem cobra de novo", !!rAgain.replay && after === 10 && (await qty(rk, "faisca_eter")) === 10);
+    Gacha.randomInt = realRandom;
 
     console.log(`\n${checks} verificações OK`);
   } finally {

@@ -16,6 +16,7 @@ const { RANKS } = require("./rank");
 const WP = require("./weaponProgress");
 const Protections = require("../catalog/protections");
 const Bestiary = require("../catalog/bestiary");
+const RV = require("./runesV2");
 
 const GACHA_VERSION = "gacha-v1";
 /** O item que paga o giro e quanto custa cada um. */
@@ -73,9 +74,17 @@ const CHARACTER_BY_ID = new Map(CHARACTERS.map((c) => [c.id, c]));
 const PROTECTION_TARGETS = new Set(Protections.FORGEABLE.map((p) => p.id));
 const PROTECTION_RANK = new Map(Protections.FORGEABLE.map((p) => [p.id, p.rank]));
 
-const BANNERS = Object.freeze(["weapons", "protections", "characters"]);
-/** Alvo: obrigatório nos Personagens, opcional nas Proteções, não existe nas Armas. */
-const TARGET = Object.freeze({ weapons: "none", protections: "optional", characters: "required" });
+// Runas v2 (F3b, 09/12/2026): 4º banner "Runas" — entrega UMA runa-entidade por giro (tb_mm_rune), não fragmento.
+// Faixas iguais às outras (Comum 73% · Raro 18% · Épico 7% · Topo 2%), garantias iguais; o grau sai da faixa.
+// Alvo opcional = um conjunto: o Topo cai no conjunto escolhido; sem alvo, conjunto ao acaso. Runa NÃO é negociável.
+/** Peso (milésimos) de cada grau I–V no banner de Runas: soma 1000. */
+const RUNE_GRADE_WEIGHT = Object.freeze({ 1: 500, 2: 230, 3: 180, 4: 70, 5: 20 });
+const RUNE_GRADE_TIER = Object.freeze({ 1: "common", 2: "common", 3: "rare", 4: "epic", 5: "top" });
+const RUNE_TARGETS = new Set(RV.SETS.map((x) => x.id));
+
+const BANNERS = Object.freeze(["weapons", "protections", "characters", "runes"]);
+/** Alvo: obrigatório nos Personagens, opcional nas Proteções e nas Runas (conjunto), não existe nas Armas. */
+const TARGET = Object.freeze({ weapons: "none", protections: "optional", characters: "required", runes: "optional" });
 
 /** Sorteio ponderado sem viés: `ri(total)` cai num intervalo [acumulado, acumulado + peso). */
 function pickWeighted(entries, ri) {
@@ -96,6 +105,7 @@ function normalizeTarget(banner, raw) {
   if (TARGET[banner] === "none") return v == null ? null : undefined;
   if (v == null) return TARGET[banner] === "required" ? undefined : null;
   if (banner === "protections") return PROTECTION_TARGETS.has(v) ? v : undefined;
+  if (banner === "runes") return RUNE_TARGETS.has(v) ? v : undefined;
   return CHARACTER_BY_ID.has(v) ? v : undefined;
 }
 
@@ -136,6 +146,15 @@ function rollOne(banner, target, state, ri) {
       }
     } else who = pickUniform(tier === "epic" ? GODS : SPECIALS, ri);
     out = { item: who.frag, qty: CHARACTER_QTY[tier], tier, character: who.id, ...(featured != null ? { featured } : {}) };
+  } else if (banner === "runes") {
+    const grade = Number(pickWeighted(Object.entries(RUNE_GRADE_WEIGHT).filter(([g]) => TIER_RANK[RUNE_GRADE_TIER[g]] >= TIER_RANK[forced || "common"]), ri));
+    const tier = RUNE_GRADE_TIER[grade];
+    const featured = !!target && tier === "top";
+    const set = featured ? target : RV.SETS[ri(RV.SETS.length)].id;
+    const S = RV.SET_BY_ID.get(set);
+    // chave: 70% uma das duas do conjunto (ri(10) < 7), senão qualquer chave de luta
+    const key = ri(10) < Math.round(RV.DROP.setKeyShare * 10) ? S.keys[ri(2)] : RV.COMBAT_KEYS[ri(RV.COMBAT_KEYS.length)];
+    out = { item: "rune", qty: 1, tier, grade, set, key, rank: RV.DESIGN.gradeRank[grade - 1], ...(target ? { featured } : {}) };
   } else {
     const rank = pickWeighted(classEntries(forced || "common"), ri);
     const tier = CLASS_TIER[rank];
@@ -217,6 +236,13 @@ function publicRules() {
         topConsolidated: pct(consolidatedTop(CHARACTER_WEIGHT.top / 1000)),
         targets: CHARACTERS.map((c) => ({ id: c.id, kind: c.kind, frag: c.frag, need: c.need })),
       },
+      {
+        id: "runes", target: TARGET.runes,
+        rates: Object.entries(RUNE_GRADE_WEIGHT).map(([g, w]) => ({ grade: Number(g), tier: RUNE_GRADE_TIER[g], base: pct(w / 1000), rank: RV.DESIGN.gradeRank[g - 1] })),
+        topConsolidated: pct(consolidatedTop(RUNE_GRADE_WEIGHT[5] / 1000)),
+        targets: RV.SETS.map((x) => ({ id: x.id, keys: x.keys })),
+        tradable: false,
+      },
     ],
   };
 }
@@ -227,6 +253,8 @@ function validate(itemById) {
   const sum = (o) => Object.values(o).reduce((s, n) => s + n, 0);
   if (sum(CLASS_WEIGHT) !== 1000) errs.push("CLASS_WEIGHT != 1000");
   if (sum(CHARACTER_WEIGHT) !== 1000) errs.push("CHARACTER_WEIGHT != 1000");
+  if (sum(RUNE_GRADE_WEIGHT) !== 1000) errs.push("RUNE_GRADE_WEIGHT != 1000");
+  for (const t of TIERS) if (!Object.values(RUNE_GRADE_TIER).includes(t)) errs.push(`runas sem faixa ${t}`);
   for (const r of RANKS) if (!(CLASS_WEIGHT[r] > 0) || !Number.isInteger(CLASS_WEIGHT[r])) errs.push(`peso ${r}`);
   const ids = [...RANKS.map(WP.fragmentOf), ...Object.values(PROTECTION_POOL).flat(), ...CHARACTERS.map((c) => c.frag)];
   for (const r of RANKS) if (!PROTECTION_POOL[r].length) errs.push(`proteções sem peça ${r}`);
@@ -243,6 +271,6 @@ function validate(itemById) {
 
 module.exports = {
   GACHA_VERSION, CURRENCY, TICKET, PAY_ORDER, SHOP, SHOP_BY_ID, payPlan, COST_PER_PULL, BATCH, TIMES, PITY, TIERS, CLASS_WEIGHT, CLASS_TIER, CHARACTER_WEIGHT, CHARACTER_QTY,
-  WEAPON_QTY, PROTECTION_QTY, PROTECTION_POOL, CHARACTERS, CHARACTER_BY_ID, SPECIALS, GODS, BANNERS, TARGET,
+  WEAPON_QTY, PROTECTION_QTY, PROTECTION_POOL, RUNE_GRADE_WEIGHT, RUNE_GRADE_TIER, CHARACTERS, CHARACTER_BY_ID, SPECIALS, GODS, BANNERS, TARGET,
   energyProfile, pickWeighted, normalizeTarget, forcedTier, rollOne, rollMany, consolidatedTop, publicRules, validate,
 };

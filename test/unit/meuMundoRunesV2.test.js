@@ -123,3 +123,25 @@ test("pieceBonus da cópia soma as runas v2 com corte no subteto; peça sem runa
   const many = Bonus.pieceBonus(helm, 0, 1, { runesV2: Array.from({ length: 20 }, () => full("def")) });
   assert.ok((many.def || 0) - (before.def || 0) <= B.sourceCap("def", "runes") + 1e-4);
 });
+
+// ── F3b: origem das runas no jogo ──
+const fixedR = (xs, fb = 0.99) => { const q = [...xs]; return () => (q.length ? q.shift() : fb); };
+test("saque: Domínio 7–9 por chance (1ª vitória garante), chefe garantido com grau +1, setor 6 nunca", () => {
+  assert.strictEqual(R.fightRuneDrop({ origin: "domain", domain: "gelo", sector: 6, first: true }, fixedR([0])), null);
+  assert.strictEqual(R.fightRuneDrop({ origin: "domain", domain: "gelo", sector: 8 }, fixedR([0.3])), null);
+  const d = R.fightRuneDrop({ origin: "domain", domain: "gelo", sector: 8 }, fixedR([0.2, 0.1, 0.6]));
+  assert.deepStrictEqual(d, { key: "hp", grade: 2, set: "maru", origin: "domain" });
+  const f = R.fightRuneDrop({ origin: "domain", domain: "floresta", sector: 9, first: true }, fixedR([0.9, 0.5]));
+  assert.strictEqual(f.grade, 1);
+  assert.ok(R.COMBAT_KEYS.includes(f.key));
+  const b = R.fightRuneDrop({ origin: "domain", domain: "vermelha", sector: 10, boss: true }, fixedR([0.1, 0.1]));
+  assert.deepStrictEqual(b, { key: "dmg", grade: 5, set: "varkos", origin: "boss" });
+  for (const id of Object.keys(R.DROP.domainGrade)) assert.ok(R.SET_OF_DOMAIN[id], id);
+});
+test("saque: elite da rua raro (grau I–II, sem conjunto); rua comum, Lâminas e derrota não entregam", () => {
+  assert.strictEqual(R.fightRuneDrop({ origin: "mob", elite: false }, fixedR([0])), null);
+  assert.strictEqual(R.fightRuneDrop({ origin: "mob", elite: true }, fixedR([0.05])), null);
+  const e = R.fightRuneDrop({ origin: "mob", elite: true }, fixedR([0.01, 0.5, 0.2]));
+  assert.deepStrictEqual([e.set, e.origin, e.grade], [null, "loot", 2]);
+  assert.strictEqual(R.fightRuneDrop({ origin: "laminas" }, fixedR([0])), null);
+});

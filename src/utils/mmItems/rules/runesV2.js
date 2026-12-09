@@ -265,13 +265,65 @@ function secondaryOf(key, seed) {
   return pool[Math.abs(Math.floor(Number(seed) || 0)) % pool.length];
 }
 
+// ── F3b: de onde a runa nasce no jogo (saque conferido pelo servidor) ──
+/**
+ * Saque de runa por luta VENCIDA (o servidor chama depois de conferir a vitória):
+ *   • Domínio, setores 7–9: chance por setor; a 1ª vitória do setor garante; grau pelo Domínio; conjunto = o Domínio;
+ *   • chefe do Domínio (setor 10): garantida, grau do Domínio +1 (teto V);
+ *   • elite da rua: chance pequena, grau I–II, sem conjunto.
+ * Chave principal: 70% uma das duas do conjunto, senão qualquer chave de luta. Nunca sai de giro pago aqui.
+ */
+const DROP = Object.freeze({
+  /** Setor → chance (0–1) de cair uma runa na vitória. */
+  sectorChance: Object.freeze({ 7: 0.2, 8: 0.25, 9: 0.3 }),
+  /** Grau base do Domínio (o chefe soma 1). Segue a ordem dos Domínios (nível pedido 5…29). */
+  domainGrade: Object.freeze({ floresta: 1, canion: 2, gelo: 2, fabrica: 3, vulcao: 3, orbital: 4, vermelha: 4 }),
+  eliteChance: 0.03,
+  /** Elite: chance do grau II (o resto é grau I). */
+  eliteGradeII: 0.25,
+  /** Fração das runas de conjunto que nascem numa chave do próprio conjunto. */
+  setKeyShare: 0.7,
+});
+
+/** Chave principal pelo conjunto: `R()` em [0,1). */
+function pickKey(setId, R) {
+  const set = SET_BY_ID.get(setId);
+  if (set && R() < DROP.setKeyShare) return set.keys[Math.min(1, Math.floor(R() * 2))];
+  return COMBAT_KEYS[Math.min(COMBAT_KEYS.length - 1, Math.floor(R() * COMBAT_KEYS.length))];
+}
+
+/**
+ * A runa que esta vitória entrega, ou null. `fight` = { origin, domain?, sector?, boss?, first?, elite? }.
+ * Devolve { key, grade, set, origin: "domain"|"boss"|"loot" }.
+ */
+function fightRuneDrop(fight, R) {
+  const f = fight || {};
+  if (f.origin === "domain") {
+    const base = DROP.domainGrade[f.domain];
+    const sector = Number(f.sector) || 0;
+    if (!base) return null;
+    const set = SET_OF_DOMAIN[f.domain] || null;
+    if (f.boss) return { key: pickKey(set, R), grade: Math.min(DESIGN.grades, base + 1), set, origin: "boss" };
+    const chance = DROP.sectorChance[sector];
+    if (!chance) return null;
+    if (!f.first && !(R() < chance)) return null;
+    return { key: pickKey(set, R), grade: base, set, origin: "domain" };
+  }
+  if (f.origin === "mob" && f.elite) {
+    if (!(R() < DROP.eliteChance)) return null;
+    return { key: pickKey(null, R), grade: R() < DROP.eliteGradeII ? 2 : 1, set: null, origin: "loot" };
+  }
+  return null;
+}
+
 /** Regras públicas (o aparelho desenha casas, custos e conjuntos sem número solto). */
 function publicRules() {
-  return { rulesVersion: RULES_VERSION, design: DESIGN, families: FAMILIES, affinity: AFFINITY, sets: SETS, keys: COMBAT_KEYS };
+  return { rulesVersion: RULES_VERSION, design: DESIGN, families: FAMILIES, affinity: AFFINITY, sets: SETS, keys: COMBAT_KEYS, drop: DROP };
 }
 
 module.exports = {
   RULES_VERSION, COMBAT_KEYS, FAMILIES, FAMILY_OF, AFFINITY, DESIGN, SETS, SET_BY_ID, SET_OF_DOMAIN,
   norm, mainValue, runeStats, runeSumV2, setBonusOfPiece, layoutKind, socketsOpen, socketLayout, fits,
   levelCost, refineCost, awakenCost, invested, dissolveValue, fusePreview, secondaryOf, publicRules,
+  DROP, pickKey, fightRuneDrop,
 };
