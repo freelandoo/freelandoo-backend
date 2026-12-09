@@ -280,6 +280,8 @@ class MeuMundoGearStorage {
   }
 
   static async removeInstance(c, idUser, idInstance) {
+    // runas v2 (mig 484): a cópia que some devolve as runas-entidade soltas para a bolsa (nunca se perdem)
+    await c.query(`UPDATE tb_mm_rune SET id_instance = NULL, socket = NULL, version = version + 1, updated_at = NOW() WHERE id_user = $1 AND id_instance = $2`, [idUser, idInstance]);
     const r = await c.query(`DELETE FROM tb_mm_gear_instance WHERE id_user = $1 AND id_instance = $2`, [idUser, idInstance]);
     return r.rowCount === 1;
   }

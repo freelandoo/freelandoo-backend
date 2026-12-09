@@ -85,7 +85,7 @@ function gearBonus(equipped, opts = {}) {
   for (const [k, e] of Object.entries(equipped || {})) {
     const it = e && GEAR_BY_ID.get(e.id);
     const s = normalizeSlot(k, it);
-    if (SLOTS.includes(s) && !bySlot[s] && it && it.slot === s) bySlot[s] = { item: it, plus: Math.max(0, Number(e.level) || 0), grade: Math.max(1, Math.floor(e.grade || 1)), sockets: Array.isArray(e.sockets) ? e.sockets.slice(0, Runes.MAX_SOCKETS) : [], awakened: !!e.awakened, enchant: e.enchant || null };
+    if (SLOTS.includes(s) && !bySlot[s] && it && it.slot === s) bySlot[s] = { item: it, plus: Math.max(0, Number(e.level) || 0), grade: Math.max(1, Math.floor(e.grade || 1)), sockets: Array.isArray(e.sockets) ? e.sockets.slice(0, Runes.MAX_SOCKETS) : [], awakened: !!e.awakened, enchant: e.enchant || null, runesV2: Array.isArray(e.runesV2) ? e.runesV2.slice(0, 6) : [] };
   }
   const { bonus } = Items.bonusOf(Object.values(bySlot), opts);
   const out = {};

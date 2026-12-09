@@ -123,6 +123,20 @@ router.post("/gear/weapon/refine/decide", ...admin, rateLimit.mmItems, asyncHand
 router.post("/gear/weapon/stars", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.gearWeaponStars));
 router.post("/gear/weapon/assemble", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.gearWeaponAssemble));
 router.post("/gear/use", ...admin, asyncHandler(MeuMundoController.gearUse));
+// runas v2 (09/12/2026): runas-entidade com engaste por afinidade, nível, refino, despertar, dissolver e fundir
+router.get("/gear/runes", ...admin, asyncHandler(MeuMundoController.runesGet));
+router.get("/gear/runes/:id/history", ...admin, asyncHandler(MeuMundoController.runeHistory));
+router.post("/gear/runes/preview", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.runePreview));
+router.post("/gear/runes/socket", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.runeSocket));
+router.post("/gear/runes/unsocket", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.runeUnsocket));
+router.post("/gear/runes/autofill", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.runeAutofill));
+router.post("/gear/runes/level", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.runeLevel));
+router.post("/gear/runes/refine", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.runeRefine));
+router.post("/gear/runes/awaken", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.runeAwaken));
+router.post("/gear/runes/dissolve", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.runeDissolve));
+router.post("/gear/runes/fuse", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.runeFuse));
+router.post("/gear/runes/lock", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.runeLock));
+router.post("/gear/runes/admin-grant", ...ferramenta, rateLimit.mmItems, asyncHandler(MeuMundoController.runeAdminGrant));
 // gacha-v1 (24/11/2026): Convocações (só admin, como o resto do jogo até o Alex abrir)
 router.get("/gacha", ...admin, asyncHandler(MeuMundoController.gachaGet));
 router.post("/gacha/pull", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.gachaPull));

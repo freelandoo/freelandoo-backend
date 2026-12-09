@@ -12,12 +12,13 @@ const B = require("./budget");
 const Runes = require("./runes");
 const Ascend = require("./ascend");
 const Enchant = require("./enchant");
+const RunesV2 = require("./runesV2");
 
 const r4 = (v) => Math.round(v * 10000) / 10000;
 
 /**
  * `pieces` = [{ item, plus, grade, sockets, awakened, enchant }] (item do catálogo, com `slot`, `rarity`, `keys`, `set`;
- * `sockets` = ids das runas engastadas na cópia; `awakened` = cópia desperta, E14; `enchant` = chave secundária encantada, E15).
+ * `sockets` = ids das runas v1 engastadas na cópia; `runesV2` = runas-entidade engastadas (rules/runesV2.js); `awakened` = cópia desperta, E14; `enchant` = chave secundária encantada, E15).
  * `sets` = catálogo de conjuntos; `steps` = { nº de peças: fração da fatia }.
  * Devolve { bonus: { chave: fração }, sources: { chave: { base, plus, grade, set, runes, awaken, enchant } }, sets: { id: nº } }.
  */
@@ -35,6 +36,9 @@ function bonusOf(pieces, { sets = [], steps = {}, noBase = false } = {}) {
     });
     if (it.set) count[it.set] = (count[it.set] || 0) + 1;
     for (const [k, v] of Object.entries(Runes.runeSum(p.sockets))) if (src[k]) src[k].runes += v;
+    // runas v2 (09/12): as runas-entidade da cópia somam na MESMA fatia `runes`; o conjunto delas (na peça) na fatia `set`
+    for (const [k, v] of Object.entries(RunesV2.runeSumV2(p.runesV2))) if (src[k]) src[k].runes += v;
+    for (const [k, v] of Object.entries(RunesV2.setBonusOfPiece(p.runesV2))) if (src[k]) src[k].set += v;
     if (p.awakened) for (const [k, v] of Object.entries(Ascend.awakenValue(it))) if (src[k]) src[k].awaken += v;
     if (p.enchant) for (const [k, v] of Object.entries(Enchant.enchantValue(it, Enchant.effectiveKeys(it, p.enchant)[1] === p.enchant ? p.enchant : null))) if (src[k]) src[k].enchant += v;
   }
@@ -63,7 +67,10 @@ function pieceBonus(item, plus = 0, grade = 1, extra = {}) {
   keys.forEach((k, i) => {
     out[k] = r4((out[k] || 0) + B.piece(k, item.slot, item.rarity, plus, grade, i === 0 ? 1 : B.SECONDARY));
   });
-  for (const [k, v] of Object.entries(Runes.runeSum(extra.sockets))) out[k] = r4((out[k] || 0) + Math.min(v, B.sourceCap(k, "runes")));
+  const runeTotal = Runes.runeSum(extra.sockets);
+  for (const [k, v] of Object.entries(RunesV2.runeSumV2(extra.runesV2))) runeTotal[k] = (runeTotal[k] || 0) + v;
+  for (const [k, v] of Object.entries(runeTotal)) out[k] = r4((out[k] || 0) + Math.min(v, B.sourceCap(k, "runes")));
+  for (const [k, v] of Object.entries(RunesV2.setBonusOfPiece(extra.runesV2))) out[k] = r4((out[k] || 0) + Math.min(v, B.sourceCap(k, "set")));
   if (extra.awakened) for (const [k, v] of Object.entries(Ascend.awakenValue(item))) out[k] = r4((out[k] || 0) + Math.min(v, B.sourceCap(k, "awaken")));
   if (extra.enchant && keys[1] === extra.enchant) for (const [k, v] of Object.entries(Enchant.enchantValue(item, extra.enchant))) out[k] = r4((out[k] || 0) + Math.min(v, B.sourceCap(k, "enchant")));
   return out;

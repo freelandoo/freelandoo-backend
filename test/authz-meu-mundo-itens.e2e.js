@@ -92,6 +92,10 @@ const ROUTES = [
   ["POST", "/gear/ascend"], ["POST", "/gear/awaken"], ["POST", "/gear/enchant"], ["POST", "/gear/enchant/resolve"],
   ["POST", "/gear/exchange"], ["GET", "/gear/collection"], ["POST", "/gear/chest/open"],
   ["POST", "/fight/prep"], ["GET", "/evento/config"], ["POST", "/evento/config"],
+  // runas v2 (09/12): anônimo 401, comum 403 (dono no WHERE: test/meu-mundo-runas.e2e.js)
+  ["GET", "/gear/runes"], ["POST", "/gear/runes/preview"], ["POST", "/gear/runes/socket"], ["POST", "/gear/runes/unsocket"],
+  ["POST", "/gear/runes/autofill"], ["POST", "/gear/runes/level"], ["POST", "/gear/runes/refine"], ["POST", "/gear/runes/awaken"],
+  ["POST", "/gear/runes/dissolve"], ["POST", "/gear/runes/fuse"], ["POST", "/gear/runes/lock"], ["POST", "/gear/runes/admin-grant"],
 ];
 
 (async () => {

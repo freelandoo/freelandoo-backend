@@ -240,10 +240,12 @@ async function equippedFull(c, idUser, clan) {
   const live = await GearStore.loadoutLive(c, idUser);
   const body = await MeuMundoStorage.getBody(c, idUser);
   const out = {};
+  // runas v2 (mig 484): as runas-entidade engastadas nas cópias vestidas entram no bônus (luta e tela)
+  const runesV2 = await require("../storages/MeuMundoRuneStorage").byInstances(c, idUser, Object.values(live).map((x) => x.instance));
   for (const [slot, x] of Object.entries(live)) {
     const it = Gear.GEAR_BY_ID.get(x.item);
     if (!it || (it.clan && it.clan !== clan) || weaponBlocked(it, body, clan)) continue;
-    out[slot] = { id: x.item, level: plusOf(it, x), weaponLevel: x.weaponLevel, grade: x.grade, sockets: x.sockets || [], awakened: !!x.awakened, enchant: (x.affixes && x.affixes.enchant) || null };
+    out[slot] = { id: x.item, level: plusOf(it, x), weaponLevel: x.weaponLevel, grade: x.grade, sockets: x.sockets || [], awakened: !!x.awakened, enchant: (x.affixes && x.affixes.enchant) || null, runesV2: runesV2[x.instance] || [] };
   }
   return out;
 }
@@ -277,7 +279,7 @@ async function bagState(c, idUser, coins, now = Date.now()) {
     // R3: status da classe somados das peças vestidas (número + %); o `bonus` acima é só o que se faz na peça
     classGear: ClassStats.classGearOf(Object.values(full).map((e) => Gear.GEAR_BY_ID.get(e.id))),
     // E7: bônus de cada slot pela régua (plus e grau da cópia vestida), para a tela de equipar
-    pieces: Object.fromEntries(Object.entries(full).map(([slot, e]) => [slot, Items.pieceBonus(Gear.GEAR_BY_ID.get(e.id), e.level || 0, e.grade || 1, { sockets: e.sockets, awakened: e.awakened, enchant: e.enchant })])),
+    pieces: Object.fromEntries(Object.entries(full).map(([slot, e]) => [slot, Items.pieceBonus(Gear.GEAR_BY_ID.get(e.id), e.level || 0, e.grade || 1, { sockets: e.sockets, awakened: e.awakened, enchant: e.enchant, runesV2: e.runesV2 })])),
     // weapon-v1: regra em vigor (o aparelho confere a versão antes de pedir)
     progression: WP.publicRules(),
     instances: all.map((x) => ({

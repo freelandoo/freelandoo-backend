@@ -388,6 +388,26 @@ async function gearWeaponDecide(req, res) {
   return reply(res, await gear().decideWeapon(req.user.id_user, req.body || {}));
 }
 const gearWeaponStars = forgeAction("starWeapon");
+// runas v2 (09/12/2026): runas-entidade (MeuMundoRuneService); as rotas v1 seguem 410
+const runes = () => require("../services/MeuMundoRuneService");
+async function runesGet(req, res) {
+  return reply(res, await runes().get(req.user.id_user));
+}
+async function runeHistory(req, res) {
+  return reply(res, await runes().history(req.user.id_user, req.params.id));
+}
+const runeAction = (m) => async (req, res) => reply(res, await runes()[m](req.user.id_user, req.body || {}));
+const runePreview = runeAction("preview");
+const runeSocket = runeAction("socket");
+const runeUnsocket = runeAction("unsocket");
+const runeAutofill = runeAction("autofill");
+const runeLevel = runeAction("level");
+const runeRefine = runeAction("refine");
+const runeAwaken = runeAction("awaken");
+const runeDissolve = runeAction("dissolve");
+const runeFuse = runeAction("fuse");
+const runeLock = runeAction("lock");
+const runeAdminGrant = runeAction("adminGrant");
 const gearWeaponAssemble = forgeAction("assembleWeapon");
 // E17: loja de troca (dentro da Loja; não depende da Forja)
 async function gearExchange(req, res) {
@@ -624,6 +644,7 @@ module.exports = {
   gearWeaponRefine,
   gearWeaponDecide,
   gearWeaponStars,
+  runesGet, runeHistory, runePreview, runeSocket, runeUnsocket, runeAutofill, runeLevel, runeRefine, runeAwaken, runeDissolve, runeFuse, runeLock, runeAdminGrant,
   gearWeaponAssemble,
   gearUse,
   gearRecycle,
