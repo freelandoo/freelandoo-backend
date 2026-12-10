@@ -157,6 +157,8 @@ router.get("/market/:id", ...admin, asyncHandler(MeuMundoController.marketDetail
 router.post("/market/list", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.marketList));
 router.post("/market/:id/cancel", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.marketCancel));
 router.post("/market/:id/buy", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.marketBuy));
+// Venda de personagens por R$ (10/12/2026): aba "Meus personagens à venda" da plataforma games (só admin, flag)
+router.get("/char-sale/mine", ...admin, asyncHandler(MeuMundoController.charSaleMine));
 // gacha-v1: convites (o convidado registra o cupom na 1ª entrada; quem convidou escolhe o prêmio)
 router.post("/invite/claim", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.inviteClaim));
 router.get("/invite", ...admin, asyncHandler(MeuMundoController.inviteGet));

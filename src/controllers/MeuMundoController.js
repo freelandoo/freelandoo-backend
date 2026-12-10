@@ -388,6 +388,9 @@ const marketDetail = (req, res) => gatedFeature(req, res, "char_market", async (
 const marketList = (req, res) => gatedFeature(req, res, "char_market", async () => reply(res, await market().list(req.user.id_user, req.body || {})));
 const marketCancel = (req, res) => gatedFeature(req, res, "char_market", async () => reply(res, await market().cancel(req.user.id_user, req.params.id, req.body || {})));
 const marketBuy = (req, res) => gatedFeature(req, res, "char_market", async () => reply(res, await market().buy(req.user.id_user, req.params.id, req.body || {})));
+// Venda de personagens por R$ (10/12/2026, V0): aba da plataforma games; flag MM_CHAR_SALE_ENABLED (sem ela, 503)
+const charSale = () => require("../services/MeuMundoCharSaleService");
+const charSaleMine = async (req, res) => reply(res, await charSale().mine(req.user.id_user));
 async function gachaHistory(req, res) {
   return reply(res, await gacha().history(req.user.id_user, req.query || {}));
 }
@@ -622,6 +625,7 @@ async function adminStatus(_req, res) {
 module.exports = {
   resetMyProgress,
   marketBrowse, marketMine, marketDetail, marketList, marketCancel, marketBuy,
+  charSaleMine,
   gachaGet, gachaPull, gachaRecover, gachaHistory, gachaCollection, gachaTickets, characterSummon, characterFragmentsBuy, inviteClaim, inviteGet, inviteReward,
   clanGet,
   clanChoose,
