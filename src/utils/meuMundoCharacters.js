@@ -142,6 +142,53 @@ const SPECIES_IDS                    = Object.freeze(SPECIES.map((s) => s.id))
 
 const speciesById = (id                           )                    => SPECIES.find((s) => s.id === id) ?? null
 
+/** 08/12/2026 (vozes): o sexo de um CORPO (o avatar de agora) — classe pelo nome do corpo, espécie de sexo fixo
+ *  pela ficha; o resto = m. Só apresentação (a voz do personagem). */
+function bodySex(body                           )            {
+  const b = adultBody(body)
+  if (/^(raposa_f|raposa_adulta|vampira|vampira_adulta)$/.test(b)) return "f"
+  return speciesById(b)?.sex === "f" ? "f" : "m"
+}
+
+/** 09/12/2026 (Alex: "jovem e adulto têm a mesma voz"; "de Morkhan a voz é normal"; "distorcer um pouco,
+ *  deixar mais grave, mais agudo alguns personagens para dar uma mudada"): o TOM da voz do personagem por
+ *  corpo, como fator sobre a voz gerada (1 = como saiu; 0,5 = uma oitava abaixo; >1 = mais agudo). A tabela
+ *  é do ADULTO; o jovem do mesmo corpo fica um degrau acima (÷ VOICE_STEP, no máx. VOICE_MAX).
+ *  Demônios, deuses e grandes: graves (Morkhan 0,48 ≈ a amostra aprovada, 139 Hz); pequenos e leves: agudos;
+ *  o resto: normal. Só apresentação (engine/audio/voice.ts toneOf). Ajuste fino = mudar os números. */
+const VOICE_STEP = 0.88
+const VOICE_MAX = 1.12
+const VOICE_ADULT                         = {
+  // demônios e deuses
+  morkhan: 0.48, kragor: 0.5, golem: 0.5, vampiro_brasa: 0.55, vampiro_rochedo: 0.6, varkos: 0.62, maru: 0.66,
+  aurion: 0.78, noctis: 0.82,
+  zephyra: 0.86, aeryn: 0.88, iris: 0.94, vampira_brasa: 0.78, vampira_rochedo: 0.76,
+  // grandes
+  brutamontes: 0.62, raposa_bruxa: 0.66, raposa_bruxa_f: 0.82, ciborgue: 0.8, cavaleiro: 0.84, garras: 0.9,
+  // o resto (classes e humanos): normal, o adulto um degrau abaixo do jovem
+  vampiro_adulto: 0.88, vampira_adulta: 0.9, sergio: 0.88, ekaterina: 0.92,
+  // leves: agudos
+  raposa_adulto: 0.95, raposa_adulta: 0.98, raposa_manopla: 0.92, raposa_manopla_f: 0.96,
+}
+/** O adulto das classes pelo corpo jovem (os corpos de classe não têm sufixo _jovem). */
+const CLAN_YOUNG_OF                         = { raposa: "raposa_adulto", raposa_f: "raposa_adulta", vampiro: "vampiro_adulto", vampira: "vampira_adulta" }
+function adultVoice(a        )         {
+  const v = VOICE_ADULT[a]
+  if (v) return v
+  const d = speciesById(a)
+  // monstros dos Domínios pelo porte: 1,5 m agudo … 4 m no fundo grave
+  if (d?.kind === "monster") return d.adult <= 1.5 ? 1.12 : d.adult <= 2.2 ? 1.0 : d.adult <= 2.5 ? 0.8 : d.adult <= 3.0 ? 0.66 : 0.5
+  return 0.9
+}
+function bodyVoicePitch(body                           )         {
+  const b = body || ""
+  if (!b) return 1
+  const clanAdult = CLAN_YOUNG_OF[b]
+  const a = clanAdult ?? adultBody(b)
+  const v = adultVoice(a)
+  return clanAdult || a !== b ? Math.min(VOICE_MAX, v / VOICE_STEP) : v
+}
+
 /** [classe][sexo][fase] → corpo (espelho de meuMundoClans.js BODY / classes.ts). */
 const CLAN_BODY                                                                      = {
   raposa: { m: { young: "raposa", adult: "raposa_adulto" }, f: { young: "raposa_f", adult: "raposa_adulta" } },
@@ -521,4 +568,4 @@ const LEGACY_SPECIES                                                            
   "vampira-adulta": { species: "vampiro", sex: "f" },
 })
 
-module.exports = { MONSTER_KIT, monsterBodiesOfKit, LINE_SPECIES, LINE_KIT, lineSpeciesOfKit, lineClan, linesOfClan, SPECIES, SPECIES_IDS, speciesById, YOUNG_SUFFIX, YOUNG_SPECIES, adultBody, speciesSex, speciesBody, GROW, birthHeight, speciesHeight, activeDays, trainedDays, CAPSULE, FUSION, FUSION_ATTRS, fusionInherit, fusionSpecies, fusionSeed, fusionPersonality, fusionTemper, MIX_GRADE, mixGrade, mixPercent, mixInherit, mixSpecies, canMix, BIRTH_ATTRS, mixOutlook, mixCount, FRAGMENT_NEED, playableSpecies, fragmentNeed, FRAGMENT_SHOP, fragmentPrice, arrivalGrowth, serialText, LEGACY_SPECIES };
+module.exports = { MONSTER_KIT, monsterBodiesOfKit, LINE_SPECIES, LINE_KIT, lineSpeciesOfKit, lineClan, linesOfClan, SPECIES, SPECIES_IDS, speciesById, bodySex, bodyVoicePitch, YOUNG_SUFFIX, YOUNG_SPECIES, adultBody, speciesSex, speciesBody, GROW, birthHeight, speciesHeight, activeDays, trainedDays, CAPSULE, FUSION, FUSION_ATTRS, fusionInherit, fusionSpecies, fusionSeed, fusionPersonality, fusionTemper, MIX_GRADE, mixGrade, mixPercent, mixInherit, mixSpecies, canMix, BIRTH_ATTRS, mixOutlook, mixCount, FRAGMENT_NEED, playableSpecies, fragmentNeed, FRAGMENT_SHOP, fragmentPrice, arrivalGrowth, serialText, LEGACY_SPECIES };
