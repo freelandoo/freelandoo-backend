@@ -28,19 +28,21 @@ function bonusOf(pieces, { sets = [], steps = {}, noBase = false } = {}) {
   for (const p of pieces) {
     const it = p && p.item;
     if (!it || !it.slot || !Array.isArray(it.keys)) continue;
+    // F5 (durabilidade): peça gasta abaixo de 40 rende menos (0,75…1) em TUDO que é dela; o conjunto de proteção não
+    const f = Number.isFinite(p.cond) ? Math.max(0, Math.min(1, p.cond)) : 1;
     Enchant.effectiveKeys(it, p.enchant).forEach((k, i) => {
       if (!src[k]) return;
       const parts = B.pieceParts(k, it.slot, it.rarity, p.plus || 0, p.grade || 1, i === 0 ? 1 : B.SECONDARY);
       // R3 (2026-11-17): na luta nova o "base" da peça é o status da classe (classStats); fica só o que se faz nela
-      for (const s of B.PIECE_SOURCES) if (!(noBase && s === "base")) src[k][s] += parts[s];
+      for (const s of B.PIECE_SOURCES) if (!(noBase && s === "base")) src[k][s] += parts[s] * f;
     });
     if (it.set) count[it.set] = (count[it.set] || 0) + 1;
-    for (const [k, v] of Object.entries(Runes.runeSum(p.sockets))) if (src[k]) src[k].runes += v;
+    for (const [k, v] of Object.entries(Runes.runeSum(p.sockets))) if (src[k]) src[k].runes += v * f;
     // runas v2 (09/12): as runas-entidade da cópia somam na MESMA fatia `runes`; o conjunto delas (na peça) na fatia `set`
-    for (const [k, v] of Object.entries(RunesV2.runeSumV2(p.runesV2))) if (src[k]) src[k].runes += v;
-    for (const [k, v] of Object.entries(RunesV2.setBonusOfPiece(p.runesV2))) if (src[k]) src[k].set += v;
-    if (p.awakened) for (const [k, v] of Object.entries(Ascend.awakenValue(it))) if (src[k]) src[k].awaken += v;
-    if (p.enchant) for (const [k, v] of Object.entries(Enchant.enchantValue(it, Enchant.effectiveKeys(it, p.enchant)[1] === p.enchant ? p.enchant : null))) if (src[k]) src[k].enchant += v;
+    for (const [k, v] of Object.entries(RunesV2.runeSumV2(p.runesV2))) if (src[k]) src[k].runes += v * f;
+    for (const [k, v] of Object.entries(RunesV2.setBonusOfPiece(p.runesV2))) if (src[k]) src[k].set += v * f;
+    if (p.awakened) for (const [k, v] of Object.entries(Ascend.awakenValue(it))) if (src[k]) src[k].awaken += v * f;
+    if (p.enchant) for (const [k, v] of Object.entries(Enchant.enchantValue(it, Enchant.effectiveKeys(it, p.enchant)[1] === p.enchant ? p.enchant : null))) if (src[k]) src[k].enchant += v * f;
   }
   for (const set of sets) {
     const step = steps[Math.min(4, count[set.id] || 0)] || 0;

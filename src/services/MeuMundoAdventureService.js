@@ -257,6 +257,14 @@ async function settleFight(s, ctx, idUser, fight, verdict) {
       }
     }
   }
+  // F5 (runas v2): afiação/estrutura das peças vestidas gastam pelo USO conferido (nunca por tempo)
+  if (rec && !tutorial && !godLoss && !(verdict.abandoned && practice.activeMs <= 0)) {
+    const wear = await GearService().wearAfterFight(c, idUser, { win: verdict.win, abandoned: !!verdict.abandoned, hits: verdict.hits || 0, hitsTaken: verdict.hitsTaken || 0, steps: verdict.steps || 0, dt: FightSim.DT });
+    if (wear.length) {
+      await c.query(`UPDATE tb_mm_receipt SET result = result || jsonb_build_object('wear', $2::jsonb) WHERE id_receipt = $1`, [rec.id_receipt, JSON.stringify(wear)]);
+      rec.result = { ...(rec.result || {}), wear };
+    }
+  }
   // N4: a vitória conferida derruba o deus solto para TODOS (na mesma transação do recibo)
   if (origin === "god" && rec && verdict.win && !verdict.abandoned && setup.god) {
     rec.god = await require("./MeuMundoGodService").settle(c, idUser, setup.god, fight.id_fight, ctx.now);

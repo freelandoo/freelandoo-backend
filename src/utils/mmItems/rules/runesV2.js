@@ -98,7 +98,14 @@ const SETS = Object.freeze([
   { id: "iris", domain: "orbital", keys: ["acc", "int"], name: "Prisma de Íris", theme: "precisão e mente" },
   { id: "varkos", domain: "vermelha", keys: ["dmg", "def"], name: "Estandarte de Varkos", theme: "guerra" },
 ].map((s) => Object.freeze({ ...s, keys: Object.freeze(s.keys) })));
-const SET_BY_ID = new Map(SETS.map((s) => [s.id, s]));
+/**
+ * F5: conjunto de UTILIDADE, fora dos Domínios (o banner sorteia só em SETS). Não dá número de luta: as runas
+ * dele na MESMA peça cortam o desgaste (rules/durability.js, CONSERVATION_STEPS). Nasce no saque da elite da rua.
+ */
+const CONSERVATION = "conservacao";
+const UTILITY_SETS = Object.freeze([Object.freeze({ id: CONSERVATION, domain: null, keys: Object.freeze([]), name: "Conservação", theme: "peças que duram" })]);
+const ALL_SETS = Object.freeze([...SETS, ...UTILITY_SETS]);
+const SET_BY_ID = new Map(ALL_SETS.map((s) => [s.id, s]));
 const SET_OF_DOMAIN = Object.freeze(Object.fromEntries(SETS.map((s) => [s.domain, s.id])));
 
 const clampInt = (v, lo, hi) => Math.max(lo, Math.min(hi, Math.floor(Number(v) || 0)));
@@ -281,6 +288,8 @@ const DROP = Object.freeze({
   eliteChance: 0.03,
   /** Elite: chance do grau II (o resto é grau I). */
   eliteGradeII: 0.25,
+  /** F5: fração das runas da elite que nascem no conjunto de Conservação. */
+  eliteConservation: 0.5,
   /** Fração das runas de conjunto que nascem numa chave do próprio conjunto. */
   setKeyShare: 0.7,
 });
@@ -288,7 +297,7 @@ const DROP = Object.freeze({
 /** Chave principal pelo conjunto: `R()` em [0,1). */
 function pickKey(setId, R) {
   const set = SET_BY_ID.get(setId);
-  if (set && R() < DROP.setKeyShare) return set.keys[Math.min(1, Math.floor(R() * 2))];
+  if (set && set.keys.length && R() < DROP.setKeyShare) return set.keys[Math.min(1, Math.floor(R() * 2))];
   return COMBAT_KEYS[Math.min(COMBAT_KEYS.length - 1, Math.floor(R() * COMBAT_KEYS.length))];
 }
 
@@ -311,18 +320,20 @@ function fightRuneDrop(fight, R) {
   }
   if (f.origin === "mob" && f.elite) {
     if (!(R() < DROP.eliteChance)) return null;
-    return { key: pickKey(null, R), grade: R() < DROP.eliteGradeII ? 2 : 1, set: null, origin: "loot" };
+    const grade = R() < DROP.eliteGradeII ? 2 : 1;
+    const set = R() < DROP.eliteConservation ? CONSERVATION : null;
+    return { key: pickKey(set, R), grade, set, origin: "loot" };
   }
   return null;
 }
 
 /** Regras públicas (o aparelho desenha casas, custos e conjuntos sem número solto). */
 function publicRules() {
-  return { rulesVersion: RULES_VERSION, design: DESIGN, families: FAMILIES, affinity: AFFINITY, sets: SETS, keys: COMBAT_KEYS, drop: DROP };
+  return { rulesVersion: RULES_VERSION, design: DESIGN, families: FAMILIES, affinity: AFFINITY, sets: ALL_SETS, keys: COMBAT_KEYS, drop: DROP };
 }
 
 module.exports = {
-  RULES_VERSION, COMBAT_KEYS, FAMILIES, FAMILY_OF, AFFINITY, DESIGN, SETS, SET_BY_ID, SET_OF_DOMAIN,
+  RULES_VERSION, COMBAT_KEYS, FAMILIES, FAMILY_OF, AFFINITY, DESIGN, SETS, UTILITY_SETS, ALL_SETS, CONSERVATION, SET_BY_ID, SET_OF_DOMAIN,
   norm, mainValue, runeStats, runeSumV2, setBonusOfPiece, layoutKind, socketsOpen, socketLayout, fits,
   levelCost, refineCost, awakenCost, invested, dissolveValue, fusePreview, secondaryOf, publicRules,
   DROP, pickKey, fightRuneDrop,

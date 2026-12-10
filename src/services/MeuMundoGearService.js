@@ -27,6 +27,8 @@ const WP = require("../utils/mmItems/rules/weaponProgress");
 const Retired = require("../utils/mmItems/catalog/retired");
 const Adv = require("../utils/meuMundoAdventure");
 const GearStore = require("../storages/MeuMundoGearStorage");
+const Dur = require("../utils/mmItems/rules/durability");
+const RV2 = require("../utils/mmItems/rules/runesV2");
 const AdvStore = require("../storages/MeuMundoAdventureStorage");
 const MeuMundoStorage = require("../storages/MeuMundoStorage");
 const { clanOfBody, usesSword, usesHammer, usesBow, usesGun } = require("../utils/meuMundoClans");
@@ -37,6 +39,7 @@ const ERRORS = {
   item: ["Item desconhecido", 404],
   forsale: ["Esse item não está à venda", 409],
   coins: ["Moedas insuficientes", 402],
+  intact: ["Essa peça já está inteira", 409],
   level: ["Nível de aventura insuficiente", 403],
   clan: ["Essa arma é de outra classe", 403],
   owned: ["Você não tem esse item", 409],
@@ -245,7 +248,10 @@ async function equippedFull(c, idUser, clan) {
   for (const [slot, x] of Object.entries(live)) {
     const it = Gear.GEAR_BY_ID.get(x.item);
     if (!it || (it.clan && it.clan !== clan) || weaponBlocked(it, body, clan)) continue;
-    out[slot] = { id: x.item, level: plusOf(it, x), weaponLevel: x.weaponLevel, grade: x.grade, sockets: x.sockets || [], awakened: !!x.awakened, enchant: (x.affixes && x.affixes.enchant) || null, runesV2: runesV2[x.instance] || [] };
+    const runes = runesV2[x.instance] || [];
+    // F5: o fator da peça gasta (0,75…1) e as runas de Conservação dela (cortam a perda da próxima luta)
+    out[slot] = { id: x.item, level: plusOf(it, x), weaponLevel: x.weaponLevel, grade: x.grade, sockets: x.sockets || [], awakened: !!x.awakened, enchant: (x.affixes && x.affixes.enchant) || null, runesV2: runes,
+      instance: x.instance, edge: x.edge, wear: x.wear, cond: Dur.factorOf(it, x), conservation: runes.filter((r) => r && r.set === RV2.CONSERVATION).length };
   }
   return out;
 }
@@ -277,7 +283,7 @@ async function bagState(c, idUser, coins, now = Date.now()) {
   const body = await MeuMundoStorage.getBody(c, idUser);
   return { clan, warrior: swordUser(body, clan), hammer: usesHammer(body), archer: usesBow(body), gunner: usesGun(body), level, coins: Math.floor(coins), owned, equipped, bonus: Gear.gearBonus(full, { noBase: true }),
     // R3: status da classe somados das peças vestidas (número + %); o `bonus` acima é só o que se faz na peça
-    classGear: ClassStats.classGearOf(Object.values(full).map((e) => Gear.GEAR_BY_ID.get(e.id))),
+    classGear: ClassStats.classGearOf(Object.values(full).map((e) => Gear.GEAR_BY_ID.get(e.id)), Object.values(full).map((e) => e.cond)),
     // E7: bônus de cada slot pela régua (plus e grau da cópia vestida), para a tela de equipar
     pieces: Object.fromEntries(Object.entries(full).map(([slot, e]) => [slot, Items.pieceBonus(Gear.GEAR_BY_ID.get(e.id), e.level || 0, e.grade || 1, { sockets: e.sockets, awakened: e.awakened, enchant: e.enchant, runesV2: e.runesV2 })])),
     // weapon-v1: regra em vigor (o aparelho confere a versão antes de pedir)
@@ -288,7 +294,10 @@ async function bagState(c, idUser, coins, now = Date.now()) {
       // E13: runas engastadas e engastes da cópia; `version` confere o pedido de engaste
       sockets: x.sockets || [], socketsMax: Runes.socketsOf(Gear.GEAR_BY_ID.get(x.item), !!x.ascended), version: x.version,
       equippedBy: x.equippedBy, equippedSlot: x.equippedSlot, equippedHere: liveIds.has(x.id),
+      // F5: afiação/estrutura, fator do rendimento, categoria e preço da manutenção
+      durability: Dur.viewOf(Gear.GEAR_BY_ID.get(x.item), x),
     })),
+    durabilityRules: Dur.publicRules(),
     equippedInstances: Object.fromEntries(Object.entries(live).map(([slot, x]) => [slot, x.instance])),
     stacks, forge,
     // E19: eventos ligados agora (a loja de evento só mostra as ofertas deles)
@@ -524,6 +533,47 @@ class MeuMundoGearService {
    * E17: LOJA DE TROCA — `qty` vezes a oferta `offer` (fichas → itens). Pilha cheia recusa inteiro.
    * Mesma chave = o mesmo recibo. A E19 acrescenta a loja de evento (só com o evento ligado).
    */
+  /**
+   * F5: MANUTENÇÃO no Ferreiro da Forja / Arsenal — afiar, ajustar tensão, calibrar, recarga mágica, reparar,
+   * purificar (pela categoria da peça). Volta a 100 por moedas do jogo. `instance` = uma cópia; `all` = toda
+   * peça vestida do personagem vivo que precisa. Nunca mexe em nível, estrelas nem runas.
+   */
+  static async maintain(idUser, body = {}) {
+    const all = body.all === true || body.all === "true";
+    if (!all && !KEY.test(String(body.instance || ""))) return fail("instance");
+    const instance = all ? null : String(body.instance);
+    return withReceipt(idUser, "gear_care", body.key, async (s, ctx) => {
+      const c = ctx.client;
+      const ids = all ? Object.values(await GearStore.loadoutLive(c, idUser)).map((x) => x.instance).sort() : [instance];
+      const jobs = [];
+      for (const id of ids) {
+        const inst = await GearStore.lockInstance(c, idUser, id);
+        if (!inst) {
+          if (all) continue;
+          return fail("instance");
+        }
+        const it = Gear.GEAR_BY_ID.get(inst.item);
+        const cost = Dur.careCost(it, inst);
+        if (cost > 0) jobs.push({ inst, it, cost });
+      }
+      if (!jobs.length) return fail("intact");
+      const total = jobs.reduce((a, j) => a + j.cost, 0);
+      if (ctx.coins < total) return fail("coins");
+      ctx.coins -= total;
+      for (const j of jobs) await GearStore.setDurability(c, idUser, j.inst.id, Dur.MAX, Dur.MAX);
+      return {
+        result: {
+          rulesVersion: Dur.RULES_VERSION,
+          all: all || undefined,
+          instance: instance || undefined,
+          pieces: jobs.map((j) => ({ instance: j.inst.id, item: j.it.id, care: Dur.careOf(j.it), from: { edge: Dur.kindOf(j.it) === "weapon" ? j.inst.edge : null, wear: j.inst.wear }, cost: j.cost })),
+        },
+        deltas: { coins: -total },
+        items: [],
+      };
+    }, (r) => (all ? !!r.all : r.instance === instance));
+  }
+
   static async exchange(idUser, body = {}) {
     const o = Items.EXCHANGE.OFFER_BY_ID.get(String(body.offer || ""));
     if (!o) return fail("offerid");
@@ -789,11 +839,32 @@ MeuMundoGearService.fightGear = async (c, idUser, clan) => {
   // conjunto, runas, despertar e encanto (o "base" pela raridade sai, senão a peça contaria duas vezes)
   return Gear.gearBonus(await equippedFull(c, idUser, clan), { noBase: true });
 };
+/**
+ * F5: desgaste das peças vestidas no FECHAMENTO da luta re-simulada (na transação do recibo).
+ * `verdict` = { win, abandoned, hits, hitsTaken, steps, dt }. Devolve as linhas para o recibo.
+ */
+MeuMundoGearService.wearAfterFight = async (c, idUser, verdict) => {
+  const live = await GearStore.loadoutLive(c, idUser);
+  const ids = Object.values(live).map((x) => x.instance);
+  if (!ids.length) return [];
+  const runes = await require("../storages/MeuMundoRuneStorage").byInstances(c, idUser, ids);
+  const out = [];
+  for (const [slot, x] of Object.entries(live)) {
+    const it = Gear.GEAR_BY_ID.get(x.item);
+    const conservation = (runes[x.instance] || []).filter((r) => r && r.set === RV2.CONSERVATION).length;
+    const loss = Dur.fightLoss(it, verdict, { conservation });
+    if (!loss.edge && !loss.wear) continue;
+    const next = Dur.applyLoss(x, loss);
+    await GearStore.setDurability(c, idUser, x.instance, next.edge, next.wear);
+    out.push({ slot, instance: x.instance, item: x.item, edge: Dur.kindOf(it) === "weapon" ? next.edge : null, wear: next.wear, lost: loss, factor: Dur.factorOf(it, next) });
+  }
+  return out;
+};
 /** R2 (2026-11-17): status da CLASSE das peças vestidas (número + %), somados para a luta. */
 MeuMundoGearService.fightClassGear = async (c, idUser, clan) => {
   await prepare(c, idUser);
-  const worn = Object.values(await equippedFull(c, idUser, clan)).map((x) => Gear.GEAR_BY_ID.get(x.id));
-  return ClassStats.classGearOf(worn);
+  const full = Object.values(await equippedFull(c, idUser, clan));
+  return ClassStats.classGearOf(full.map((x) => Gear.GEAR_BY_ID.get(x.id)), full.map((x) => x.cond));
 };
 /** Aparência só visual, congelada no ticket; não altera a simulação da luta. */
 MeuMundoGearService.fightAppearance = async (c, idUser, clan) => {

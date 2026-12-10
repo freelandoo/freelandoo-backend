@@ -22,6 +22,8 @@ const instOut = (x) => x && ({
   // weapon-v2 (mig 467): XP dentro do nível e a tentativa que espera aceitar/recusar
   weaponXp: x.weapon_xp == null ? 0 : Number(x.weapon_xp), weaponPending: x.weapon_pending || null,
   equippedBy: x.equipped_by || null, equippedSlot: x.equipped_slot || null,
+  // F5 (mig 486): afiação (só arma) e estrutura, 0–100; sem coluna ainda = 100
+  edge: x.edge == null ? 100 : Number(x.edge), wear: x.wear == null ? 100 : Number(x.wear),
 });
 
 class MeuMundoGearStorage {
@@ -239,6 +241,11 @@ class MeuMundoGearStorage {
     return instOut(r.rows[0]);
   }
 
+  /** F5 (mig 486): afiação/estrutura da cópia (0–100). Não sobe `version`: não é escolha da pessoa. */
+  static async setDurability(c, idUser, idInstance, edge, wear) {
+    await c.query(`UPDATE tb_mm_gear_instance SET edge = $3, wear = $4 WHERE id_user = $1 AND id_instance = $2`, [idUser, idInstance, edge, wear]);
+  }
+
   static async setPlus(c, idUser, idInstance, plus) {
     await c.query(`UPDATE tb_mm_gear_instance SET plus = $3, version = version + 1 WHERE id_user = $1 AND id_instance = $2`, [idUser, idInstance, plus]);
   }
@@ -321,11 +328,11 @@ class MeuMundoGearStorage {
   /** { slot: { instance, item, plus } } do personagem vivo. */
   static async loadoutLive(c, idUser) {
     const r = await c.query(
-      `SELECT l.slot, i.id_instance, i.item_id, i.plus, i.grade, i.sockets, i.ascended, i.awakened, i.affixes, i.weapon_level FROM tb_mm_loadout l JOIN tb_mm_gear_instance i ON i.id_instance = l.id_instance
+      `SELECT l.slot, i.id_instance, i.item_id, i.plus, i.grade, i.sockets, i.ascended, i.awakened, i.affixes, i.weapon_level, i.edge, i.wear FROM tb_mm_loadout l JOIN tb_mm_gear_instance i ON i.id_instance = l.id_instance
         WHERE l.id_character = ${LIVE} AND i.id_user = $1`,
       [idUser]
     );
-    return Object.fromEntries(r.rows.map((x) => [x.slot, { instance: x.id_instance, item: x.item_id, plus: x.plus, grade: x.grade, sockets: x.sockets || [], ascended: !!x.ascended, awakened: !!x.awakened, affixes: x.affixes || {}, weaponLevel: x.weapon_level == null ? 1 : Number(x.weapon_level) }]));
+    return Object.fromEntries(r.rows.map((x) => [x.slot, { instance: x.id_instance, item: x.item_id, plus: x.plus, grade: x.grade, sockets: x.sockets || [], ascended: !!x.ascended, awakened: !!x.awakened, affixes: x.affixes || {}, weaponLevel: x.weapon_level == null ? 1 : Number(x.weapon_level), edge: x.edge == null ? 100 : Number(x.edge), wear: x.wear == null ? 100 : Number(x.wear) }]));
   }
 
   /** Põe a instância no slot do personagem; ela sai de qualquer outro slot/personagem da pessoa. */

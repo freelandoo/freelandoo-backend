@@ -388,6 +388,11 @@ async function gearWeaponDecide(req, res) {
   return reply(res, await gear().decideWeapon(req.user.id_user, req.body || {}));
 }
 const gearWeaponStars = forgeAction("starWeapon");
+// F5 (runas v2): manutenção no Ferreiro da Forja OU no Arsenal (trava do prédio pedido)
+async function gearCare(req, res) {
+  const at = (req.body && req.body.at) === "arsenal" ? "arsenal" : "forja";
+  return gated(req, res, at, async () => reply(res, await gear().maintain(req.user.id_user, req.body || {})));
+}
 // runas v2 (09/12/2026): runas-entidade (MeuMundoRuneService); as rotas v1 seguem 410
 const runes = () => require("../services/MeuMundoRuneService");
 async function runesGet(req, res) {
@@ -644,6 +649,7 @@ module.exports = {
   gearWeaponRefine,
   gearWeaponDecide,
   gearWeaponStars,
+  gearCare,
   runesGet, runeHistory, runePreview, runeSocket, runeUnsocket, runeAutofill, runeLevel, runeRefine, runeAwaken, runeDissolve, runeFuse, runeLock, runeAdminGrant,
   gearWeaponAssemble,
   gearUse,

@@ -141,7 +141,11 @@ test("saque: Domínio 7–9 por chance (1ª vitória garante), chefe garantido c
 test("saque: elite da rua raro (grau I–II, sem conjunto); rua comum, Lâminas e derrota não entregam", () => {
   assert.strictEqual(R.fightRuneDrop({ origin: "mob", elite: false }, fixedR([0])), null);
   assert.strictEqual(R.fightRuneDrop({ origin: "mob", elite: true }, fixedR([0.05])), null);
-  const e = R.fightRuneDrop({ origin: "mob", elite: true }, fixedR([0.01, 0.5, 0.2]));
+  // F5: chance, grau (0,2 < 0,25 = II), conjunto (0,7 ≥ 0,5 = sem), chave
+  const e = R.fightRuneDrop({ origin: "mob", elite: true }, fixedR([0.01, 0.2, 0.7, 0.5]));
   assert.deepStrictEqual([e.set, e.origin, e.grade], [null, "loot", 2]);
+  // F5: metade das runas da elite nasce no conjunto de Conservação (chave de luta qualquer: o conjunto não tem chave)
+  const k = R.fightRuneDrop({ origin: "mob", elite: true }, fixedR([0.01, 0.9, 0.1, 0.0]));
+  assert.deepStrictEqual([k.set, k.grade, R.COMBAT_KEYS.includes(k.key)], ["conservacao", 1, true]);
   assert.strictEqual(R.fightRuneDrop({ origin: "laminas" }, fixedR([0])), null);
 });

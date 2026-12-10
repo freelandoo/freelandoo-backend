@@ -93,15 +93,17 @@ function classStatsOf(item) {
  * Soma da classe das peças vestidas, para a luta (`setup.classGear`): { flat: { status: inteiro }, pct: { chave: % } }.
  * `items` = itens do catálogo (com `stats`). Sem peça = {} nos dois lados (a luta nova roda mesmo assim).
  */
-function classGearOf(items) {
+function classGearOf(items, conds = []) {
   const flat = {};
   const pct = {};
-  for (const it of items || []) {
+  (items || []).forEach((it, i) => {
     const st = it && it.stats;
-    if (!st) continue;
-    for (const [k, v] of Object.entries(st.flat)) flat[k] = (flat[k] || 0) + v;
-    for (const [k, v] of Object.entries(st.pct)) pct[k] = r2((pct[k] || 0) + v);
-  }
+    if (!st) return;
+    // F5 (durabilidade): fator da peça gasta (0,75…1); sem fator = 1 (igual a antes)
+    const f = Number.isFinite(conds[i]) ? Math.max(0, Math.min(1, conds[i])) : 1;
+    for (const [k, v] of Object.entries(st.flat)) flat[k] = f === 1 ? (flat[k] || 0) + v : r2((flat[k] || 0) + v * f);
+    for (const [k, v] of Object.entries(st.pct)) pct[k] = r2((pct[k] || 0) + v * f);
+  });
   return { flat, pct };
 }
 
