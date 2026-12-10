@@ -373,7 +373,7 @@ async function gachaPull(req, res) {
 async function gachaRecover(req, res) {
   return reply(res, await gacha().recover(req.user.id_user, req.params.key));
 }
-// 03/12/2026: o Doutor do Laboratório vende Tickets de Faísca por Gold
+// 03/12/2026: o Doutor vendia Tickets de Faísca por Gold; D0 (10/12/2026): saiu (410, sem sorteio pago)
 async function gachaTickets(req, res) {
   return reply(res, await gacha().buyTickets(req.user.id_user, req.body || {}));
 }

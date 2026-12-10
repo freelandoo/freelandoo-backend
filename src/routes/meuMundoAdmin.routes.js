@@ -148,7 +148,7 @@ router.get("/gacha/pull/:key", ...admin, asyncHandler(MeuMundoController.gachaRe
 router.get("/gacha/history", ...admin, asyncHandler(MeuMundoController.gachaHistory));
 // Runas v2 F6: a coleção (progresso por personagem + rota de obtenção gerada do catálogo)
 router.get("/gacha/collection", ...admin, asyncHandler(MeuMundoController.gachaCollection));
-// 03/12/2026: Tickets de Faísca (o giro comprado com Gold), vendidos pelo Doutor do Laboratório
+// 03/12/2026: Tickets de Faísca (o giro comprado com Gold); D0 (10/12/2026): a venda saiu, a rota responde 410
 router.post("/gacha/tickets", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.gachaTickets));
 // Runas v2 F7 (09/12/2026): Mercado de personagens congelados (virtual; Marcos do Mercado)
 router.get("/market", ...admin, asyncHandler(MeuMundoController.marketBrowse));

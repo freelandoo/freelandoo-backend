@@ -3,7 +3,7 @@
 // Decisões do Alex (24/11/2026, `MEU MUNDO 3D/planos/2026-11-24-gachas-fragmentos-proposta.md`):
 //   • três banners — Armas, Proteções e Personagens — que entregam SÓ fragmentos;
 //   • o giro custa 1 FAÍSCA DE ÉTER (só se ganha jogando; nunca sai de Gold/Esmeralda); 10 giros = 10;
-//     03/12: ou 1 TICKET DE FAÍSCA, comprado com Gold com o Doutor (SHOP); a Faísca é gasta primeiro;
+//     (o Ticket de Faísca de 03/12, comprado com Gold, saiu em 10/12 — D0: sem sorteio pago);
 //   • cada prêmio vale 1/10 da peça daquela classe; faixas Comum 73% · Raro 18% · Épico 7% · Topo 2%;
 //   • Raro-ou-melhor garantido a cada 10 giros; Topo garantido no 40º ("mais generoso");
 //   • Personagens: o Topo dá 20 fragmentos — 50% do ALVO escolhido, 50% de outro jogável; errou, o próximo
@@ -22,25 +22,22 @@ const GACHA_VERSION = "gacha-v1";
 /** O item que paga o giro e quanto custa cada um. */
 const CURRENCY = "faisca_eter";
 const COST_PER_PULL = 1;
-// tickets-v1 (03/12/2026, Alex: "faísca na loja para comprar, o doutor do lado da Nívea vende, bem caro, 10 tiros bem
-// caros"): o TICKET DE FAÍSCA é o giro comprado com Gold (1 Gold = R$ 1). Na Fonte vale o mesmo que 1 Faísca; a
-// Faísca (ganha jogando) é gasta primeiro e o Ticket completa. A Faísca segue sem preço.
+// D0 (10/12/2026, Alex): SEM SORTEIO PAGO. O Ticket de Faísca (tickets-v1, 03/12: o giro comprado com Gold no
+// Doutor) saiu: o ECA Digital (Lei 15.211/2025, art. 20) proíbe loot box em jogo que menor pode acessar, e o Gold é
+// dinheiro real. O giro só se paga com a Faísca de Éter, que só sai jogando (drop e recompensa). O item fica no
+// catálogo para recibos antigos; a pilha guardada vira Gold pelo preço pago (MeuMundoGachaService.refundTickets,
+// no `prepare` da mochila).
 const TICKET = "ticket_faisca";
-/** O que paga o giro, na ordem em que é gasto. */
-const PAY_ORDER = Object.freeze([CURRENCY, TICKET]);
-/** A vitrine do Doutor: pacotes em Gold. */
-const SHOP = Object.freeze([
-  Object.freeze({ id: "t1", tickets: 1, gold: 30 }),
-  Object.freeze({ id: "t10", tickets: 10, gold: 280 }),
-]);
-const SHOP_BY_ID = new Map(SHOP.map((p) => [p.id, p]));
-/** Quanto sai de cada pilha para pagar `cost` giros: Faísca primeiro, Ticket depois. null = não dá. */
+/** O que paga o giro, na ordem em que é gasto: só a Faísca. */
+const PAY_ORDER = Object.freeze([CURRENCY]);
+/** A vitrine do Doutor fechou (D0): nenhum pacote se compra com Gold. */
+const SHOP = Object.freeze([]);
+const SHOP_BY_ID = new Map();
+/** Quanto sai da Faísca para pagar `cost` giros. null = não dá. */
 function payPlan(have, cost) {
   const spark = Math.max(0, have[CURRENCY] | 0);
-  const ticket = Math.max(0, have[TICKET] | 0);
-  if (spark + ticket < cost) return null;
-  const fromSpark = Math.min(spark, cost);
-  return { [CURRENCY]: fromSpark, [TICKET]: cost - fromSpark };
+  if (spark < cost) return null;
+  return { [CURRENCY]: cost };
 }
 /** Quantos giros cabem num pedido: 1 ou 10. */
 const BATCH = 10;
@@ -220,7 +217,6 @@ function publicRules() {
   return {
     version: GACHA_VERSION,
     currency: CURRENCY,
-    ticket: TICKET,
     payOrder: PAY_ORDER,
     shop: SHOP,
     energy: energyProfile(),
@@ -265,7 +261,7 @@ function validate(itemById) {
   }
   if (!itemById(CURRENCY)) errs.push(`sem ${CURRENCY}`);
   if (!itemById(TICKET)) errs.push(`sem ${TICKET}`);
-  for (const p of SHOP) if (!(Number.isInteger(p.tickets) && p.tickets > 0 && Number.isInteger(p.gold) && p.gold > 0)) errs.push(`pacote ${p.id}`);
+  if (SHOP.length || PAY_ORDER.some((id) => id !== CURRENCY)) errs.push("giro pago: só a Faísca paga o giro (D0)");
   return errs;
 }
 

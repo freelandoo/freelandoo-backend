@@ -21,12 +21,12 @@ const SPARK = G("faisca_eter", "currency", "Faísca de Éter", "epic", {
   stack: true, sell: 0, use: null, action: null,
   notes: Object.freeze(["Cada Faísca é um giro nas Convocações (Armas, Proteções ou Personagens). Não se compra com Gold nem com Esmeralda."]),
 });
-// tickets-v1 (03/12/2026, Alex): o TICKET DE FAÍSCA é o giro COMPRADO — o Doutor do Laboratório vende por Gold
-// (rules/gacha.js SHOP). Na Fonte vale o mesmo que 1 Faísca; a Faísca continua só jogando.
+// tickets-v1 (03/12/2026): o TICKET DE FAÍSCA era o giro COMPRADO com Gold no Doutor. D0 (10/12/2026, Alex): saiu
+// (sem sorteio pago). Fica no catálogo, sem origem (= aposentado), para recibos antigos; a pilha vira Gold.
 const TICKET = G("ticket_faisca", "currency", "Ticket de Faísca", "epic", {
   stack: true, sell: 0, use: null, action: null,
-  notes: Object.freeze(["Cada Ticket é um giro nas Convocações, na Fonte do Éter. A Faísca de Éter é gasta primeiro; o Ticket, depois."]),
-  source: Object.freeze(["Comprado com Gold com o Doutor, no Laboratório de Criogenia."]),
+  notes: Object.freeze(["Saiu do jogo em 10/12/2026: o giro se paga só com a Faísca de Éter, ganha jogando. Os Tickets guardados voltaram a ser Gold pelo preço pago."]),
+  source: Object.freeze([]),
 });
 // runas v2 (09/12/2026): o PÓ RÚNICO sobe o nível, o refino e o despertar das runas-entidade (rules/runesV2.js).
 // Só se ganha jogando e dissolvendo runa; nunca sai de Gold.
@@ -46,4 +46,4 @@ const ALL = Object.freeze([...ITEMS, SPARK, TICKET, RUNE_POWDER, MARKET_MARK]);
 const DESCRIPTIONS = Object.freeze(Object.fromEntries(TOKENS.map((g) => [`ficha_${g}`,
   g === "hall" ? "Ficha de quem desafia o Hall dos Campeões. Só serve na Loja de troca." : g === "evento" ? "Ficha que toda atividade paga enquanto um evento está ligado. Só serve na loja do evento." : `Ficha de quem joga ${GAME_NAME[g]}: minutos ativos ÷ 2 por partida, mais 1 se venceu.`])));
 
-module.exports = { ITEMS: ALL, DESCRIPTIONS: Object.freeze({ ...DESCRIPTIONS, faisca_eter: "Paga um giro nas Convocações do Meu Mundo. Ganha-se nos Domínios (setores 7 a 10) e na Loja de troca.", marco_mercado: "Moeda do Mercado de personagens do Meu Mundo. Ganha-se só jogando; não se compra com Gold nem vira Gold.", po_runico: "Pó que sobe o nível, o refino e o despertar das runas do Meu Mundo. Ganha-se nos Domínios e dissolvendo runas.", ticket_faisca: "Paga um giro nas Convocações do Meu Mundo, como a Faísca de Éter. Compra-se com Gold com o Doutor, no Laboratório de Criogenia." }) };
+module.exports = { ITEMS: ALL, DESCRIPTIONS: Object.freeze({ ...DESCRIPTIONS, faisca_eter: "Paga um giro nas Convocações do Meu Mundo. Ganha-se nos Domínios (setores 7 a 10) e na Loja de troca.", marco_mercado: "Moeda do Mercado de personagens do Meu Mundo. Ganha-se só jogando; não se compra com Gold nem vira Gold.", po_runico: "Pó que sobe o nível, o refino e o despertar das runas do Meu Mundo. Ganha-se nos Domínios e dissolvendo runas.", ticket_faisca: "Saiu do jogo: o giro das Convocações do Meu Mundo se paga só com a Faísca de Éter, ganha jogando. O Ticket guardado volta a ser Gold pelo preço pago." }) };

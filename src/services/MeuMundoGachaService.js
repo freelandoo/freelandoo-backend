@@ -28,9 +28,8 @@ const ERRORS = {
   times: ["Escolha 1 ou 10 giros", 400],
   target: ["Escolha um alvo válido para essa Convocação", 400],
   spark: ["Faíscas de Éter insuficientes", 402],
-  pack: ["Pacote de tickets desconhecido", 400],
-  polens: ["Gold insuficiente", 402],
-  stack: ["Você já tem o máximo de Tickets de Faísca", 409],
+  // D0 (10/12/2026): o Ticket de Faísca saiu (sem sorteio pago); a rota velha responde 410
+  tickets_gone: ["O Ticket de Faísca saiu do jogo: a Faísca de Éter vem só jogando", 410],
   rules: ["As Convocações mudaram: atualize a página", 410],
   dead: ["Hóspede sem vida", 409],
   notFound: ["Convocação não encontrada", 404],
@@ -61,10 +60,48 @@ async function sparkOf(c, idUser) {
   const r = await c.query(`SELECT qty FROM tb_mm_gear WHERE id_user = $1 AND item_id = $2`, [idUser, Rules.CURRENCY]);
   return r.rows[0] ? r.rows[0].qty : 0;
 }
-/** 03/12: o saldo de Tickets de Faísca (o giro comprado com Gold). */
-async function ticketsOf(c, idUser) {
-  const r = await c.query(`SELECT qty FROM tb_mm_gear WHERE id_user = $1 AND item_id = $2`, [idUser, Rules.TICKET]);
-  return r.rows[0] ? r.rows[0].qty : 0;
+/**
+ * D0 (10/12/2026): os Tickets de Faísca guardados (o giro que se comprava com Gold) voltam a ser Gold pelo preço
+ * pago — a média do que a pessoa pagou por ticket no livro do Gold (`gacha_ticket:<chave>`), até a quantidade que
+ * ela comprou. Ticket sem compra registrada (janela de testes do admin, que não debita) só sai da mochila.
+ * Idempotente: a pilha zera na mesma transação (linha no livro de itens) e o crédito tem ref única por conta.
+ * Chamado no `prepare` da mochila (como as pilhas aposentadas do retired.js) e ao abrir as Convocações.
+ */
+async function refundTickets(c, idUser) {
+  const row = await GearStore.lockItem(c, idUser, Rules.TICKET);
+  const held = row ? row.qty : 0;
+  if (held <= 0) return null;
+  const r = await c.query(
+    `SELECT COALESCE(SUM(-amount), 0)::bigint AS paid, COALESCE(SUM((metadata->>'qty')::int), 0)::bigint AS bought
+       FROM polen_transactions
+      WHERE user_id = $1 AND source = 'meu_mundo_shop' AND source_id LIKE 'gacha_ticket:%' AND amount < 0`,
+    [idUser]
+  );
+  const paid = Number(r.rows[0].paid) || 0;
+  const bought = Number(r.rows[0].bought) || 0;
+  const counted = Math.min(held, bought);
+  const gold = bought > 0 ? Math.floor((counted * paid) / bought) : 0;
+  if ((await GearStore.addStack(c, idUser, Rules.TICKET, -held)) == null) return null;
+  if (gold > 0) {
+    const PolenStorage = require("../storages/PolenStorage");
+    const wallet = await PolenStorage.getOrCreateWallet(c, idUser);
+    await c.query(`SAVEPOINT mm_d0_ticket`);
+    try {
+      await PolenStorage.credit(c, {
+        user_id: idUser, wallet_id: wallet.id, amount: gold, type: "refund",
+        source: "meu_mundo_d0", source_id: `ticket_refund:${idUser}`,
+        metadata: { item: Rules.TICKET, held, counted, paid, bought, rule: "D0" },
+      });
+      await c.query(`RELEASE SAVEPOINT mm_d0_ticket`);
+    } catch (err) {
+      await c.query(`ROLLBACK TO SAVEPOINT mm_d0_ticket`);
+      if (err.code !== "23505") throw err; // já devolvido antes: só tira a pilha
+      log.warn("d0_ticket_refund_repeat", { idUser });
+      return { held, gold: 0 };
+    }
+  }
+  log.info("d0_ticket_refund", { idUser, held, gold });
+  return { held, gold };
 }
 const rarityOf = (id) => Gear.GEAR_BY_ID.get(id)?.rarity || "epic";
 
@@ -73,11 +110,11 @@ class MeuMundoGachaService {
   static async get(idUser) {
     return MeuMundoLifeService.withLife(idUser, async (s, ctx) => {
       const c = ctx.client;
+      await refundTickets(c, idUser); // D0
       const states = await GachaStore.states(c, idUser);
       return {
         rules: Rules.publicRules(),
         spark: await sparkOf(c, idUser),
-        tickets: await ticketsOf(c, idUser),
         states: Rules.BANNERS.map((b) => stateView(b, states[b])),
       };
     });
@@ -102,7 +139,7 @@ class MeuMundoGachaService {
     const out = await GearService().withReceipt(idUser, "gacha_pull", body.key, async (s, ctx) => {
       const c = ctx.client;
       const st = await GachaStore.lockState(c, idUser, banner);
-      // 03/12: Faísca primeiro, Ticket de Faísca depois (rules/gacha.js payPlan); as duas pilhas travadas
+      // D0 (10/12): só a Faísca paga o giro (rules/gacha.js payPlan / PAY_ORDER)
       const have = {};
       for (const id of Rules.PAY_ORDER) have[id] = (await GearStore.lockItem(c, idUser, id))?.qty || 0;
       const plan = Rules.payPlan(have, cost);
@@ -147,46 +184,17 @@ class MeuMundoGachaService {
     if (out && !out.error) {
       log.info("pull", { banner, times, replay: !!out.replay });
       const st = out.receipt?.result?.after;
-      return { ...out, state: stateView(banner, st), spark: await MeuMundoGachaService.sparkNow(idUser), tickets: await ticketsOf(pool, idUser) };
+      return { ...out, state: stateView(banner, st), spark: await MeuMundoGachaService.sparkNow(idUser) };
     }
     return out;
   }
 
   /**
-   * POST /meu-mundo/admin/gacha/tickets { pack: "t1"|"t10", key } — 03/12/2026: o Doutor do Laboratório vende
-   * TICKETS DE FAÍSCA por Gold (Poléns da carteira oficial). Débito do Gold, tickets na mochila e recibo na MESMA
-   * transação; a chave é o recibo (repetir devolve a mesma compra, nunca cobra de novo) e a ref do débito
-   * (`gacha_ticket:<chave>`) bate no índice único de polen_transactions se outra aba tentar a mesma chave.
+   * POST /meu-mundo/admin/gacha/tickets — D0 (10/12/2026): a venda de Tickets de Faísca por Gold (03/12, o Doutor do
+   * Laboratório) FECHOU: sem sorteio pago. A rota fica só para responder 410 a aparelho antigo; nunca cobra.
    */
-  static async buyTickets(idUser, body = {}) {
-    const pack = Rules.SHOP_BY_ID.get(String(body.pack || ""));
-    if (!pack) return fail("pack");
-    if (!KEY.test(String(body.key || ""))) return fail("key");
-    const match = (res) => res.pack === pack.id;
-    const out = await GearService().withReceipt(idUser, "gacha_ticket", body.key, async (s, ctx) => {
-      const c = ctx.client;
-      // cheia a pilha, o excedente se perderia depois de pagar: recusa antes de cobrar
-      const have = (await GearStore.lockItem(c, idUser, Rules.TICKET))?.qty || 0;
-      if (have + pack.tickets > Gear.STACK_MAX) return fail("stack");
-      const err = await MeuMundoLifeService.chargeGold(ctx, idUser, {
-        amount: pack.gold,
-        ref: `gacha_ticket:${body.key}`,
-        what: { item: Rules.TICKET, qty: pack.tickets, pack: pack.id },
-      });
-      if (err) return err.code === "polens" ? fail("polens") : err;
-      const delivered = await GearService().deliver(c, idUser, [{ id: Rules.TICKET, qty: pack.tickets }], ctx);
-      ctx.what = `gacha_ticket:${pack.id}`;
-      return {
-        result: { pack: pack.id, tickets: pack.tickets, gold: pack.gold, item: Rules.TICKET },
-        deltas: { gold: -pack.gold },
-        items: delivered,
-      };
-    }, match);
-    if (out && !out.error) {
-      log.info("tickets", { pack: pack.id, replay: !!out.replay });
-      return { ...out, tickets: await ticketsOf(pool, idUser), spark: await sparkOf(pool, idUser), gold: await MeuMundoLifeService.goldNow(idUser) };
-    }
-    return out;
+  static async buyTickets() {
+    return fail("tickets_gone");
   }
 
   /** GET /meu-mundo/admin/gacha/pull/:key — recuperar um giro (recarregou/caiu a rede). Nunca sorteia. */
@@ -232,4 +240,5 @@ class MeuMundoGachaService {
 MeuMundoGachaService.randomInt = (n) => crypto.randomInt(0, n);
 MeuMundoGachaService.ERRORS = ERRORS;
 
+MeuMundoGachaService.refundTickets = refundTickets;
 module.exports = MeuMundoGachaService;

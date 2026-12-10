@@ -137,6 +137,7 @@ async function prepare(c, idUser) {
   await GearStore.convertForgeV1(c, idUser); // E9 (A2): o que ainda está em forge-v1 vira +round(1,5 × N)
   await GearStore.convertWeapons(c, idUser, WEAPON_ITEMS, WP.MAX_LEVEL); // weapon-v1: +N → nível, grau → estrelas
   await GearStore.convertRetired(c, idUser, RETIRED_STACKS, compensate); // weapon-v1: pilha aposentada → pó/fragmento
+  await require("./MeuMundoGachaService").refundTickets(c, idUser); // D0 (10/12): Ticket de Faísca guardado → Gold pago
   const legacy = await GearStore.legacyLoadout(c, idUser, Object.keys(Gear.LEGACY_SLOTS));
   for (const row of legacy) {
     const to = Gear.normalizeSlot(row.slot, Gear.GEAR_BY_ID.get(row.item_id));

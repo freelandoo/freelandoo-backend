@@ -160,19 +160,39 @@ test("fragmento de personagem: o texto manda despertar no Laboratório só para 
   for (const c of G.CHARACTERS) assert.strictEqual(c.capsule, undefined, c.id);
 });
 
-// ── tickets-v1 (03/12/2026): Ticket de Faísca (comprado com Gold) e o deus que gasta 10% menos energia ──
-test("tickets: a vitrine do Doutor e a ordem de gasto (Faísca primeiro, Ticket depois)", () => {
+// ── D0 (10/12/2026): sem sorteio pago — o Ticket de Faísca (03/12, comprado com Gold) saiu; só a Faísca paga ──
+test("D0: só a Faísca paga o giro; a vitrine do Doutor fechou; o Ticket ficou aposentado", () => {
   assert.strictEqual(byId("ticket_faisca").category, "currency");
-  assert.strictEqual(byId("ticket_faisca").sell, 0);
-  assert.deepStrictEqual(G.PAY_ORDER, ["faisca_eter", "ticket_faisca"]);
-  assert.deepStrictEqual(G.SHOP.map((p) => [p.id, p.tickets, p.gold]), [["t1", 1, 30], ["t10", 10, 280]]);
-  assert.deepStrictEqual(G.payPlan({ faisca_eter: 3, ticket_faisca: 10 }, 10), { faisca_eter: 3, ticket_faisca: 7 });
-  assert.deepStrictEqual(G.payPlan({ faisca_eter: 12, ticket_faisca: 10 }, 10), { faisca_eter: 10, ticket_faisca: 0 });
-  assert.deepStrictEqual(G.payPlan({ ticket_faisca: 1 }, 1), { faisca_eter: 0, ticket_faisca: 1 });
-  assert.strictEqual(G.payPlan({ faisca_eter: 4, ticket_faisca: 5 }, 10), null);
+  assert.strictEqual(byId("ticket_faisca").retired, true);
+  assert.deepStrictEqual(byId("ticket_faisca").source, []);
+  assert.deepStrictEqual(G.PAY_ORDER, ["faisca_eter"]);
+  assert.deepStrictEqual(G.SHOP, []);
+  assert.strictEqual(G.SHOP_BY_ID.size, 0);
+  assert.deepStrictEqual(G.payPlan({ faisca_eter: 10 }, 10), { faisca_eter: 10 });
+  // Ticket guardado não paga mais nada
+  assert.strictEqual(G.payPlan({ faisca_eter: 3, ticket_faisca: 10 }, 10), null);
+  assert.strictEqual(G.payPlan({ ticket_faisca: 1 }, 1), null);
   const pub = G.publicRules();
-  assert.strictEqual(pub.ticket, "ticket_faisca");
-  assert.strictEqual(pub.shop.length, 2);
+  assert.strictEqual(pub.ticket, undefined);
+  assert.deepStrictEqual(pub.shop, []);
+  assert.deepStrictEqual(pub.payOrder, ["faisca_eter"]);
+});
+
+test("D0: nada que se compra com Gold ou Esmeralda é aleatório", () => {
+  const Gear = require("../../src/utils/meuMundoGear");
+  const Exchange = require("../../src/utils/mmItems/catalog/exchange");
+  const Life = require("../../src/utils/meuMundoLife");
+  // Armeiro (Esmeralda): só peça pronta (arma, escudo, proteção, acessório), nunca pilha/moeda/fragmento
+  for (const it of Gear.GEAR_BY_ID.values()) {
+    if (it.price == null) continue;
+    assert.ok(["weapon", "shield", "armor", "accessory"].includes(it.category), `${it.id} à venda é ${it.category}`);
+  }
+  // Mercado da vida (Gold/Esmeralda): só comida/remédio com efeito fixo, nenhuma moeda do giro
+  for (const it of Life.ITEM_BY_ID.values()) assert.ok(!["faisca_eter", "ticket_faisca"].includes(it.id), it.id);
+  // Loja de troca: só fichas de jogo pagam (nunca Gold)
+  for (const o of Exchange.OFFERS) assert.match(o.token, /^ficha_/, o.id);
+  // As moedas do giro não saem de nenhuma vitrine paga
+  assert.strictEqual(byId("faisca_eter").price ?? null, null);
 });
 
 test("deuses gastam 10% menos energia: vida, luta e minijogo; a recuperação não muda", () => {
