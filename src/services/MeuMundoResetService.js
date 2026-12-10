@@ -18,8 +18,9 @@ const MeuMundoStorage = require("../storages/MeuMundoStorage");
 
 const CONFIRM = "ZERAR";
 const SAFE = /^tb_mm_[a-z0-9_]+$/;
-// Tabelas com id_user que NÃO são progresso da conta (hoje nenhuma; reservado para quando houver).
-const KEEP = new Set([]);
+// Tabelas com id_user que NÃO são progresso da conta. Runas v2 F8: a config central de design guarda
+// em id_user QUEM mudou cada versão (auditoria do admin), não progresso — zerar não apaga o histórico.
+const KEEP = new Set(["tb_mm_design_config"]);
 
 function fail(error, code, statusCode = 400) {
   return { error, code, statusCode };
