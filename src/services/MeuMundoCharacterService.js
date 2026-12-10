@@ -93,7 +93,11 @@ function withTemper(soul, temper) {
 /** Maior valor já alcançado em cada atributo (o que a fusão e a herança olham). */
 const peaksOf = (s) => Object.fromEntries(Life.ATTRS.map((k) => [k, Math.max(Number(s[k]) || 0, Number(s.peaks && s.peaks[k]) || 0)]));
 
-/** Genética de nascença (certificado): semente, personalidade, temperamento, atributos e altura (pela espécie: deus 1,40). */
+/**
+ * Genética de nascença (certificado): semente, personalidade, temperamento, atributos, altura (pela espécie: deus 1,40)
+ * e a CLASSE (10/12/2026): sorteada pela semente acima do piso da espécie (deus ≥ S), `origin` "grant" (quem
+ * chega de presente, prêmio, herdeiro, o primeiro) salvo quando `extra.rank` diz outra (convocação, mistura).
+ */
 function geneticsOf(s, extra = {}, species = null) {
   const so = Soul.soulOf(s);
   return {
@@ -102,8 +106,28 @@ function geneticsOf(s, extra = {}, species = null) {
     temper: so.temper,
     attrs: Object.fromEntries(Life.ATTRS.map((k) => [k, r2(s[k])])),
     birthHeight: Chars.birthHeight(species),
+    rank: { id: Chars.birthRank(s.seed, species), origin: "grant" },
     ...extra,
   };
+}
+
+/**
+ * CLASSE do indivíduo (10/12/2026): `genetics.rank.id` gravado; quem é de antes da regra sai da própria semente
+ * (legacyRank: sem piso, deus abaixo de S sobe para S) até ser gravado por ensureRank.
+ */
+function rankOf(row, species) {
+  const g = row && row.genetics;
+  if (g && g.rank && Chars.isCharRank(g.rank.id)) return g.rank.id;
+  return Chars.legacyRank(Number(row && row.seed) || Number(g && g.seed) || 1, species);
+}
+
+/** Grava a classe de quem é de antes (uma vez; `origin: "legacy"`). Linha sem genética (antes do B3) fica pela semente. */
+async function ensureRank(c, row, species, now) {
+  const g = row && row.genetics;
+  if (!g || (g.rank && Chars.isCharRank(g.rank.id))) return;
+  const rank = { id: rankOf(row, species), origin: "legacy", at: iso(now) };
+  await LS.setRank(c, row.id_character, rank);
+  g.rank = rank;
 }
 
 /** Genética de quem nasceu antes do B3 (NULL na coluna): sai da semente, que é determinística. */
@@ -161,6 +185,8 @@ function summary(row, s, k, now) {
     lifeLeftDays: Math.max(0, Math.round(Life.LIFE.DAYS - (s.wearDays || 0))),
     lineage: row.lineage_gen,
     origin: row.origin,
+    // CLASSE (10/12/2026): a classe do indivíduo (E … divine = "Mítica")
+    rank: rankOf(row, speciesOf(row.species, k.clan)),
     summonSeries: row.summon_series == null ? null : Number(row.summon_series),
     petName: so.petName || null,
     temper: so.temper,
@@ -197,7 +223,7 @@ async function claimGrants(c, idUser, now, avoid = null) {
       species: g.species,
       sex: Chars.speciesSex(g.species, g.sex),
       origin,
-      genetics: geneticsOf(n, {}, g.species),
+      genetics: geneticsOf(n, g.source === "summon" ? { rank: { id: Chars.birthRank(n.seed, g.species), origin: "summon" } } : {}, g.species),
       ownerReason: origin === "prize" ? "prize" : origin === "gift" ? "gift" : origin === "lab" ? "market" : "origin",
     });
     await LS.claimGrant(c, g.id_grant, row.id_character);
@@ -294,6 +320,7 @@ class MeuMundoCharacterService {
     for (const row of rows) {
       // morto antigo: só o ativo (tela de morte) aparece
       if (row.status === "dead" && row.id_character !== activeId) continue;
+      await ensureRank(c, row, speciesOf(row.species, k.clan), ctx.now);
       const st = row.id_character === activeId ? ctx.newState || s : rowToState(row);
       list.push(summary(row, st, k, ctx.now));
     }
@@ -385,6 +412,8 @@ class MeuMundoCharacterService {
           active: id === activeId,
           // 03/12/2026: a nota na mistura (selo / velho / longe da morte)
           grade: Chars.mixGrade(ageOfState(st)),
+          // CLASSE (10/12/2026)
+          rank: rankOf(row, species),
         });
       }
       const [A, B] = parents;
@@ -430,8 +459,12 @@ class MeuMundoCharacterService {
         sex: p.sex,
         power: p.power,
         temper: p.temper,
+        rank: p.rank,
         name: (p.st.soul && p.st.soul.petName) || null,
       });
+      // CLASSE (10/12/2026): a maior dos pais, com chance de subir um degrau (selo de qualidade soma); nunca desce
+      const mr = Chars.mixRank(A.rank, B.rank, A.grade === "quality" || B.grade === "quality", seed);
+      const childRank = { id: mr.rank, origin: "mix", base: mr.base, up: mr.up, chance: mr.chance, at: iso(ctx.now) };
       const mix = {
         count: Chars.mixCount(A.count, B.count),
         a: brief(A),
@@ -451,7 +484,7 @@ class MeuMundoCharacterService {
         parentA: A.row.id_character,
         parentB: B.row.id_character,
         origin: "fusion",
-        genetics: geneticsOf(child, { inherited: inherit, mix }, species),
+        genetics: geneticsOf(child, { inherited: inherit, mix, rank: childRank }, species),
       });
       for (const p of parents) {
         await LS.markFused(c, p.row.id_character, row.id_character, ctx.now);
@@ -470,6 +503,8 @@ class MeuMundoCharacterService {
           sex,
           inherited: inherit,
           temper: A.temper || null,
+          // CLASSE (10/12/2026): a revelação no Laboratório (a maior dos pais e se subiu)
+          rank: childRank,
           active: true,
         },
       };
@@ -595,7 +630,8 @@ class MeuMundoCharacterService {
       const series = await LS.assignSummonSeries(c, target.id_character, o.species);
       await LS.insertEvents(c, target.id_character, [{ at: ctx.now, kind: "summoned", data: { series, used: o.need, item: o.item } }]);
       await thawInto(c, ctx, target, before);
-      return { summoned: { id: target.id_character, species: o.species, used: o.need, series } };
+      // CLASSE (10/12/2026): a revelação no Laboratório
+      return { summoned: { id: target.id_character, species: o.species, used: o.need, series, rank: rankOf(target, o.species) } };
     }).then((out) => (out && !out.error ? MeuMundoCharacterService.withList(idUser, out) : out));
   }
 
@@ -660,7 +696,8 @@ class MeuMundoCharacterService {
         stage: s.growth && s.growth.stage === "adult" ? "adult" : "young",
         activeDays: Chars.activeDays(s.growth, t),
         height: characterHeight({ species: row.species, sex: row.sex, clan: k.clan, clanSex: k.sex, growth: s.growth }, t),
-        genetics: row.genetics || legacyGenetics(row),
+        genetics: { ...(row.genetics || legacyGenetics(row)), rank: (row.genetics && row.genetics.rank && Chars.isCharRank(row.genetics.rank.id) && row.genetics.rank) || { id: rankOf(row, species), origin: "legacy" } },
+        rank: rankOf(row, species),
         peaks: Object.fromEntries(Object.entries(peaksOf(s)).map(([x, v]) => [x, Math.round(v)])),
         parents: parentList,
       },
@@ -671,5 +708,7 @@ class MeuMundoCharacterService {
 MeuMundoCharacterService.claimGrants = claimGrants;
 MeuMundoCharacterService.summary = summary;
 MeuMundoCharacterService.geneticsOf = geneticsOf;
+MeuMundoCharacterService.rankOf = rankOf;
+MeuMundoCharacterService.ensureRank = ensureRank;
 
 module.exports = MeuMundoCharacterService;

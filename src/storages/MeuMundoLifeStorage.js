@@ -228,6 +228,14 @@ class MeuMundoLifeStorage {
     );
   }
 
+  /** CLASSE (10/12/2026): grava a classe de quem é de antes, uma vez (genetics.rank; sem migration). */
+  static async setRank(c, idCharacter, rank) {
+    await c.query(
+      `UPDATE tb_mm_character SET genetics = jsonb_set(genetics, '{rank}', $2::jsonb) WHERE id_character = $1 AND genetics IS NOT NULL AND NOT (genetics ? 'rank')`,
+      [idCharacter, JSON.stringify(rank)]
+    );
+  }
+
   static async markThawed(c, idCharacter) {
     await c.query(`UPDATE tb_mm_character SET frozen_at = NULL WHERE id_character = $1`, [idCharacter]);
   }

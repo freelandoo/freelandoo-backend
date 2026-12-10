@@ -8,18 +8,24 @@ const H = L.HOUR;
 const D = 24 * H;
 const T0 = Date.UTC(2026, 11, 10, 10, 0, 0);
 
-test("vigor de nascença: determinístico pela semente, ±15% e cada faixa no seu intervalo", () => {
-  const seen = { common: 0, rare: 0, epic: 0, legendary: 0 };
-  for (let seed = 1; seed <= 4000; seed++) {
+test("vigor de nascença (CLASSE, 10/12/2026): determinístico, na faixa da classe; classe do serviço > gravada > semente", () => {
+  const C = require("../../src/utils/meuMundoCharacters");
+  for (let seed = 1; seed <= 2000; seed++) {
     const a = L.birthVigor(seed);
     assert.deepEqual(a, L.birthVigor(seed));
-    const t = L.LONGEVITY.TIERS.find((x) => x.id === a.tier);
-    assert.ok(a.vigor >= t.lo - 1e-9 && a.vigor <= t.hi + 1e-9, `${seed}: ${a.tier} ${a.vigor}`);
-    seen[a.tier]++;
+    assert.equal(a.rank, C.rollCharRank(seed), "sem classe: a própria semente");
+    const [lo, hi] = C.CHAR_RANK_VIGOR[a.rank];
+    assert.ok(a.vigor >= lo - 1e-9 && a.vigor <= hi + 1e-9, `${seed}: ${a.rank} ${a.vigor}`);
+    assert.equal(L.birthVigor(seed, "divine").rank, "divine");
+    assert.ok(L.birthVigor(seed, "divine").vigor >= 0.14 - 1e-9);
   }
-  // as chances batem (55/28/13/4%) com folga
-  assert.ok(Math.abs(seen.common / 4000 - 0.55) < 0.03, JSON.stringify(seen));
-  assert.ok(seen.legendary > 80 && seen.legendary < 240, JSON.stringify(seen));
+  const s = L.birth(9, T0);
+  s._rank = "SSR";
+  L.simulate(s, T0 + H);
+  assert.equal(L.snapshot(s, T0 + H).longevity.rank, "SSR");
+  delete s._rank;
+  assert.equal(L.snapshot(s, T0 + H).longevity.rank, "SSR", "gravada em growth.lon.rank");
+  assert.ok(L.snapshot(s, T0 + H).longevity.vigor >= 0.11 - 1e-9);
 });
 
 test("base pela espécie (55/65/70/80) e gravada para quando o serviço não disser", () => {

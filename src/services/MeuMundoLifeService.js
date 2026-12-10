@@ -334,6 +334,9 @@ class MeuMundoLifeService {
       s._god = Chars.speciesById(speciesOf(row.species, clan0.clan))?.kind === "god";
       // LONGEVITY (10/12/2026): a base da expectativa pela espécie (linhas contam como a classe)
       s._kind = longevityKind(speciesOf(row.species, clan0.clan));
+      // CLASSE (10/12/2026): a classe do indivíduo dá a faixa do vigor (quem é de antes ganha a sua gravada uma vez)
+      await CharacterService().ensureRank(c, row, speciesOf(row.species, clan0.clan), now);
+      s._rank = CharacterService().rankOf(row, speciesOf(row.species, clan0.clan));
       const sim = Life.simulate(s, now, wallet, pantry, diet);
       events.push(...sim.events);
       if (admin) Life.adminTopUp(s);
@@ -352,6 +355,7 @@ class MeuMundoLifeService {
       const trainerReceipt = await require("./MeuMundoTrainerService").fromLife(c, idUser, row.id_character, [...sim.days, s.dayAcc], now);
       const idCharacter = ctx.newRow ? ctx.newRow.id_character : row.id_character;
       const state = ctx.newState || s;
+      if (ctx.newState && ctx.newRow) ctx.newState._rank = CharacterService().rankOf(ctx.newRow, speciesOf(ctx.newRow.species, clan0.clan));
       // mm3d-72: a alma sente o que aconteceu (afeto, desejos) — eventos da simulação + o que a pessoa fez agora
       const soulRes = Soul.applyEvents(s, events, now);
       events.push(...soulRes.events);
@@ -410,6 +414,8 @@ class MeuMundoLifeService {
           sex: Chars.speciesSex(speciesOf(cur.species, clan0.clan), cur.sex || clan0.sex),
           lineage: cur.lineage_gen || 1,
           origin: cur.origin || "hospede",
+          // CLASSE (10/12/2026): E … divine ("Mítica"); o cliente só desenha
+          rank: CharacterService().rankOf(cur, speciesOf(cur.species, clan0.clan)),
         },
         bornAt: new Date(cur.born_at).toISOString(),
         deathSeen: !!cur.death_seen_at || !!ctx.deathSeen,

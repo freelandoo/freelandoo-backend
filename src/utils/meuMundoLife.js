@@ -942,13 +942,8 @@ const ageStage = (s) => (s.growth && s.growth.old ? "old" : s.growth && s.growth
 //  • Desenvolvimento: um índice só (saúde e saciedade, 0,55–1,0) multiplicado no foco do treino/estudo.
 const LONGEVITY = Object.freeze({
   BASE: Object.freeze({ clan: 55, monster: 65, special: 70, god: 80 }),
-  // faixas do vigor de nascença: chance e intervalo (fração sobre a base)
-  TIERS: Object.freeze([
-    Object.freeze({ id: "common", p: 0.55, lo: -0.15, hi: -0.03 }),
-    Object.freeze({ id: "rare", p: 0.28, lo: -0.03, hi: 0.05 }),
-    Object.freeze({ id: "epic", p: 0.13, lo: 0.05, hi: 0.11 }),
-    Object.freeze({ id: "legendary", p: 0.04, lo: 0.11, hi: 0.15 }),
-  ]),
+  // CLASSE (10/12/2026): as faixas do vigor de nascença saíram daqui — vêm da classe do personagem
+  // (characters/rules.ts CHAR_RANK_VIGOR; E −15…−8% … Mítica +14…+15%).
   // 80% repartidos pelo need do Domínio (80 × need ÷ 119, arredondado a 0,5)
   FRUITS: Object.freeze({ floresta: 3.5, canion: 6, gelo: 8.5, fabrica: 11.5, vulcao: 14, orbital: 17, vermelha: 19.5 }),
   FRUIT_DROP: 0.02, // chance no setor 10 depois do garantido
@@ -957,20 +952,19 @@ const LONGEVITY = Object.freeze({
 });
 const FRUIT_IDS = Object.freeze(Object.keys(LONGEVITY.FRUITS));
 
-/** Vigor de nascença pela semente (determinístico): { tier, vigor } com vigor em fração (−0,15…+0,15). */
-function birthVigor(seed) {
-  const r = rng((Number(seed) || 1) ^ 0x10e6e7);
-  const u = r();
-  const v = r();
-  let acc = 0;
-  for (const t of LONGEVITY.TIERS) {
-    acc += t.p;
-    if (u < acc || t === LONGEVITY.TIERS[LONGEVITY.TIERS.length - 1]) return { tier: t.id, vigor: r4(t.lo + (t.hi - t.lo) * v) };
-  }
-  return null;
-}
-
 const lonOf = (s) => (s.growth && s.growth.lon) || {};
+
+/**
+ * Vigor de nascença pela CLASSE do personagem e pela semente (determinístico): { rank, vigor } com vigor em
+ * fração (−0,15…+0,15). A classe vem do serviço (`s._rank`, de genetics.rank), fica gravada em
+ * `growth.lon.rank`; sem nenhuma das duas, a própria semente sem piso (legacyRank sem espécie).
+ */
+function birthVigor(seed, rank) {
+  const CH = require("./meuMundoCharacters");
+  const r = CH.isCharRank(rank) ? rank : CH.rollCharRank(Number(seed) || 1);
+  return { rank: r, vigor: CH.rankVigor(Number(seed) || 1, r) };
+}
+const rankOfState = (s) => s._rank || lonOf(s).rank || null;
 /** A base da espécie: o serviço põe `s._kind` (clan|monster|special|god) e ela fica gravada em `growth.lon.base`. */
 const lonBase = (s) => (s._kind && LONGEVITY.BASE[s._kind]) || lonOf(s).base || LONGEVITY.BASE.clan;
 const fruitsOf = (s) => lonOf(s).fruits || {};
@@ -984,7 +978,7 @@ const naturalAge = (s) => Math.max(0, ageOf(s) - lossDays(s));
 
 /** Expectativa original (E0) e atual (E), em dias de idade. */
 function expectancy(s) {
-  const { vigor } = birthVigor(s.seed);
+  const { vigor } = birthVigor(s.seed, rankOfState(s));
   const e0 = lonBase(s) * (1 + vigor);
   const e = e0 * (1 + fruitsPct(s) / 100) - lossDays(s);
   return { e0, e };
@@ -1014,12 +1008,13 @@ function lonInit(s) {
   if (!l.fruits || typeof l.fruits !== "object") l.fruits = {};
   if (!Array.isArray(l.hist)) l.hist = [];
   if (s._kind && LONGEVITY.BASE[s._kind]) l.base = LONGEVITY.BASE[s._kind];
+  if (s._rank) l.rank = s._rank;
   if (!(l.lost >= 0)) l.lost = Math.floor(lossDays(s));
 }
 
 /** O bloco `longevity` do snapshot (a tela só desenha). */
 function longevity(s) {
-  const { tier, vigor } = birthVigor(s.seed);
+  const { rank, vigor } = birthVigor(s.seed, rankOfState(s));
   const { e0, e } = expectancy(s);
   const age = naturalAge(s);
   const old = !!(s.growth && s.growth.old);
@@ -1029,7 +1024,8 @@ function longevity(s) {
   return {
     base: lonBase(s),
     vigor: r4(vigor),
-    vigorTier: tier,
+    // CLASSE (10/12/2026): a classe do personagem dá a faixa do vigor (substitui o vigorTier)
+    rank,
     fruitsPct: fruitsPct(s),
     lossDays: r2(lossDays(s)),
     original: r2(e0),
