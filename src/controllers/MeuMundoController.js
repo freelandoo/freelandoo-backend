@@ -380,6 +380,14 @@ async function gachaTickets(req, res) {
 async function gachaCollection(req, res) {
   return reply(res, await gacha().collection(req.user.id_user));
 }
+// Runas v2 F7: Mercado de personagens (parte do Laboratório: char_market, nível do treinador)
+const market = () => require("../services/MeuMundoMarketService");
+const marketBrowse = (req, res) => gatedFeature(req, res, "char_market", async () => reply(res, await market().browse(req.user.id_user, req.query || {})));
+const marketMine = (req, res) => gatedFeature(req, res, "char_market", async () => reply(res, await market().mine(req.user.id_user)));
+const marketDetail = (req, res) => gatedFeature(req, res, "char_market", async () => reply(res, await market().detail(req.user.id_user, req.params.id)));
+const marketList = (req, res) => gatedFeature(req, res, "char_market", async () => reply(res, await market().list(req.user.id_user, req.body || {})));
+const marketCancel = (req, res) => gatedFeature(req, res, "char_market", async () => reply(res, await market().cancel(req.user.id_user, req.params.id, req.body || {})));
+const marketBuy = (req, res) => gatedFeature(req, res, "char_market", async () => reply(res, await market().buy(req.user.id_user, req.params.id, req.body || {})));
 async function gachaHistory(req, res) {
   return reply(res, await gacha().history(req.user.id_user, req.query || {}));
 }
@@ -593,6 +601,7 @@ async function adminStatus(_req, res) {
 }
 
 module.exports = {
+  marketBrowse, marketMine, marketDetail, marketList, marketCancel, marketBuy,
   gachaGet, gachaPull, gachaRecover, gachaHistory, gachaCollection, gachaTickets, characterSummon, characterFragmentsBuy, inviteClaim, inviteGet, inviteReward,
   clanGet,
   clanChoose,

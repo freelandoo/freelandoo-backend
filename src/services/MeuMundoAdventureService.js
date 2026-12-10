@@ -248,20 +248,28 @@ async function settleFight(s, ctx, idUser, fight, verdict) {
       elite: origin === "mob" && RewardService().isElite(setup.level, setup.hero),
     }, GearService().R);
     if (spec) {
-      const born = await require("./MeuMundoRuneService").grant(c, idUser, spec, { fight: fight.id_fight, receipt: rec.id_receipt });
+      const born = await require("./MeuMundoRuneService").grant(c, idUser, spec, { fight: fight.id_fight, receipt: rec.eventId });
       if (born && !born.error) {
         const line = { id: born.id, key: born.key, grade: born.grade, set: born.set ?? null, origin: born.origin };
-        await c.query(`UPDATE tb_mm_receipt SET result = result || jsonb_build_object('rune', $2::jsonb) WHERE id_receipt = $1`, [rec.id_receipt, JSON.stringify(line)]);
+        await c.query(`UPDATE tb_mm_receipt SET result = result || jsonb_build_object('rune', $2::jsonb) WHERE id_receipt = $1`, [rec.eventId, JSON.stringify(line)]);
         rec.result = { ...(rec.result || {}), rune: line };
         rec.rune = born;
       }
+    }
+  }
+  // F7 (runas v2): Marcos do Mercado só jogando — vitória conferida com saque, teto por dia (mesma transação do recibo)
+  if (rec && verdict.win && !verdict.abandoned && lootGiven) {
+    const marks = await require("./MeuMundoMarketService").earnFromFight(c, idUser, { origin, sector: setup.sector, boss: !!setup.boss }, rec.eventId);
+    if (marks > 0) {
+      await c.query(`UPDATE tb_mm_receipt SET result = result || jsonb_build_object('marks', $2::int) WHERE id_receipt = $1`, [rec.eventId, marks]);
+      rec.result = { ...(rec.result || {}), marks };
     }
   }
   // F5 (runas v2): afiação/estrutura das peças vestidas gastam pelo USO conferido (nunca por tempo)
   if (rec && !tutorial && !godLoss && !(verdict.abandoned && practice.activeMs <= 0)) {
     const wear = await GearService().wearAfterFight(c, idUser, { win: verdict.win, abandoned: !!verdict.abandoned, hits: verdict.hits || 0, hitsTaken: verdict.hitsTaken || 0, steps: verdict.steps || 0, dt: FightSim.DT });
     if (wear.length) {
-      await c.query(`UPDATE tb_mm_receipt SET result = result || jsonb_build_object('wear', $2::jsonb) WHERE id_receipt = $1`, [rec.id_receipt, JSON.stringify(wear)]);
+      await c.query(`UPDATE tb_mm_receipt SET result = result || jsonb_build_object('wear', $2::jsonb) WHERE id_receipt = $1`, [rec.eventId, JSON.stringify(wear)]);
       rec.result = { ...(rec.result || {}), wear };
     }
   }

@@ -148,6 +148,13 @@ router.get("/gacha/history", ...admin, asyncHandler(MeuMundoController.gachaHist
 router.get("/gacha/collection", ...admin, asyncHandler(MeuMundoController.gachaCollection));
 // 03/12/2026: Tickets de Faísca (o giro comprado com Gold), vendidos pelo Doutor do Laboratório
 router.post("/gacha/tickets", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.gachaTickets));
+// Runas v2 F7 (09/12/2026): Mercado de personagens congelados (virtual; Marcos do Mercado)
+router.get("/market", ...admin, asyncHandler(MeuMundoController.marketBrowse));
+router.get("/market/mine", ...admin, asyncHandler(MeuMundoController.marketMine));
+router.get("/market/:id", ...admin, asyncHandler(MeuMundoController.marketDetail));
+router.post("/market/list", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.marketList));
+router.post("/market/:id/cancel", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.marketCancel));
+router.post("/market/:id/buy", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.marketBuy));
 // gacha-v1: convites (o convidado registra o cupom na 1ª entrada; quem convidou escolhe o prêmio)
 router.post("/invite/claim", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.inviteClaim));
 router.get("/invite", ...admin, asyncHandler(MeuMundoController.inviteGet));

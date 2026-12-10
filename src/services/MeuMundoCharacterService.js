@@ -27,6 +27,7 @@ const { characterBody, characterHeight, speciesOf } = require("../utils/meuMundo
 /** Require tardio (o serviço da vida usa este para entregar os grants). */
 const LifeService = () => require("./MeuMundoLifeService");
 const PowerService = () => require("./MeuMundoPowerService");
+const MarketService = () => require("./MeuMundoMarketService");
 
 const ERRORS = {
   notFound: ["Personagem não encontrado", 404],
@@ -52,6 +53,8 @@ const ERRORS = {
   fragments: ["Fragmentos insuficientes", 409],
   // 03/12/2026: quem a Nívea levou fica no freezer só para a mistura
   final: ["Ele já morreu: a Nívea o guardou só para a mistura", 409],
+  // F7 (09/12/2026): anunciado no Mercado = travado (cancele o anúncio antes)
+  listed: ["Esse personagem está anunciado no Mercado: cancele o anúncio antes", 409],
 };
 
 /** AGE (03/12/2026): etapa, selo e se já morreu — o que a mistura e a tela leem. */
@@ -325,6 +328,7 @@ class MeuMundoCharacterService {
       if (!target) return fail("notFound");
       if (target.status !== "capsule") return fail("notCapsule");
       if (Life.isFinal(rowToState(target))) return fail("final");
+      if (await MarketService().openListing(c, target.id_character)) return fail("listed");
       const before = Soul.soulOf(s).temper;
       const frozen = await freezeActive(c, s, ctx, "swap");
       if (frozen) return frozen;
@@ -352,6 +356,8 @@ class MeuMundoCharacterService {
       const c = ctx.client;
       const k = await clanOf(c, idUser);
       const activeId = ctx.row.id_character;
+      // F7: anunciado no Mercado não entra na mistura (antes de qualquer outra conferência)
+      for (const id of [a, b]) if (await MarketService().openListing(c, id)) return fail("listed");
       const parents = [];
       for (const id of [a, b]) {
         const row = id === activeId ? ctx.row : await LS.lockCharacter(c, idUser, id);
