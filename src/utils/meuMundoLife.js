@@ -694,6 +694,7 @@ function normalize(s) {
   const g = s.growth;
   if (!(g.from > 0)) g.from = s.bornAt > 0 ? s.bornAt : s.simAt - (g.days || s.wearDays || 0) * 24 * HOUR;
   if (g.stage !== "adult" && !g.base && "days" in g) g.base = Object.fromEntries(GROWN.map((k) => [k, Math.min(GROWTH.LEGACY_BASE, s.peaks ? s.peaks[k] : s[k])]));
+  lonInit(s);
   return s;
 }
 
@@ -926,6 +927,134 @@ function setStageForTest(s, stage, t) {
 
 /** Etapa da vida: young | adult | old. */
 const ageStage = (s) => (s.growth && s.growth.old ? "old" : s.growth && s.growth.stage === "adult" ? "adult" : "young");
+
+// ═══ LONGEVIDADE (10/12/2026, STATUS PREMIUM, regra do Alex) ═══ — cada dia do jogo é um dia real e
+// a vida esperada varia por espécie, vigor de nascença e cuidados. Sem sistema paralelo: sai de AGE.
+//  • Expectativa original E0 (em dias de "idade pela experiência") = base da espécie × vigor de
+//    nascença (pela semente, ±15% em 4 faixas). Fixa: quem é de antes ganha a sua pela semente igual.
+//  • Perda de potencial = o que o wearDays andou além dos dias vividos de verdade (live) —
+//    permanente; sarar não devolve. Quem é de antes começa com perda 0 (live = wearDays).
+//  • Tudo gravado em `growth.lon` = { base, live, lost, fruits, hist } (a coluna growth já é JSON: sem migration).
+//  • Frutos ancestrais (um por Domínio, uma vez por personagem): +pct aditivo sobre E0; somam 80%.
+//  • Expectativa atual E = E0 × (1 + Σfrutos) − perda. Fica velho quando a idade natural (ageOf sem a
+//    perda — a perda já baixou o E, não conta duas vezes) chega a E − 1/DEATH_P; quem já é velho
+//    continua (AGE.OLD vira piso histórico). A morte segue sorteada como antes; LIFE.DAYS é a trava.
+//  • Desenvolvimento: um índice só (saúde e saciedade, 0,55–1,0) multiplicado no foco do treino/estudo.
+const LONGEVITY = Object.freeze({
+  BASE: Object.freeze({ clan: 55, monster: 65, special: 70, god: 80 }),
+  // faixas do vigor de nascença: chance e intervalo (fração sobre a base)
+  TIERS: Object.freeze([
+    Object.freeze({ id: "common", p: 0.55, lo: -0.15, hi: -0.03 }),
+    Object.freeze({ id: "rare", p: 0.28, lo: -0.03, hi: 0.05 }),
+    Object.freeze({ id: "epic", p: 0.13, lo: 0.05, hi: 0.11 }),
+    Object.freeze({ id: "legendary", p: 0.04, lo: 0.11, hi: 0.15 }),
+  ]),
+  // 80% repartidos pelo need do Domínio (80 × need ÷ 119, arredondado a 0,5)
+  FRUITS: Object.freeze({ floresta: 3.5, canion: 6, gelo: 8.5, fabrica: 11.5, vulcao: 14, orbital: 17, vermelha: 19.5 }),
+  DEV_MIN: 0.55,
+  HIST: 180, // dias guardados no histórico do gráfico
+});
+const FRUIT_IDS = Object.freeze(Object.keys(LONGEVITY.FRUITS));
+
+/** Vigor de nascença pela semente (determinístico): { tier, vigor } com vigor em fração (−0,15…+0,15). */
+function birthVigor(seed) {
+  const r = rng((Number(seed) || 1) ^ 0x10e6e7);
+  const u = r();
+  const v = r();
+  let acc = 0;
+  for (const t of LONGEVITY.TIERS) {
+    acc += t.p;
+    if (u < acc || t === LONGEVITY.TIERS[LONGEVITY.TIERS.length - 1]) return { tier: t.id, vigor: r4(t.lo + (t.hi - t.lo) * v) };
+  }
+  return null;
+}
+
+const lonOf = (s) => (s.growth && s.growth.lon) || {};
+/** A base da espécie: o serviço põe `s._kind` (clan|monster|special|god) e ela fica gravada em `growth.lon.base`. */
+const lonBase = (s) => (s._kind && LONGEVITY.BASE[s._kind]) || lonOf(s).base || LONGEVITY.BASE.clan;
+const fruitsOf = (s) => lonOf(s).fruits || {};
+const fruitsPct = (s) => FRUIT_IDS.reduce((a, id) => a + (fruitsOf(s)[id] ? LONGEVITY.FRUITS[id] : 0), 0);
+const lossDays = (s) => {
+  const live = lonOf(s).live;
+  return live >= 0 ? Math.max(0, (Number(s.wearDays) || 0) - live) : 0;
+};
+/** Idade natural (a que anda com os dias e as lutas): ageOf sem a perda de potencial. */
+const naturalAge = (s) => Math.max(0, ageOf(s) - lossDays(s));
+
+/** Expectativa original (E0) e atual (E), em dias de idade. */
+function expectancy(s) {
+  const { vigor } = birthVigor(s.seed);
+  const e0 = lonBase(s) * (1 + vigor);
+  const e = e0 * (1 + fruitsPct(s) / 100) - lossDays(s);
+  return { e0, e };
+}
+
+/**
+ * Idade em que fica velho (perto da morte): E − 1/DEATH_P. Quem é de antes da regra tem a carência
+ * `grace` (a idade natural que tinha ao chegar a regra + 1/DEATH_P): não vira velho de uma vez.
+ */
+const oldAt = (s) => Math.max(expectancy(s).e - 1 / AGE.DEATH_P, Number(lonOf(s).grace) || 0);
+
+/** Desenvolvimento (0,55–1): saúde e saciedade; entra no foco do treino e do estudo. */
+const devOf = (s) =>
+  r2(LONGEVITY.DEV_MIN + (1 - LONGEVITY.DEV_MIN) * clamp(0.6 * (s.health / 100) + 0.4 * Math.min(1, s.satiety / 60), 0, 1));
+
+/** Grava a base da espécie (quando o serviço disse qual é) e o histórico do gráfico. */
+function lonInit(s) {
+  const g = s.growth;
+  if (!g) return;
+  if (!g.lon || typeof g.lon !== "object") g.lon = {};
+  const l = g.lon;
+  // quem é de antes começa sem perda (o que já gastou não conta) e ganha a carência (grace, no simulate)
+  if (!(l.live >= 0)) {
+    l.live = Number(s.wearDays) || 0;
+    l.grace = l.live > 0 ? null : 0;
+  }
+  if (!l.fruits || typeof l.fruits !== "object") l.fruits = {};
+  if (!Array.isArray(l.hist)) l.hist = [];
+  if (s._kind && LONGEVITY.BASE[s._kind]) l.base = LONGEVITY.BASE[s._kind];
+  if (!(l.lost >= 0)) l.lost = Math.floor(lossDays(s));
+}
+
+/** O bloco `longevity` do snapshot (a tela só desenha). */
+function longevity(s) {
+  const { tier, vigor } = birthVigor(s.seed);
+  const { e0, e } = expectancy(s);
+  const age = naturalAge(s);
+  const old = !!(s.growth && s.growth.old);
+  const left = e - age;
+  // a incerteza é a da morte sorteada (DEATH_P/dia depois de velho): nunca o dia
+  const remaining = s.status === "dead" ? [0, 0] : old ? [0, Math.max(2, Math.round(left + 3))] : [Math.max(1, Math.round(left - 4)), Math.max(2, Math.round(left + 4))];
+  return {
+    base: lonBase(s),
+    vigor: r4(vigor),
+    vigorTier: tier,
+    fruitsPct: fruitsPct(s),
+    lossDays: r2(lossDays(s)),
+    original: r2(e0),
+    expected: r2(e),
+    modifier: r4(e / e0 - 1),
+    age: r2(age),
+    oldAt: r2(oldAt(s)),
+    remaining,
+    dev: devOf(s),
+    fruits: Object.fromEntries(FRUIT_IDS.map((id) => [id, fruitsOf(s)[id] || null])),
+    fruitPct: LONGEVITY.FRUITS,
+    history: lonOf(s).hist || [],
+  };
+}
+
+/** Ação: comer o fruto ancestral do Domínio `id` (uma vez por personagem). Quem chama tira o item do inventário. */
+function eatFruit(s, id, t) {
+  normalize(s);
+  if (!LONGEVITY.FRUITS[id]) return fail("fruit");
+  if (s.status !== "alive") return fail("dead");
+  if (fruitsOf(s)[id]) return fail("fruit_eaten");
+  const before = expectancy(s).e;
+  s.growth.lon.fruits = { ...fruitsOf(s), [id]: t };
+  const after = expectancy(s).e;
+  return { ok: true, event: { at: t, kind: "fruit_eaten", data: { fruit: id, pct: LONGEVITY.FRUITS[id], before: r2(before), after: r2(after) } } };
+}
 
 /**
  * Quanto falta para virar adulto (AGE, 03/12/2026): a idade pela experiência sobre AGE.ADULT.
@@ -1170,28 +1299,30 @@ function stepState(s, t, dt, events, out) {
   s.leanKg = clamp(s.leanKg, 38, 95);
 
   // Atributos (0–1000; ver ATTR)
+  // LONGEVITY: o desenvolvimento (saúde e saciedade) entra no foco junto com energia e estresse
   const focus = (s.energy < 20 ? 0.4 : 1) * (s.stress > 70 ? 0.6 : 1);
+  const grow = focus * devOf(s); // o que se desenvolve (atributos); as moedas do trabalho seguem só o foco
   const disc = (0.7 + 0.6 * p.discipline) * lt.discipline;
   const useful = usefulHours(s, kind, dt);
   const at = PLACE_RULES[s.activity.place]?.mul ?? 1;
   // B10: o aparelho/curso escolhido (sem = o de sempre) e o rendimento do nível
   const station = s.activity.station ? parseStation(s.activity.station) : null;
   const sm = stationMul(station);
-  if (kind === "studying") gain(s, "intelligence", ATTR.GAIN_H.studyInt * useful * disc * focus * at * (stim ? 1.15 : 1) * sm, t);
+  if (kind === "studying") gain(s, "intelligence", ATTR.GAIN_H.studyInt * useful * disc * grow * at * (stim ? 1.15 : 1) * sm, t);
   if (kind === "training") {
     const pre = effectOn(s, "preworkout", t) ? 1.15 : 1;
     const creat = effectOn(s, "creatine", t) ? 1.1 : 1;
     const prot = protein === 1.4 ? 1.25 : protein === 1.25 ? 1.15 : 1;
     const sid = station ? station.id : null;
-    if (!sid || sid === "weights") gain(s, "strength", ATTR.GAIN_H.trainStr * useful * disc * focus * prot * pre * creat * (anab ? 2 : 1) * sm, t);
-    if (!sid || sid === "treadmill") gain(s, "speed", ATTR.GAIN_H.trainSpd * useful * disc * focus * pre * sm, t);
+    if (!sid || sid === "weights") gain(s, "strength", ATTR.GAIN_H.trainStr * useful * disc * grow * prot * pre * creat * (anab ? 2 : 1) * sm, t);
+    if (!sid || sid === "treadmill") gain(s, "speed", ATTR.GAIN_H.trainSpd * useful * disc * grow * pre * sm, t);
     if (sid === "bag") {
-      gain(s, "speed", ATTR.GAIN_H.trainSpd * 0.6 * useful * disc * focus * pre, t);
-      gain(s, "accuracy", ATTR.GAIN_H.trainAcc * useful * disc * focus, t);
+      gain(s, "speed", ATTR.GAIN_H.trainSpd * 0.6 * useful * disc * grow * pre, t);
+      gain(s, "accuracy", ATTR.GAIN_H.trainAcc * useful * disc * grow, t);
     }
   }
   if (kind === "working") {
-    gain(s, "intelligence", ATTR.GAIN_H.workInt * dt * focus, t);
+    gain(s, "intelligence", ATTR.GAIN_H.workInt * dt * grow, t);
     const raw = RULES.WORK_COINS_H * dt * (0.6 + s.intelligence / ATTR.MAX) * focus;
     const cap = out.wallet && Number.isFinite(out.wallet.workCap) ? out.wallet.workCap : RULES.WORK_COINS_DAY;
     const coins = Math.max(0, Math.min(raw, cap - s.dayAcc.coins));
@@ -1309,8 +1440,16 @@ function stepState(s, t, dt, events, out) {
     wear += LIFE.WEAR[k] * sev[k];
   }
   s.wearDays += (wear * dt) / 24;
-  // AGE: adulto que passou da idade de velho fica velho (perto da morte)
-  if (s.growth.stage === "adult" && !s.growth.old && ageOf(s) >= AGE.OLD) becomeOld(s, t + dt * HOUR, events);
+  const lon = s.growth.lon;
+  lon.live += dt / 24;
+  // LONGEVITY: cada dia inteiro de potencial perdido vira um evento (gráfico e linha do tempo)
+  const lost = Math.floor(lossDays(s));
+  if (lost > lon.lost) {
+    events.push({ at: t + dt * HOUR, kind: "longevity_loss", data: { days: lost - lon.lost, total: lost, expected: r2(expectancy(s).e) } });
+    lon.lost = lost;
+  }
+  // AGE + LONGEVITY: adulto que chegou à idade de velho (E − 1/DEATH_P) fica velho (perto da morte)
+  if (s.growth.stage === "adult" && !s.growth.old && naturalAge(s) >= oldAt(s)) becomeOld(s, t + dt * HOUR, events);
 
   // Diário do dia
   const acc = s.dayAcc;
@@ -1368,7 +1507,8 @@ function stepState(s, t, dt, events, out) {
 /** Fecha o dia corrente do diário (registro diário com a condição). */
 function closeDay(s) {
   const acc = s.dayAcc;
-  const rec = { ...acc, hours: { ...acc.hours }, condition: dayCondition(acc) };
+  // LONGEVITY: a expectativa no fim do dia (gráfico sem tabela nova)
+  const rec = { ...acc, hours: { ...acc.hours }, condition: dayCondition(acc), exp: r2(expectancy(s).e) };
   return rec;
 }
 
@@ -1426,7 +1566,12 @@ function atBoundary(s, t, events, out) {
     }
   }
   if (day !== s.dayAcc.day) {
-    out.days.push(closeDay(s));
+    const rec = closeDay(s);
+    out.days.push(rec);
+    // LONGEVITY: histórico do gráfico [dia, expectativa, idade natural, perda]
+    const hist = s.growth.lon.hist;
+    hist.push([rec.day, rec.exp, r2(naturalAge(s)), r2(lossDays(s))]);
+    if (hist.length > LONGEVITY.HIST) hist.splice(0, hist.length - LONGEVITY.HIST);
     s.dayAcc = emptyDay(day);
     // O registro das refeições guarda só os últimos dias.
     const keep = localParts(t - 2 * DAY).day;
@@ -1509,6 +1654,8 @@ function pantryMeal(pantry, diet = null) {
 function simulate(s, to, wallet = null, pantry = null, diet = null) {
   normalize(s);
   ageInit(s);
+  // LONGEVITY: a carência de quem é de antes sai da idade já ajustada pelo ageInit
+  if (s.growth && s.growth.lon && s.growth.lon.grace === null) s.growth.lon.grace = r2(naturalAge(s) + 1 / AGE.DEATH_P);
   const events = [];
   // `pantry` ({ itemId: qtd }) é a geladeira: a rotina come dela antes de comprar.
   // `diet` (VS5): a rotina só come e compra o que é da classe (dietOf da espécie).
@@ -1987,6 +2134,7 @@ function snapshot(s, t) {
     ailments: ailments(s, t),
     today: { ...dayCondition(s.dayAcc), day: s.dayAcc.day, hours: Object.fromEntries(Object.entries(s.dayAcc.hours).map(([k, v]) => [k, r2(v)])) },
     pace: pace(s),
+    longevity: longevity(s),
   };
 }
 
@@ -2025,6 +2173,16 @@ module.exports = {
   loseAttr,
   lifeStage,
   AGE,
+  LONGEVITY,
+  FRUIT_IDS,
+  birthVigor,
+  expectancy,
+  naturalAge,
+  lossDays,
+  oldAt,
+  devOf,
+  longevity,
+  eatFruit,
   SPENT,
   ageOf,
   ageStage,

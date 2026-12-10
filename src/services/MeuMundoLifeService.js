@@ -32,6 +32,8 @@ const { characterHeight, speciesOf } = require("../utils/meuMundoSpecies");
 const Chars = require("../utils/meuMundoCharacters");
 const { createLogger } = require("../utils/logger");
 const presence = require("../realtime/meuMundoPresence");
+/** LONGEVITY (10/12/2026): o tipo da espécie para a base da expectativa — linhas (Brasa, Bruxa…) contam como a classe. */
+const longevityKind = (sp) => (Chars.lineClan(sp) ? "clan" : Chars.speciesById(sp)?.kind || "clan");
 
 const log = createLogger("meuMundo.life");
 /** Require tardio: o serviço do poder lê o equipamento, que usa o withLife. */
@@ -330,6 +332,8 @@ class MeuMundoLifeService {
       const diet = Life.dietOf(speciesOf(row.species, clan0.clan));
       // 03/12: deus gasta 10% menos energia em tudo (vida, luta, minijogo) — Life.energySpend
       s._god = Chars.speciesById(speciesOf(row.species, clan0.clan))?.kind === "god";
+      // LONGEVITY (10/12/2026): a base da expectativa pela espécie (linhas contam como a classe)
+      s._kind = longevityKind(speciesOf(row.species, clan0.clan));
       const sim = Life.simulate(s, now, wallet, pantry, diet);
       events.push(...sim.events);
       if (admin) Life.adminTopUp(s);
