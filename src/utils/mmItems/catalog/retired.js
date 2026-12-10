@@ -22,7 +22,9 @@ const Bestiary = require("./bestiary");
 // também: a receita pede só fragmentos. A conversão é a MESMA regra idempotente de cima (sem migration): no
 // `prepare` da mochila a pilha vira o fragmento que a substitui (EXPLICIT abaixo), com linha no livro.
 /** Materiais/fichas que continuam no jogo (nenhum material: tudo por fragmento). */
-const KEEP = new Set([]);
+// runas v2 (09/12/2026): o Pó Rúnico é o ÚNICO material das runas-entidade (rules/runesV2.js), por isso fica;
+// F7: os Marcos do Mercado pagam o mercado de personagens (rules/market.js).
+const KEEP = new Set(["po_runico", "marco_mercado"]);
 const STACK_CATEGORIES = new Set(["material", "currency", "fragment", "recipe", "rune"]);
 
 /** Pilha aposentada? (equipamento, missão e cosmético nunca são convertidos: a cópia continua da pessoa). */

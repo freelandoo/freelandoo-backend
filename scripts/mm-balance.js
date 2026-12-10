@@ -4,6 +4,7 @@
 //   node scripts/mm-balance.js          as 7 seções (A…G) do §6 do plano, em texto
 //   node scripts/mm-balance.js --md     as tabelas do GDD (MEU MUNDO 3D/gdd/economia-e-equipamentos.md)
 //   node scripts/mm-balance.js --json   tudo, em JSON (o teste meuMundoEquidade.test.js usa as funções)
+//   node scripts/mm-balance.js --runas  F8: runas, desgaste e mercado por perfil (iniciante/médio/avançado)
 //   node scripts/mm-balance.js --loot   E3: cada tabela de saque EM USO — esperado e pior caso por vitória,
 //                                       por derrota e por minuto ativo (o nível não muda nada)
 //
@@ -623,7 +624,98 @@ function printLoot(x) {
 }
 module.exports.lootLive = lootLive;
 
+// ── Runas v2 F8: runas, desgaste e mercado por perfil de jogador ───────────────
+// Lê os números que valem AGORA (rules/designConfig.js: padrão do código + versão do admin, se aplicada).
+// Perfis = suposição de ritmo (vitórias por dia e onde luta), escrita aqui para o Alex trocar:
+//   iniciante: só rua; médio: rua + Domínio grau II (setores 7–9); avançado: rua + Domínio grau IV + 1 chefe.
+// O Pó Rúnico só nasce dissolvendo runas (não há outra fonte no jogo): a conta supõe que a pessoa guarda 1 runa
+// em cada `keepOneIn` e dissolve as outras no nível 1.
+const RV = require("../src/utils/mmItems/rules/runesV2");
+const DUR = require("../src/utils/mmItems/rules/durability");
+const MK = require("../src/utils/mmItems/rules/market");
+const DCFG = require("../src/utils/mmItems/rules/designConfig");
+
+const PROFILES = Object.freeze({
+  iniciante: { winsPerDay: 5, street: 5, eliteShare: 0.1, domain: 0, domainId: null, bossPerDay: 0, hits: 14, hitsTaken: 6, seconds: 60 },
+  medio: { winsPerDay: 12, street: 6, eliteShare: 0.15, domain: 6, domainId: "canion", bossPerDay: 0, hits: 16, hitsTaken: 7, seconds: 70 },
+  avancado: { winsPerDay: 25, street: 9, eliteShare: 0.2, domain: 15, domainId: "orbital", bossPerDay: 1, hits: 18, hitsTaken: 5, seconds: 65 },
+});
+const KEEP_ONE_IN = 4;
+
+function runeEconomy(name, p) {
+  const sec = [7, 8, 9].map((s) => RV.DROP.sectorChance[s] || 0);
+  const domainRunes = p.domain * (sec.reduce((a, b) => a + b, 0) / sec.length);
+  const eliteRunes = p.street * p.eliteShare * RV.DROP.eliteChance;
+  const bossRunes = p.bossPerDay;
+  const baseGrade = p.domainId ? RV.DROP.domainGrade[p.domainId] : 1;
+  const runesPerDay = domainRunes + eliteRunes + bossRunes;
+  // grau médio ponderado (elite: I/II; Domínio: grau base; chefe: base+1)
+  const eliteGrade = 1 + RV.DROP.eliteGradeII;
+  const avgGrade = runesPerDay ? (domainRunes * baseGrade + eliteRunes * eliteGrade + bossRunes * Math.min(RV.DESIGN.grades, baseGrade + 1)) / runesPerDay : 1;
+  const dissolved = runesPerDay * (1 - 1 / KEEP_ONE_IN);
+  const dustOf = (g) => RV.dissolveValue({ key: "dmg", grade: g, level: 1 });
+  const dustPerDay = runesPerDay ? dissolved * ((domainRunes * dustOf(baseGrade) + eliteRunes * (dustOf(1) * (1 - RV.DROP.eliteGradeII) + dustOf(2) * RV.DROP.eliteGradeII) + bossRunes * dustOf(Math.min(RV.DESIGN.grades, baseGrade + 1))) / runesPerDay) : 0;
+  const keyGrade = Math.max(1, Math.round(avgGrade));
+  const to30 = RV.levelCost(keyGrade, 1, RV.DESIGN.levelMax).powder;
+  // desgaste: arma e peito da classe B, vitória normal típica do perfil
+  const verdict = { win: true, hits: p.hits, hitsTaken: p.hitsTaken, steps: p.seconds, dt: 1 };
+  const weapon = DUR.fightLoss({ slot: "weapon", rank: "B" }, verdict);
+  const chest = DUR.fightLoss({ slot: "chest", rank: "B" }, verdict);
+  const toFloor = (loss) => (loss > 0 ? Math.ceil((100 - DUR.DESIGN.floor) / loss) : Infinity);
+  const careWeapon = DUR.careCost({ slot: "weapon", rank: "B" }, { edge: Math.max(0, 100 - weapon.edge * p.winsPerDay), wear: Math.max(0, 100 - weapon.wear * p.winsPerDay) });
+  const careChest = DUR.careCost({ slot: "chest", rank: "B" }, { edge: 100, wear: Math.max(0, 100 - chest.wear * p.winsPerDay) });
+  // Marcos: vitória comum, Domínio 7+, chefe; teto por dia
+  const rawMarks = p.street * MK.DESIGN.EARN.WIN + p.domain * MK.DESIGN.EARN.DOMAIN_HIGH + p.bossPerDay * MK.DESIGN.EARN.BOSS;
+  const marks = Math.min(rawMarks, MK.DESIGN.EARN.DAILY_CAP);
+  const daysFor = (tier) => (marks ? r(MK.DESIGN.PRICE_MIN[tier] / marks, 1) : Infinity);
+  return {
+    profile: name,
+    winsPerDay: p.winsPerDay,
+    runes: { perDay: r(runesPerDay, 3), avgGrade: r(avgGrade, 2), perMonth: r(runesPerDay * 30, 1) },
+    powder: { perDay: r(dustPerDay, 1), level30Cost: to30, level30Grade: keyGrade, daysToLevel30: dustPerDay ? r(to30 / dustPerDay, 1) : Infinity },
+    wear: {
+      weaponEdgePerWin: weapon.edge, chestWearPerWin: chest.wear,
+      winsToFloorWeapon: toFloor(weapon.edge), winsToFloorChest: toFloor(chest.wear),
+      daysToFloorWeapon: r(toFloor(weapon.edge) / p.winsPerDay, 1), careCoinsPerDay: careWeapon + careChest,
+    },
+    market: {
+      marksPerDay: marks, cappedAt: rawMarks > marks,
+      daysForCommon: daysFor("common"), daysForSpecial: daysFor("special"), daysForGod: daysFor("god"),
+      // oferta/demanda: quantos personagens no mínimo da faixa comum dá para comprar por mês; a taxa some
+      buysPerMonthCommon: r((marks * 30) / MK.DESIGN.PRICE_MIN.common, 1),
+      feeBurnPerCommonSale: MK.split(MK.DESIGN.PRICE_MIN.common).fee,
+    },
+  };
+}
+
+function runesWearMarket() {
+  const changed = DCFG.view().filter((e) => e.changed).map((e) => e.key);
+  return { configChanged: changed, keepOneIn: KEEP_ONE_IN, profiles: Object.entries(PROFILES).map(([k, p]) => runeEconomy(k, p)) };
+}
+
+function printRunes(x) {
+  console.log("Runas v2 F8 — runas, desgaste e mercado por perfil (números que valem agora).");
+  console.log(x.configChanged.length ? `Config do admin aplicada: ${x.configChanged.join(", ")}` : "Config: padrão do código.");
+  console.log(`Pó Rúnico só vem de dissolver runas: a conta guarda 1 em ${x.keepOneIn} e dissolve as outras no nível 1.`);
+  for (const p of x.profiles) {
+    console.log();
+    console.log(`${p.profile} (${p.winsPerDay} vitórias/dia)`);
+    console.log(`  runas: ${p.runes.perDay}/dia (${p.runes.perMonth}/mês), grau médio ${p.runes.avgGrade}`);
+    console.log(`  pó: ${p.powder.perDay}/dia; nível 30 numa runa grau ${p.powder.level30Grade} custa ${p.powder.level30Cost} → ${p.powder.daysToLevel30} dias`);
+    console.log(`  desgaste (classe B): arma −${p.wear.weaponEdgePerWin}/vitória → piso em ${p.wear.winsToFloorWeapon} vitórias (${p.wear.daysToFloorWeapon} dias); peito −${p.wear.chestWearPerWin}; manutenção ≈ ${p.wear.careCoinsPerDay} moedas/dia`);
+    console.log(`  Marcos: ${p.market.marksPerDay}/dia${p.market.cappedAt ? " (no teto)" : ""}; comum em ${p.market.daysForCommon} d, especial ${p.market.daysForSpecial} d, deus ${p.market.daysForGod} d; ${p.market.buysPerMonthCommon} comuns/mês; taxa ${p.market.feeBurnPerCommonSale} some por venda comum`);
+  }
+}
+module.exports.runesWearMarket = runesWearMarket;
+module.exports.PROFILES = PROFILES;
+
 if (require.main === module) {
+  if (process.argv.includes("--runas")) {
+    const x = runesWearMarket();
+    if (process.argv.includes("--json")) console.log(JSON.stringify(x, null, 2));
+    else printRunes(x);
+    return;
+  }
   if (process.argv.includes("--loot")) {
     const l = lootLive();
     if (process.argv.includes("--json")) console.log(JSON.stringify(l, null, 2));

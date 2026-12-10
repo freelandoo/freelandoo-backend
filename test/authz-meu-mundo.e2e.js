@@ -107,6 +107,9 @@ const FAKE = "00000000-0000-4000-8000-0000000000aa";
       ["post", "/progress/reset"],
       ["post", "/characters/admin-stage"],
       ["get", "/status"],
+      ["get", "/design-config"],
+      ["post", "/design-config"],
+      ["get", "/economia"],
     ];
     for (const [m, p] of TOOLS) {
       const line = src.split("\n").find((l) => l.startsWith(`router.${m}("${p}",`)) || "";

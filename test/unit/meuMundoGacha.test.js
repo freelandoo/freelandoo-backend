@@ -207,3 +207,29 @@ test("deuses gastam 10% menos energia: vida, luta e minijogo; a recuperação n�
   assert.strictEqual(e.special.training, -11);
   assert.strictEqual(e.god.sleeping, e.special.sleeping);
 });
+
+// ── Runas v2 (F3b, 09/12/2026): 4º banner "Runas" — uma runa-entidade por giro ──
+test("runas: faixas 73/18/7/2 pelos graus, alvo = conjunto, garantias iguais às outras", () => {
+  assert.ok(G.BANNERS.includes("runes"));
+  assert.deepStrictEqual(G.validate(byId), []);
+  // ri(1000)=0 → grau I; conjunto ri(7)=2 (maru); ri(10)=0 (<7) → chave do conjunto ri(2)=1 (hp)
+  let r = G.rollOne("runes", null, fresh(), seq([0, 2, 0, 1])).result;
+  assert.deepStrictEqual([r.item, r.qty, r.grade, r.tier, r.set, r.key, r.rank], ["rune", 1, 1, "common", "maru", "hp", "D"]);
+  // ri(10)=9 → qualquer chave: ri(7)=6 → dex
+  r = G.rollOne("runes", null, fresh(), seq([999, 0, 9, 6])).result;
+  assert.deepStrictEqual([r.grade, r.tier, r.key], [5, "top", "dex"]);
+  // Topo com alvo: o conjunto é o alvo (sem sortear conjunto)
+  r = G.rollOne("runes", "kragor", fresh(), seq([999, 0, 0])).result;
+  assert.deepStrictEqual([r.grade, r.set, r.featured, r.key], [5, "kragor", true, "dmg"]);
+  // 10º giro sem Raro+ força grau ≥ III; 40º força o grau V
+  r = G.rollOne("runes", null, { sinceRare: 9, sinceTop: 9, guaranteed: false }, seq([0, 0, 0, 0])).result;
+  assert.ok(r.grade >= 3 && r.pity === "rare");
+  r = G.rollOne("runes", null, { sinceRare: 0, sinceTop: 39, guaranteed: false }, seq([0, 0, 0, 0])).result;
+  assert.ok(r.grade === 5 && r.pity === "top");
+  assert.strictEqual(G.normalizeTarget("runes", "noctis"), "noctis");
+  assert.strictEqual(G.normalizeTarget("runes", "nope"), undefined);
+  assert.strictEqual(G.normalizeTarget("runes", null), null);
+  const pub = G.publicRules().banners.find((b) => b.id === "runes");
+  assert.strictEqual(pub.tradable, false);
+  assert.strictEqual(pub.targets.length, 7);
+});

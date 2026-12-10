@@ -236,6 +236,43 @@ async function settleFight(s, ctx, idUser, fight, verdict) {
       if (pact) rec.pact = pact;
     }
   }
+  // Runas v2 (F3b): Domínio 7–9 / chefe / elite da rua podem entregar uma runa (mesma transação do recibo)
+  if (rec && verdict.win && !verdict.abandoned && lootGiven) {
+    const RV = require("../utils/mmItems/rules/runesV2");
+    const spec = RV.fightRuneDrop({
+      origin,
+      domain: setup.domain,
+      sector: setup.sector,
+      boss: !!setup.boss,
+      first: !!lootFirst,
+      elite: origin === "mob" && RewardService().isElite(setup.level, setup.hero),
+    }, GearService().R);
+    if (spec) {
+      const born = await require("./MeuMundoRuneService").grant(c, idUser, spec, { fight: fight.id_fight, receipt: rec.eventId });
+      if (born && !born.error) {
+        const line = { id: born.id, key: born.key, grade: born.grade, set: born.set ?? null, origin: born.origin };
+        await c.query(`UPDATE tb_mm_receipt SET result = result || jsonb_build_object('rune', $2::jsonb) WHERE id_receipt = $1`, [rec.eventId, JSON.stringify(line)]);
+        rec.result = { ...(rec.result || {}), rune: line };
+        rec.rune = born;
+      }
+    }
+  }
+  // F7 (runas v2): Marcos do Mercado só jogando — vitória conferida com saque, teto por dia (mesma transação do recibo)
+  if (rec && verdict.win && !verdict.abandoned && lootGiven) {
+    const marks = await require("./MeuMundoMarketService").earnFromFight(c, idUser, { origin, sector: setup.sector, boss: !!setup.boss }, rec.eventId);
+    if (marks > 0) {
+      await c.query(`UPDATE tb_mm_receipt SET result = result || jsonb_build_object('marks', $2::int) WHERE id_receipt = $1`, [rec.eventId, marks]);
+      rec.result = { ...(rec.result || {}), marks };
+    }
+  }
+  // F5 (runas v2): afiação/estrutura das peças vestidas gastam pelo USO conferido (nunca por tempo)
+  if (rec && !tutorial && !godLoss && !(verdict.abandoned && practice.activeMs <= 0)) {
+    const wear = await GearService().wearAfterFight(c, idUser, { win: verdict.win, abandoned: !!verdict.abandoned, hits: verdict.hits || 0, hitsTaken: verdict.hitsTaken || 0, steps: verdict.steps || 0, dt: FightSim.DT });
+    if (wear.length) {
+      await c.query(`UPDATE tb_mm_receipt SET result = result || jsonb_build_object('wear', $2::jsonb) WHERE id_receipt = $1`, [rec.eventId, JSON.stringify(wear)]);
+      rec.result = { ...(rec.result || {}), wear };
+    }
+  }
   // N4: a vitória conferida derruba o deus solto para TODOS (na mesma transação do recibo)
   if (origin === "god" && rec && verdict.win && !verdict.abandoned && setup.god) {
     rec.god = await require("./MeuMundoGodService").settle(c, idUser, setup.god, fight.id_fight, ctx.now);

@@ -31,6 +31,8 @@ const server = app.listen(PORT, () => {
   require("./src/services/MeuMundoNectarService").startSweeper();
   // lore v2 N4: estátua cheia → o deus solto (relê a cada 30 s, avisa por socket, leva às salas)
   require("./src/services/MeuMundoGodService").start();
+  // Runas v2 F8: aplica a versão da config central de design e confere a cada minuto.
+  require("./src/services/MeuMundoDesignConfigService").start();
 
   // F4.S1 — worker de mídia (fork): todo ffmpeg/sharp pesado roda fora deste
   // processo, com fila (concorrência 1) + status em media_jobs. Se o worker

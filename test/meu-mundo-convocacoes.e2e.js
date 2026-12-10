@@ -32,7 +32,7 @@ async function bootstrap(pool) {
   for (const file of fs.readdirSync(dir).filter((f) => /^\d{3}_meu_mundo/.test(f) && Number(f.slice(0, 3)) >= 291 && !/^(303|312)_/.test(f)).sort()) {
     const sql = fs.readFileSync(path.join(dir, file), "utf8");
     await pool.query(sql);
-    if (file.startsWith("469_")) await pool.query(sql); // idempotente
+    if (file.startsWith("469_") || file.startsWith("485_") || file.startsWith("487_")) await pool.query(sql); // idempotente
   }
 }
 
@@ -192,6 +192,34 @@ async function main() {
     check("Usar fragmentos: Noctis desperta e sai andando (sobram 10)", !used.error && used.characters.list[0].species === "noctis" && used.characters.list[0].status === "alive" && (await qty(me, "frag_deus_noctis")) === 10, JSON.stringify(used).slice(0, 200));
     const rep = await Chars.summon(me, { species: "noctis", key: ck });
     check("Usar fragmentos: reenvio da mesma chave não gasta de novo", !rep.error && rep.repeat === true && (await qty(me, "frag_deus_noctis")) === 10);
+    // ── F6: origem 'summon', série da espécie, certidão e coleção ──
+    const nRow = (await pool.query(`SELECT * FROM tb_mm_character WHERE id_character=$1`, [used.summoned.id])).rows[0];
+    check("F6: convocado nasce com origem summon e série 1 da espécie", nRow.origin === "summon" && Number(nRow.summon_series) === 1 && used.summoned.series === 1, `${nRow.origin}/${nRow.summon_series}`);
+    const ev = (await pool.query(`SELECT data FROM tb_mm_character_event WHERE id_character=$1 AND kind='summoned'`, [used.summoned.id])).rows;
+    check("F6: evento 'summoned' com série e fragmentos gastos", ev.length === 1 && ev[0].data.series === 1 && ev[0].data.used === 250);
+    const cert = await Chars.certificate(nRow.cert_code);
+    check("F6: certidão mostra origem summon + série", cert.certificate.origin === "summon" && cert.certificate.summonSeries === 1);
+    check("F6: a lista do jogador traz a série", used.characters.list.find((x) => x.id === used.summoned.id)?.summonSeries === 1);
+    // reenvio de chave antiga (fonte 'prize', antes da mig 487) conta como repetição
+    const oldKey = crypto.randomBytes(8).toString("hex");
+    await pool.query(`INSERT INTO tb_mm_character_grant (id_user, species, sex, source, ref, claimed_at) VALUES ($1,'noctis','m','prize',$2,NOW())`, [me, `summon:${oldKey}`]);
+    await pool.query(`UPDATE tb_mm_gear SET qty = 300 WHERE id_user=$1 AND item_id='frag_deus_noctis'`, [me]);
+    const oldRep = await Chars.summon(me, { species: "noctis", key: oldKey });
+    check("F6: chave de despertar antiga (prize) não gasta de novo", oldRep.repeat === true && (await qty(me, "frag_deus_noctis")) === 300);
+    // o outro jogador desperta Noctis também → série 2 (a série é da espécie, não da pessoa)
+    await pool.query(`INSERT INTO tb_mm_gear (id_user,item_id,qty) VALUES ($1,'frag_deus_noctis',250) ON CONFLICT (id_user,item_id) DO UPDATE SET qty=250`, [other]);
+    const o2 = await Chars.summon(other, { species: "noctis", key: crypto.randomBytes(8).toString("hex") });
+    check("F6: série é por espécie entre todos (outro jogador = nº 2)", !o2.error && o2.summoned.series === 2, JSON.stringify(o2).slice(0, 160));
+    await pool.query(`UPDATE tb_mm_gear SET qty = 10 WHERE id_user=$1 AND item_id='frag_deus_noctis'`, [me]);
+    await pool.query(`INSERT INTO tb_mm_gear (id_user,item_id,qty) VALUES ($1,'frag_deus_iris',143) ON CONFLICT (id_user,item_id) DO UPDATE SET qty=143`, [me]);
+    const col = await Gacha.collection(me);
+    const iris = col.items.find((x) => x.species === "iris");
+    const noc = col.items.find((x) => x.species === "noctis");
+    check("F6: coleção — Íris 143/250, faltam 107", iris.have === 143 && iris.need === 250 && iris.left === 107 && !iris.ready);
+    check("F6: coleção conta o Noctis que a pessoa tem", noc.owned === 1 && noc.have === 10);
+    check("F6: rota da Íris = setor 10 da Orbital + banner + loja", iris.routes.some((r) => r.kind === "loot" && r.table === "domain:orbital:10") && iris.routes.some((r) => r.kind === "gacha") && iris.routes.some((r) => r.kind === "shop"));
+    const colOther = await Gacha.collection(other);
+    check("F6: coleção é só da própria pessoa", colOther.items.find((x) => x.species === "iris").have === 0);
     check("Usar fragmentos sem ter os 250 recusa", (await Chars.summon(me, { species: "noctis", key: crypto.randomBytes(8).toString("hex") })).code === "fragments");
     // a Cápsula que alguém já tinha volta a ser os 100 fragmentos gastos nela (mochila: prepare)
     await pool.query(`INSERT INTO tb_mm_gear (id_user,item_id,qty) VALUES ($1,'embriao_golem',2) ON CONFLICT (id_user,item_id) DO UPDATE SET qty=2`, [me]);
@@ -208,7 +236,7 @@ async function main() {
     check("outra pessoa não recupera o meu giro", (await Gacha.recover(other, k1)).statusCode === 404);
     check("cursor inválido recusa", (await Gacha.history(me, { before: "ontem" })).code === "cursor");
     const view = await Gacha.get(me);
-    check("GET: regras publicadas + saldo + 3 contadores", view.rules.version === Rules.GACHA_VERSION && view.spark === 0 && view.states.length === 3);
+    check("GET: regras publicadas + saldo + 4 contadores (com Runas)", view.rules.version === Rules.GACHA_VERSION && view.spark === 0 && view.states.length === 4);
     check("GET: faltam N giros para cada garantia", view.states.every((s) => s.toTop >= 1 && s.toTop <= 40 && s.toRare >= 1 && s.toRare <= 10));
 
     // ══ CONVITES (mig 470) ══
@@ -334,6 +362,27 @@ async function main() {
     await setGold(buyer, 1000);
     await pool.query(`UPDATE tb_mm_gear SET qty = 9995 WHERE id_user=$1 AND item_id='ticket_faisca'`, [buyer]);
     check("tickets: pilha cheia recusa ANTES de cobrar", (await Gacha.buyTickets(buyer, { pack: "t10", key: key() })).code === "stack" && (await gold(buyer)) === 1000);
+
+    // ── Runas v2 (F3b): 4º banner entrega runas-entidade (tb_mm_rune, origem gacha), não fragmento ──
+    const rk = key();
+    await pool.query(`INSERT INTO tb_user VALUES ($1, 'runas', 'runas@mm.test')`, [rk]);
+    await Life.peek(rk);
+    await setSpark(rk, 20);
+    Gacha.randomInt = (n) => (n === 1000 ? 999 : 0);
+    const rkey = key();
+    const rp = await Gacha.pull(rk, { banner: "runes", times: 10, target: "kragor", key: rkey });
+    const runeRows = (await pool.query(`SELECT * FROM tb_mm_rune WHERE id_user=$1 ORDER BY created_at, id_rune`, [rk])).rows;
+    check("runas: 10 giros = 10 runas nascidas (origem gacha) e 10 Faíscas gastas", !rp.error && runeRows.length === 10 && runeRows.every((r) => r.origin === "gacha") && (await qty(rk, "faisca_eter")) === 10, JSON.stringify(rp.error ? rp : rp.receipt?.result?.results?.[0]));
+    check("runas: grau V com alvo cai no conjunto do alvo", runeRows.every((r) => Number(r.grade) === 5 && r.set_id === "kragor"));
+    const ids = new Set(runeRows.map((r) => r.id_rune));
+    check("runas: o recibo aponta o id de cada runa e não há fragmento na mochila", rp.receipt.result.results.every((x) => ids.has(x.rune)) && rp.receipt.items.every((l) => l.id === "faisca_eter"));
+    const evs = Number((await pool.query(`SELECT COUNT(*) FROM tb_mm_rune_event WHERE id_user=$1 AND kind='born'`, [rk])).rows[0].count);
+    check("runas: cada nascimento no histórico da runa", evs === 10);
+    check("runas: estado do banner gravado (CHECK aceita runes)", (await state(rk, "runes"))?.pulls === 10);
+    const rAgain = await Gacha.pull(rk, { banner: "runes", times: 10, target: "kragor", key: rkey });
+    const after = Number((await pool.query(`SELECT COUNT(*) FROM tb_mm_rune WHERE id_user=$1`, [rk])).rows[0].count);
+    check("runas: replay da chave não cria runa nem cobra de novo", !!rAgain.replay && after === 10 && (await qty(rk, "faisca_eter")) === 10);
+    Gacha.randomInt = realRandom;
 
     console.log(`\n${checks} verificações OK`);
   } finally {

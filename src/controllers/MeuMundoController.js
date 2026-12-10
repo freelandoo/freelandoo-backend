@@ -13,7 +13,7 @@ function reply(res, out) {
   res.set("Cache-Control", "no-store");
   // F6: prédio fechado manda o nível que abre (o cliente desenha o cadeado com ele)
   // D1: Domínio fechado diz também se falta o nível ("trainer") ou a travessia ("crossing", de onde)
-  if (out && out.error) return res.status(out.statusCode || 400).json({ error: out.error, code: out.code, ...(out.level ? { level: out.level } : {}), ...(out.need ? { need: out.need } : {}), ...(out.from ? { from: out.from } : {}) });
+  if (out && out.error) return res.status(out.statusCode || 400).json({ error: out.error, code: out.code, ...(out.level ? { level: out.level } : {}), ...(out.need ? { need: out.need } : {}), ...(out.from ? { from: out.from } : {}), ...(Array.isArray(out.errors) ? { errors: out.errors } : {}), ...(Array.isArray(out.keys) ? { keys: out.keys } : {}), ...(Number.isInteger(out.version) ? { version: out.version } : {}) });
   return res.json(out);
 }
 
@@ -377,6 +377,17 @@ async function gachaRecover(req, res) {
 async function gachaTickets(req, res) {
   return reply(res, await gacha().buyTickets(req.user.id_user, req.body || {}));
 }
+async function gachaCollection(req, res) {
+  return reply(res, await gacha().collection(req.user.id_user));
+}
+// Runas v2 F7: Mercado de personagens (parte do Laboratório: char_market, nível do treinador)
+const market = () => require("../services/MeuMundoMarketService");
+const marketBrowse = (req, res) => gatedFeature(req, res, "char_market", async () => reply(res, await market().browse(req.user.id_user, req.query || {})));
+const marketMine = (req, res) => gatedFeature(req, res, "char_market", async () => reply(res, await market().mine(req.user.id_user)));
+const marketDetail = (req, res) => gatedFeature(req, res, "char_market", async () => reply(res, await market().detail(req.user.id_user, req.params.id)));
+const marketList = (req, res) => gatedFeature(req, res, "char_market", async () => reply(res, await market().list(req.user.id_user, req.body || {})));
+const marketCancel = (req, res) => gatedFeature(req, res, "char_market", async () => reply(res, await market().cancel(req.user.id_user, req.params.id, req.body || {})));
+const marketBuy = (req, res) => gatedFeature(req, res, "char_market", async () => reply(res, await market().buy(req.user.id_user, req.params.id, req.body || {})));
 async function gachaHistory(req, res) {
   return reply(res, await gacha().history(req.user.id_user, req.query || {}));
 }
@@ -388,6 +399,31 @@ async function gearWeaponDecide(req, res) {
   return reply(res, await gear().decideWeapon(req.user.id_user, req.body || {}));
 }
 const gearWeaponStars = forgeAction("starWeapon");
+// F5 (runas v2): manutenção no Ferreiro da Forja OU no Arsenal (trava do prédio pedido)
+async function gearCare(req, res) {
+  const at = (req.body && req.body.at) === "arsenal" ? "arsenal" : "forja";
+  return gated(req, res, at, async () => reply(res, await gear().maintain(req.user.id_user, req.body || {})));
+}
+// runas v2 (09/12/2026): runas-entidade (MeuMundoRuneService); as rotas v1 seguem 410
+const runes = () => require("../services/MeuMundoRuneService");
+async function runesGet(req, res) {
+  return reply(res, await runes().get(req.user.id_user));
+}
+async function runeHistory(req, res) {
+  return reply(res, await runes().history(req.user.id_user, req.params.id));
+}
+const runeAction = (m) => async (req, res) => reply(res, await runes()[m](req.user.id_user, req.body || {}));
+const runePreview = runeAction("preview");
+const runeSocket = runeAction("socket");
+const runeUnsocket = runeAction("unsocket");
+const runeAutofill = runeAction("autofill");
+const runeLevel = runeAction("level");
+const runeRefine = runeAction("refine");
+const runeAwaken = runeAction("awaken");
+const runeDissolve = runeAction("dissolve");
+const runeFuse = runeAction("fuse");
+const runeLock = runeAction("lock");
+const runeAdminGrant = runeAction("adminGrant");
 const gearWeaponAssemble = forgeAction("assembleWeapon");
 // E17: loja de troca (dentro da Loja; não depende da Forja)
 async function gearExchange(req, res) {
@@ -565,13 +601,24 @@ async function certificate(req, res) {
   return res.json(out);
 }
 
+// Runas v2 F8: config central de design (versão + auditoria) e painel de economia (só números do banco)
+async function designConfigGet(_req, res) {
+  return reply(res, await require("../services/MeuMundoDesignConfigService").get());
+}
+async function designConfigSave(req, res) {
+  return reply(res, await require("../services/MeuMundoDesignConfigService").save(req.user.id_user, req.body || {}));
+}
+async function economyOverview(_req, res) {
+  return reply(res, await require("../services/MeuMundoEconomyService").overview());
+}
 async function adminStatus(_req, res) {
   return reply(res, await MeuMundoService.status());
 }
 
 module.exports = {
   resetMyProgress,
-  gachaGet, gachaPull, gachaRecover, gachaHistory, gachaTickets, characterSummon, characterFragmentsBuy, inviteClaim, inviteGet, inviteReward,
+  marketBrowse, marketMine, marketDetail, marketList, marketCancel, marketBuy,
+  gachaGet, gachaPull, gachaRecover, gachaHistory, gachaCollection, gachaTickets, characterSummon, characterFragmentsBuy, inviteClaim, inviteGet, inviteReward,
   clanGet,
   clanChoose,
   clanChange,
@@ -580,6 +627,9 @@ module.exports = {
   adminNeighborhood,
   adminSession,
   adminStatus,
+  designConfigGet,
+  designConfigSave,
+  economyOverview,
   adminHouseLevel,
   houseEnter,
   houseExit,
@@ -630,6 +680,8 @@ module.exports = {
   gearWeaponRefine,
   gearWeaponDecide,
   gearWeaponStars,
+  gearCare,
+  runesGet, runeHistory, runePreview, runeSocket, runeUnsocket, runeAutofill, runeLevel, runeRefine, runeAwaken, runeDissolve, runeFuse, runeLock, runeAdminGrant,
   gearWeaponAssemble,
   gearUse,
   gearRecycle,

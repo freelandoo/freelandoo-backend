@@ -121,15 +121,40 @@ router.post("/gear/refine/resolve", ...admin, rateLimit.checkout, asyncHandler(M
 router.post("/gear/weapon/refine", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.gearWeaponRefine));
 router.post("/gear/weapon/refine/decide", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.gearWeaponDecide));
 router.post("/gear/weapon/stars", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.gearWeaponStars));
+// F5 (runas v2): afiar/calibrar/ajustar tensão/recarga mágica/reparar/purificar
+router.post("/gear/care", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.gearCare));
 router.post("/gear/weapon/assemble", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.gearWeaponAssemble));
 router.post("/gear/use", ...admin, asyncHandler(MeuMundoController.gearUse));
+// runas v2 (09/12/2026): runas-entidade com engaste por afinidade, nível, refino, despertar, dissolver e fundir
+router.get("/gear/runes", ...admin, asyncHandler(MeuMundoController.runesGet));
+router.get("/gear/runes/:id/history", ...admin, asyncHandler(MeuMundoController.runeHistory));
+router.post("/gear/runes/preview", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.runePreview));
+router.post("/gear/runes/socket", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.runeSocket));
+router.post("/gear/runes/unsocket", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.runeUnsocket));
+router.post("/gear/runes/autofill", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.runeAutofill));
+router.post("/gear/runes/level", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.runeLevel));
+router.post("/gear/runes/refine", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.runeRefine));
+router.post("/gear/runes/awaken", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.runeAwaken));
+router.post("/gear/runes/dissolve", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.runeDissolve));
+router.post("/gear/runes/fuse", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.runeFuse));
+router.post("/gear/runes/lock", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.runeLock));
+router.post("/gear/runes/admin-grant", ...ferramenta, rateLimit.mmItems, asyncHandler(MeuMundoController.runeAdminGrant));
 // gacha-v1 (24/11/2026): Convocações (só admin, como o resto do jogo até o Alex abrir)
 router.get("/gacha", ...admin, asyncHandler(MeuMundoController.gachaGet));
 router.post("/gacha/pull", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.gachaPull));
 router.get("/gacha/pull/:key", ...admin, asyncHandler(MeuMundoController.gachaRecover));
 router.get("/gacha/history", ...admin, asyncHandler(MeuMundoController.gachaHistory));
+// Runas v2 F6: a coleção (progresso por personagem + rota de obtenção gerada do catálogo)
+router.get("/gacha/collection", ...admin, asyncHandler(MeuMundoController.gachaCollection));
 // 03/12/2026: Tickets de Faísca (o giro comprado com Gold), vendidos pelo Doutor do Laboratório
 router.post("/gacha/tickets", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.gachaTickets));
+// Runas v2 F7 (09/12/2026): Mercado de personagens congelados (virtual; Marcos do Mercado)
+router.get("/market", ...admin, asyncHandler(MeuMundoController.marketBrowse));
+router.get("/market/mine", ...admin, asyncHandler(MeuMundoController.marketMine));
+router.get("/market/:id", ...admin, asyncHandler(MeuMundoController.marketDetail));
+router.post("/market/list", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.marketList));
+router.post("/market/:id/cancel", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.marketCancel));
+router.post("/market/:id/buy", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.marketBuy));
 // gacha-v1: convites (o convidado registra o cupom na 1ª entrada; quem convidou escolhe o prêmio)
 router.post("/invite/claim", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.inviteClaim));
 router.get("/invite", ...admin, asyncHandler(MeuMundoController.inviteGet));
@@ -227,5 +252,9 @@ router.post("/chat/global", ...admin, rateLimit.chat, asyncHandler(MeuMundoContr
 router.post("/chat/global/:id/report", ...admin, rateLimit.chat, asyncHandler(MeuMundoController.chatReport));
 router.post("/chat/direct", ...admin, asyncHandler(MeuMundoController.chatDirect));
 router.get("/status", ...ferramenta, asyncHandler(MeuMundoController.adminStatus));
+// Runas v2 F8: config central de design (números de runas, desgaste, saque, mercado) e economia real.
+router.get("/design-config", ...ferramenta, asyncHandler(MeuMundoController.designConfigGet));
+router.post("/design-config", ...ferramenta, rateLimit.mmItems, asyncHandler(MeuMundoController.designConfigSave));
+router.get("/economia", ...ferramenta, asyncHandler(MeuMundoController.economyOverview));
 
 module.exports = router;

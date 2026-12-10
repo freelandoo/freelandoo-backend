@@ -342,6 +342,15 @@ async function main() {
   check("vitória no setor 10 marca a travessia", p10.win && p10.done.receipt.domain && p10.done.receipt.domain.crossed === true && p10.done.receipt.domain.crossedNow === true, JSON.stringify(p10.done.receipt && p10.done.receipt.domain));
   check("crossed_at gravado", (await best(nu, "floresta")).crossed === true);
   {
+    // Runas v2 (F3b): o chefe vencido entrega 1 runa garantida — grau da Floresta (I) +1, conjunto Lua de Noctis
+    const rn = p10.done.receipt.result && p10.done.receipt.result.rune;
+    const row = rn && (await pool.query(`SELECT * FROM tb_mm_rune WHERE id_rune = $1`, [rn.id])).rows[0];
+    check("F3b: chefe vencido entrega runa (grau II, Noctis, origem boss) no recibo e no banco", !!row && Number(row.grade) === 2 && row.set_id === "noctis" && row.origin === "boss" && row.id_user === nu, JSON.stringify(rn));
+    const rp = await Adv.fightFinish(nu, { ticket: r.body.fight.ticket, frames: p10.frames });
+    const n = Number((await pool.query(`SELECT COUNT(*) FROM tb_mm_rune WHERE id_user = $1 AND origin = 'boss'`, [nu])).rows[0].count);
+    check("F3b: repetir o fechamento não entrega outra runa", n === 1 && !!(rp.replay || rp.receipt), JSON.stringify(Object.keys(rp || {})));
+  }
+  {
     const rc = p10.done.receipt;
     check("E12 + weapon-v1: setor 10 entrega pó B, o fragmento do amuleto (no lugar da Seiva) e fragmentos de classe B (3 a 5 + 10 na primeira)", qtyOf(rc, "po_ref_b") === 1 && qtyOf(rc, "frag_amuleto_floresta") === 1 && qtyOf(rc, "frag_classe_b") >= 13 && qtyOf(rc, "frag_classe_b") <= 15 && qtyOf(rc, "receita_garras_lunares") === 0 && qtyOf(rc, "po_de_lua") === 4 && rc.result.lootFirst === true, JSON.stringify({ items: rc.items, first: rc.result.lootFirst }));
     const lf = (await pool.query(`SELECT id_fight FROM tb_mm_loot_first WHERE id_user = $1 AND loot_table = 'domain:floresta:10'`, [nu])).rows;

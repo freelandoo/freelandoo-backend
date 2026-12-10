@@ -255,6 +255,26 @@ class MeuMundoLifeStorage {
     return r.rows[0] ? r.rows[0].id_grant : null;
   }
 
+  /** A entrega de uma fonte+ref, se existir (repetição de pedido). */
+  static async grantByRef(c, idUser, source, ref) {
+    const r = await c.query(`SELECT id_grant FROM tb_mm_character_grant WHERE id_user = $1 AND source = $2 AND ref = $3`, [idUser, source, ref]);
+    return r.rows[0] ? r.rows[0].id_grant : null;
+  }
+
+  /**
+   * F6 (mig 487): dá ao convocado o próximo número de série da espécie. O lock transacional por espécie
+   * serializa dois despertares da mesma espécie ao mesmo tempo; o índice único segura o resto.
+   */
+  static async assignSummonSeries(c, idCharacter, species) {
+    await c.query(`SELECT pg_advisory_xact_lock(hashtext('mm_summon_series:' || $1))`, [species]);
+    const r = await c.query(
+      `UPDATE tb_mm_character SET summon_series = (SELECT COALESCE(MAX(summon_series), 0) + 1 FROM tb_mm_character WHERE species = $2)
+        WHERE id_character = $1 AND summon_series IS NULL RETURNING summon_series`,
+      [idCharacter, species]
+    );
+    return r.rows[0] ? Number(r.rows[0].summon_series) : null;
+  }
+
   /** Entregas pendentes, travadas (quem chama já serializou a pessoa). */
   static async openGrants(c, idUser) {
     const r = await c.query(

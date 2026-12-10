@@ -11,6 +11,7 @@
 const crypto = require("crypto");
 const pool = require("../databases");
 const Rules = require("../utils/mmItems/rules/gacha");
+const Collection = require("../utils/mmItems/rules/collection");
 const Gear = require("../utils/meuMundoGear");
 const GearStore = require("../storages/MeuMundoGearStorage");
 const GachaStore = require("../storages/MeuMundoGachaStorage");
@@ -110,8 +111,19 @@ class MeuMundoGachaService {
       const rolled = Rules.rollMany(banner, target, st, times, ri);
       // junta as linhas iguais para a mochila; o recibo guarda giro a giro
       const sum = {};
-      for (const r of rolled.results) sum[r.item] = (sum[r.item] || 0) + r.qty;
-      const delivered = await GearService().deliver(c, idUser, Object.entries(sum).map(([id, qty]) => ({ id, qty })), ctx);
+      let delivered = [];
+      if (banner === "runes") {
+        // F3b: cada giro nasce como runa-entidade (tb_mm_rune, origem gacha); o id entra no resultado do giro
+        const Runes = require("./MeuMundoRuneService");
+        for (const r of rolled.results) {
+          const born = await Runes.grant(c, idUser, { key: r.key, grade: r.grade, set: r.set, origin: "gacha" }, { key: String(body.key), banner });
+          if (!born || born.error) throw new Error("gacha: runa não nasceu");
+          r.rune = born.id;
+        }
+      } else {
+        for (const r of rolled.results) sum[r.item] = (sum[r.item] || 0) + r.qty;
+        delivered = await GearService().deliver(c, idUser, Object.entries(sum).map(([id, qty]) => ({ id, qty })), ctx);
+      }
       const lost = delivered.filter((d) => d.qty < sum[d.id]).map((d) => ({ id: d.id, lost: sum[d.id] - d.qty }));
       await GachaStore.saveState(c, idUser, banner, rolled.state, target, times);
       ctx.what = `gacha:${banner}:${times}`;
@@ -198,6 +210,18 @@ class MeuMundoGachaService {
     const list = await GachaStore.history(pool, idUser, { before, limit });
     const items = list.map((r) => ({ key: r.actionKey, at: r.at, ...r.result }));
     return { items, next: items.length === limit ? items[items.length - 1].at : null };
+  }
+
+  /**
+   * GET /meu-mundo/admin/gacha/collection — F6 (09/12/2026): a COLEÇÃO. Cada jogável com os fragmentos da
+   * mochila × o que pede ("Íris 143/250, faltam 107"), quantos a pessoa já tem (vivo/cápsula) e a rota de
+   * obtenção gerada do catálogo (rules/collection.js). Só leitura.
+   */
+  static async collection(idUser) {
+    const items = Collection.catalog().map((c) => c.item);
+    const have = await GearStore.qtyMap(pool, idUser, items);
+    const owned = await GachaStore.ownedBySpecies(pool, idUser);
+    return { version: Collection.COLLECTION_VERSION, items: Collection.collection(have, owned) };
   }
 
   static async sparkNow(idUser) {
