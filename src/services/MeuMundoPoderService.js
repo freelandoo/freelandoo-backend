@@ -70,7 +70,8 @@ class MeuMundoPoderService {
   static async myParts(idUser) {
     const r = await pool.query(`SELECT * FROM tb_mm_character WHERE id_user = $1 AND status = 'alive' ORDER BY generation DESC LIMIT 1`, [idUser]);
     if (!r.rows[0]) return undefined;
-    return (await PowerService().score(pool, idUser, LifeStorage().rowToState(r.rows[0]))).parts;
+    // CLASSE (10/12/2026): o Poder com a classe do indivíduo (a mesma conta que o servidor grava)
+    return (await PowerService().score(pool, idUser, LifeStorage().rowToState(r.rows[0]), require("./MeuMundoCharacterService").rankOf(r.rows[0], r.rows[0].species))).parts;
   }
 
   /** Pontos do perfil na Freelandoo (o mesmo ranking geral do site). */

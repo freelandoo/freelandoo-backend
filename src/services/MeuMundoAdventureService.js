@@ -18,6 +18,7 @@ const MeuMundoStorage = require("../storages/MeuMundoStorage");
 const Life = require("../utils/meuMundoLife");
 const Soul = require("../utils/meuMundoSoul");
 const Adv = require("../utils/meuMundoAdventure");
+const Chars = require("../utils/meuMundoCharacters");
 const FightSim = require("../utils/meuMundoFight");
 const TrainerService = require("./MeuMundoTrainerService");
 const Scores = require("../utils/meuMundoScores");
@@ -79,7 +80,8 @@ const r2 = (v) => Math.round(v * 100) / 100;
 
 /** Atributos que a luta usa (sem o benefício de admin: a vida já é a mesma). */
 // 2026-12-03: + vigor (HP dos minijogos) — entra no ticket e o replay confere com ele
-const fightStats = (s) => ({ strength: s.strength, speed: s.speed, intelligence: s.intelligence, dexterity: s.dexterity, vigor: s.vigor || 0 });
+// CLASSE (10/12/2026): a classe do indivíduo multiplica os atributos que lutam (rankedStats; o withLife põe `s._rank`)
+const fightStats = (s) => Chars.rankedStats({ strength: s.strength, speed: s.speed, intelligence: s.intelligence, dexterity: s.dexterity, vigor: s.vigor || 0 }, s._rank);
 
 /**
  * N1: grava a partida no placar da semana (mig 440), na MESMA transação do

@@ -10,6 +10,9 @@
 //   node scripts/mm-boss-wall.js --fit --domain canion --rar 0.75 --pmax 15
 //       calibra os setores 1–9 do Domínio: dia de cada setor entre o deus anterior e o próprio
 //       (DAYS_BY_DOMAIN), alvo = TARGET do setor; nível entre o deus anterior e o próprio, sem descer.
+//   node scripts/mm-boss-wall.js --ranks [--n 24] [--domain floresta]
+//       CLASSE DO PERSONAGEM (10/12/2026): tabela da taxa do robô no dia-alvo de cada setor por classe
+//       (E sem bônus = o herói da calibração; rankedStats nos atributos). --rank X troca a classe nas outras contas.
 "use strict";
 
 const F = require("../src/utils/meuMundoFight");
@@ -17,6 +20,7 @@ const A = require("../src/utils/meuMundoAdventure");
 const B = require("../src/utils/mmItems/rules/budget");
 const D = require("../src/utils/meuMundoDomains");
 const { botInput } = require("./mm-domain-calibrate");
+const C = require("../src/utils/meuMundoCharacters");
 
 const args = process.argv.slice(2);
 const opt = (k, d) => (args.indexOf(k) >= 0 ? args[args.indexOf(k) + 1] : d);
@@ -91,9 +95,11 @@ function winRate(level, hero, gear, n = N, kind = KIND, boss = BOSS) {
   return wins / n;
 }
 
-const at = (day, rarity = RARITY, plusMax = PLUS_MAX) => {
+const RANK = opt("--rank", null);
+const ranked = (hero, rank) => (rank ? { ...hero, stats: C.rankedStats(hero.stats, rank) } : hero);
+const at = (day, rarity = RARITY, plusMax = PLUS_MAX, rank = RANK) => {
   const wins = day * WINS;
-  const hero = heroAfter(wins);
+  const hero = ranked(heroAfter(wins), rank);
   const plus = plusAfter(wins, plusMax);
   return { day, wins, hero, plus, gear: gearAt(plus, day >= 60, rarity) };
 };
@@ -117,7 +123,22 @@ function fitLevel(lo, hi, hero, gear, target, kind, boss) {
   return lo;
 }
 
-if (require.main === module && args.includes("--fit")) {
+if (require.main === module && args.includes("--ranks")) {
+  const ranks = (opt("--list", "E,D,C,B,A,S,SSR,divine")).split(",");
+  const doms = DOMAIN && args.includes("--domain") ? [DOMAIN] : D.DOMAIN_IDS;
+  console.log(`classe → taxa do robô no dia-alvo (n=${N}); alvo do setor entre parênteses`);
+  console.log(`domínio | setor | dia | alvo | ${ranks.join(" | ")}`);
+  for (const dom of doms) {
+    for (let sec = 1; sec <= 10; sec++) {
+      const g = GEAR_BY_DOMAIN[dom] || [RARITY, PLUS_MAX];
+      const row = ranks.map((r) => {
+        const x = at(sectorDay(dom, sec), g[0], g[1], r);
+        return `${Math.round(winRate(D.sectorLevel(dom, sec), x.hero, x.gear, N, D.kindOf(dom, sec), D.bossOf(dom, sec) || undefined) * 100)}%`;
+      });
+      console.log(`${dom} | ${sec} | ${sectorDay(dom, sec)} | ${sec === 10 ? 50 : Math.round(D.TARGET[sec - 1] * 100)}% | ${row.join(" | ")}`);
+    }
+  }
+} else if (require.main === module && args.includes("--fit")) {
   const ids = D.DOMAIN_IDS, i = ids.indexOf(DOMAIN);
   const floor = i > 0 ? D.LEVELS_BY_DOMAIN[ids[i - 1]][9] : 1;
   const god = D.LEVELS_BY_DOMAIN[DOMAIN][9];
@@ -162,10 +183,10 @@ if (require.main === module && args.includes("--fit")) {
 }
 
 /** O herói no dia-alvo do setor, com o equipamento de quem chega ao Domínio. */
-const heroAt = (domain, sector) => at(sectorDay(domain, sector), ...(GEAR_BY_DOMAIN[domain] || [RARITY, PLUS_MAX]));
+const heroAt = (domain, sector, rank = null) => at(sectorDay(domain, sector), ...(GEAR_BY_DOMAIN[domain] || [RARITY, PLUS_MAX]), rank);
 /** Taxa do robô com esse herói contra o monstro do setor (o deus em fases no 10). Para os testes. */
-function sectorWinRate(domain, sector, n = N) {
-  const x = heroAt(domain, sector);
+function sectorWinRate(domain, sector, n = N, rank = null) {
+  const x = heroAt(domain, sector, rank);
   return winRate(D.sectorLevel(domain, sector), x.hero, x.gear, n, D.kindOf(domain, sector), D.bossOf(domain, sector) || undefined);
 }
 
