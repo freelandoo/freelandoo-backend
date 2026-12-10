@@ -951,6 +951,7 @@ const LONGEVITY = Object.freeze({
   ]),
   // 80% repartidos pelo need do Domínio (80 × need ÷ 119, arredondado a 0,5)
   FRUITS: Object.freeze({ floresta: 3.5, canion: 6, gelo: 8.5, fabrica: 11.5, vulcao: 14, orbital: 17, vermelha: 19.5 }),
+  FRUIT_DROP: 0.02, // chance no setor 10 depois do garantido
   DEV_MIN: 0.55,
   HIST: 180, // dias guardados no histórico do gráfico
 });
@@ -1042,6 +1043,26 @@ function longevity(s) {
     fruitPct: LONGEVITY.FRUITS,
     history: lonOf(s).hist || [],
   };
+}
+
+/**
+ * Saque do fruto (S4): a PRIMEIRA vitória no setor 10 do Domínio por personagem garante o fruto; depois, 2%.
+ * Marca em `growth.lon.got` (por personagem). `R` = sorteio do servidor. Devolve o id do Domínio ou null.
+ */
+function fruitDrop(s, domain, R) {
+  normalize(s);
+  if (!LONGEVITY.FRUITS[domain]) return null;
+  const lon = s.growth.lon;
+  const got = lon.got || {};
+  if (!got[domain]) {
+    lon.got = { ...got, [domain]: 1 };
+    return domain;
+  }
+  if (R() < LONGEVITY.FRUIT_DROP) {
+    lon.got = { ...got, [domain]: (Number(got[domain]) || 1) + 1 };
+    return domain;
+  }
+  return null;
 }
 
 /** Ação: comer o fruto ancestral do Domínio `id` (uma vez por personagem). Quem chama tira o item do inventário. */
@@ -2183,6 +2204,7 @@ module.exports = {
   devOf,
   longevity,
   eatFruit,
+  fruitDrop,
   SPENT,
   ageOf,
   ageStage,

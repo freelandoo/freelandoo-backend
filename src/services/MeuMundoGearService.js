@@ -100,6 +100,10 @@ const ERRORS = {
   pending: ["Aceite ou recuse o resultado do último refino antes de refinar de novo", 409],
   nopending: ["Nenhum resultado de refino esperando decisão", 404],
   times: ["Refine 1 ou 10 vezes", 400],
+  // STATUS PREMIUM S4: frutos ancestrais
+  fruit: ["Esse fruto não existe", 404],
+  fruit_none: ["Você não tem esse fruto", 409],
+  fruit_eaten: ["Este personagem já comeu esse fruto", 409],
 };
 const fail = (code) => {
   const [error, statusCode] = ERRORS[code] || ["Não foi possível", 400];
@@ -533,6 +537,24 @@ class MeuMundoGearService {
    * E17: LOJA DE TROCA — `qty` vezes a oferta `offer` (fichas → itens). Pilha cheia recusa inteiro.
    * Mesma chave = o mesmo recibo. A E19 acrescenta a loja de evento (só com o evento ligado).
    */
+  /**
+   * STATUS PREMIUM S4 (10/12/2026): COMER o fruto ancestral (`item` = fruto_<domínio>) — o personagem ativo
+   * ganha o bônus para sempre (Life.eatFruit), uma vez por fruto (409 se repetir). Tira 1 da mochila da conta.
+   * Recibo idempotente pela chave (withReceipt).
+   */
+  static async eatFruit(idUser, body = {}) {
+    const domain = require("../utils/mmItems").FRUITS.FRUIT_OF_ITEM[String(body.item || "")] || null;
+    if (!domain) return fail("fruit");
+    return withReceipt(idUser, "eat_fruit", body.key, async (s, ctx) => {
+      const r = require("../utils/meuMundoLife").eatFruit(s, domain, ctx.now);
+      if (!r.ok) return fail(r.code);
+      const left = await GearStore.addStack(ctx.client, idUser, String(body.item), -1);
+      if (left == null) return fail("fruit_none");
+      ctx.events.push(r.event);
+      return { result: { fruit: domain, ...r.event.data }, deltas: {}, items: [{ id: String(body.item), qty: -1 }] };
+    });
+  }
+
   /**
    * F5: MANUTENÇÃO no Ferreiro da Forja / Arsenal — afiar, ajustar tensão, calibrar, recarga mágica, reparar,
    * purificar (pela categoria da peça). Volta a 100 por moedas do jogo. `instance` = uma cópia; `all` = toda

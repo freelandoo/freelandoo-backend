@@ -121,8 +121,8 @@ test("destreza: menos fôlego e ranque com 30% do peso", () => {
 const Gear = require("../../src/utils/meuMundoGear");
 
 test("equipamento: catálogo com ids únicos e os 151 itens da forja (+12 dos conjuntos, E7; +59 da E8; +44 do bestiário, S14; +35 runas da E13; +8 consumíveis da E16; +6 fichas da E17)", () => {
-  assert.equal(Gear.GEAR.length, 580); // F7 (09/12): + Marco do Mercado · runas v2 (09/12): + Pó Rúnico · linhas de corpo (06/12): +8 fragmentos de personagem · tickets-v1 (03/12): + Ticket de Faísca · gacha-v1 (24/11): + Faísca de Éter · tudo por fragmento (24/11): +52 proteções, +69 fragmentos de peça, +8 de preparo · weapon-v2 (24/11): +4 pós por classe · weapon-v1 (24/11): +17 espadas novas + 9 pós + 10 fragmentos de classe ·  Floresta Vermelha (22/11): +8 · armas do Tripo (22/11): +74 · S14: +44 do bestiário · E13: +35 runas · E16: +8 consumíveis · E17: +6 fichas · E18: receita oculta · E19: ficha de evento
-  assert.equal(new Set(Gear.GEAR.map((g) => g.id)).size, 580);
+  assert.equal(Gear.GEAR.length, 587); // status premium (10/12): +7 frutos ancestrais · F7 (09/12): + Marco do Mercado · runas v2 (09/12): + Pó Rúnico · linhas de corpo (06/12): +8 fragmentos de personagem · tickets-v1 (03/12): + Ticket de Faísca · gacha-v1 (24/11): + Faísca de Éter · tudo por fragmento (24/11): +52 proteções, +69 fragmentos de peça, +8 de preparo · weapon-v2 (24/11): +4 pós por classe · weapon-v1 (24/11): +17 espadas novas + 9 pós + 10 fragmentos de classe ·  Floresta Vermelha (22/11): +8 · armas do Tripo (22/11): +74 · S14: +44 do bestiário · E13: +35 runas · E16: +8 consumíveis · E17: +6 fichas · E18: receita oculta · E19: ficha de evento
+  assert.equal(new Set(Gear.GEAR.map((g) => g.id)).size, 587);
   for (const g of Gear.GEAR) {
     assert.ok(Gear.CATEGORIES.includes(g.category), g.id);
     assert.ok(Gear.RARITIES.includes(g.rarity), g.id);

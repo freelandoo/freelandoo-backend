@@ -171,6 +171,11 @@ async function settleFight(s, ctx, idUser, fight, verdict) {
   const drops = lootGiven
     ? await RewardService().grant(c, idUser, { table: lootTable, ctx, R: GearService().R, roll: { win: verdict.win, activeMs: practice.activeMs, level: setup.level, first: lootFirst } })
     : [];
+  // STATUS PREMIUM S4: fruto ancestral no setor 10 (garantido na 1ª vitória do personagem, 2% depois), no fim do saque
+  if (domainWin && lootGiven && Number(setup.sector) === require("../utils/meuMundoDomains").SECTORS) {
+    const fruit = Life.fruitDrop(s, setup.domain, GearService().R);
+    if (fruit) drops.push(...(await GearService().deliver(c, idUser, [{ id: require("../utils/mmItems").FRUITS.fruitItemId(fruit), qty: 1, rarity: "legendary" }], ctx)));
+  }
   const level = addXp(adv, xpGain);
   // F2: o treinador (a conta) leva uma fração do XP da luta, com teto do dia
   const trainer = await TrainerService.grant(c, idUser, "fight", level.xp, ctx.now);

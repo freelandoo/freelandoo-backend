@@ -27,6 +27,7 @@ const recipes = require("./catalog/recipes");
 const setsCat = require("./catalog/sets");
 const lines = require("./catalog/lines");
 const bestiary = require("./catalog/bestiary");
+const fruits = require("./catalog/fruits");
 const protections = require("./catalog/protections");
 const { SETS, SET_STEPS } = setsCat;
 const { KEYS_BY_ID } = require("./catalog/keys");
@@ -41,7 +42,7 @@ const weaponProgressCat = require("./catalog/weaponProgress");
 const Retired = require("./catalog/retired");
 const WeaponProgress = require("./rules/weaponProgress");
 
-const PARTS = [weapons, weaponsTripo, armor, accessories, materials, blueprints, quest, cosmetics, relics, fragments, runes, consumables, currency, setsCat, lines, bestiary, chests, weaponProgressCat, protections];
+const PARTS = [weapons, weaponsTripo, armor, accessories, materials, blueprints, quest, cosmetics, relics, fragments, runes, consumables, currency, setsCat, lines, bestiary, chests, weaponProgressCat, protections, fruits];
 
 /**
  * E7: equipamento ganha as duas chaves (catalog/keys.js; as peças de conjunto trazem as suas) e o
@@ -73,6 +74,8 @@ const GEAR0 = Object.freeze([
   ...weaponProgressCat.ITEMS,
   // 24/11/2026 (tudo por fragmento): as 52 proteções novas, os fragmentos de cada peça da Forja e os dos preparos (no fim)
   ...protections.ITEMS, ...consumables.FRAGMENT_ITEMS,
+  // STATUS PREMIUM S4 (10/12/2026): os 7 frutos ancestrais dos Domínios (no fim)
+  ...fruits.ITEMS,
 ].map(withRule));
 
 /**
@@ -120,6 +123,7 @@ if (ERRORS.length) throw new Error(`Catálogo do Meu Mundo inválido:\n- ${ERROR
 
 module.exports = {
   CATEGORIES, RARITIES, RANKS: Rank.RANKS, RANK_ORDER: Rank.RANK_ORDER, rankOf: Rank.rankOf, CLASS_STATS: ClassStats,
+  FRUITS: fruits,
   GEAR, GEAR_BY_ID, RECIPES, RECIPE_BY_ID, DESCRIPTIONS, SETS, SET_STEPS, LOOT,
   bonusOf: (pieces, opts = {}) => Bonus.bonusOf(pieces, { sets: SETS, steps: SET_STEPS, ...opts }), pieceBonus: Bonus.pieceBonus, LOOT_TABLES, ACTIVITY_TABLE, FAMILY_TABLE,
   rollTable, lootSourcesOf: LootRule.lootSourcesOf, lootExpectation: LootRule.expectation, domainTableId,

@@ -404,6 +404,10 @@ async function gearCare(req, res) {
   const at = (req.body && req.body.at) === "arsenal" ? "arsenal" : "forja";
   return gated(req, res, at, async () => reply(res, await gear().maintain(req.user.id_user, req.body || {})));
 }
+// STATUS PREMIUM S4 (10/12/2026): comer o fruto ancestral (o personagem ativo, uma vez por fruto)
+async function gearEatFruit(req, res) {
+  return reply(res, await gear().eatFruit(req.user.id_user, req.body || {}));
+}
 // runas v2 (09/12/2026): runas-entidade (MeuMundoRuneService); as rotas v1 seguem 410
 const runes = () => require("../services/MeuMundoRuneService");
 async function runesGet(req, res) {
@@ -681,6 +685,7 @@ module.exports = {
   gearWeaponDecide,
   gearWeaponStars,
   gearCare,
+  gearEatFruit,
   runesGet, runeHistory, runePreview, runeSocket, runeUnsocket, runeAutofill, runeLevel, runeRefine, runeAwaken, runeDissolve, runeFuse, runeLock, runeAdminGrant,
   gearWeaponAssemble,
   gearUse,

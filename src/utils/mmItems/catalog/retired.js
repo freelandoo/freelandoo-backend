@@ -32,6 +32,7 @@ function isRetiredStack(item) {
   if (!item || !STACK_CATEGORIES.has(item.category)) return false;
   if (KEEP.has(item.id)) return false;
   if (item.id.startsWith("ficha_")) return false;
+  if (item.fruit) return false; // status premium S4 (10/12/2026): frutos ancestrais dos Domínios
   if (item.id.startsWith("embriao_")) return true; // 02/12/2026: a Cápsula saiu do jogo (EXPLICIT devolve os fragmentos)
   if (item.id === "faisca_eter" || item.id === "ticket_faisca") return false; // gacha-v1 (24/11) / tickets-v1 (03/12): o giro das Convocações
   if (item.id.startsWith("frag_amuleto_") || item.id.startsWith("frag_personagem_") || item.id.startsWith("frag_deus_")) return false;

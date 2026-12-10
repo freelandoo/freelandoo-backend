@@ -123,6 +123,8 @@ router.post("/gear/weapon/refine/decide", ...admin, rateLimit.mmItems, asyncHand
 router.post("/gear/weapon/stars", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.gearWeaponStars));
 // F5 (runas v2): afiar/calibrar/ajustar tensão/recarga mágica/reparar/purificar
 router.post("/gear/care", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.gearCare));
+// STATUS PREMIUM S4: comer o fruto ancestral dos Domínios
+router.post("/gear/eat-fruit", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.gearEatFruit));
 router.post("/gear/weapon/assemble", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.gearWeaponAssemble));
 router.post("/gear/use", ...admin, asyncHandler(MeuMundoController.gearUse));
 // runas v2 (09/12/2026): runas-entidade com engaste por afinidade, nível, refino, despertar, dissolver e fundir

@@ -164,3 +164,39 @@ test("quem é de antes não vira velho de uma vez: carência = idade ao chegar a
   L.simulate(n, T0 + H);
   assert.equal(n.growth.lon.grace, 0);
 });
+
+test("S4 saque do fruto: garantido na 1ª vitória do setor 10 por personagem, 2% depois", () => {
+  const s = L.birth(51, T0);
+  L.simulate(s, T0 + H);
+  const never = () => 0.5;
+  const always = () => 0.001;
+  assert.equal(L.fruitDrop(s, "gelo", never), "gelo", "a primeira é garantida");
+  assert.equal(L.fruitDrop(s, "gelo", never), null, "depois só com sorte");
+  assert.equal(L.fruitDrop(s, "gelo", always), "gelo", "2%");
+  assert.equal(L.fruitDrop(s, "gelo", () => L.LONGEVITY.FRUIT_DROP), null, "na beirada não cai");
+  assert.equal(L.fruitDrop(s, "canion", never), "canion", "cada Domínio tem a sua primeira");
+  assert.equal(L.fruitDrop(s, "pantano", always), null);
+  // outro personagem (outra vida) tem a sua primeira de novo
+  const o = L.birth(52, T0);
+  L.simulate(o, T0 + H);
+  assert.equal(L.fruitDrop(o, "gelo", never), "gelo");
+});
+
+test("S4 catálogo: 7 frutos fruto_<domínio>, material, não vende no NPC, bônus igual ao da regra", () => {
+  const Items = require("../../src/utils/mmItems");
+  const D = require("../../src/utils/meuMundoDomains");
+  assert.deepEqual(L.FRUIT_IDS, D.DOMAINS.map((d) => d.id));
+  for (const [d, , , , pct] of Items.FRUITS.FRUITS) {
+    const it = Items.GEAR_BY_ID.get(`fruto_${d}`);
+    assert.ok(it, d);
+    assert.equal(it.category, "material");
+    assert.equal(it.sell, 0);
+    assert.equal(it.fruit, d);
+    assert.ok(!it.retired, `${d} não é aposentado`);
+    assert.equal(pct, L.LONGEVITY.FRUITS[d]);
+    assert.equal(Items.FRUITS.FRUIT_OF_ITEM[`fruto_${d}`], d);
+    // bônus = 80 × need ÷ 119, arredondado a 0,5
+    const need = D.DOMAINS.find((x) => x.id === d).need;
+    assert.equal(pct, Math.round(((80 * need) / 119) * 2) / 2);
+  }
+});
