@@ -106,10 +106,12 @@ function card(r) {
     lineage: r.lineage_gen != null ? Number(r.lineage_gen) : null,
     summonSeries: r.summon_series == null ? null : Number(r.summon_series),
     origin: r.origin || null,
+    // CLASSE (10/12/2026): é do indivíduo, vai junto na venda
+    rank: require("./MeuMundoCharacterService").rankOf({ seed: r.ch_seed, genetics: r.ch_genetics }, r.species),
   };
 }
 
-const CARD_SQL = `SELECT l.*, ch.serial, ch.cert_code, ch.lineage_gen, ch.summon_series, ch.origin, pl.nickname AS seller_nick
+const CARD_SQL = `SELECT l.*, ch.serial, ch.cert_code, ch.lineage_gen, ch.summon_series, ch.origin, ch.seed AS ch_seed, ch.genetics AS ch_genetics, pl.nickname AS seller_nick
                     FROM tb_mm_market_listing l
                     JOIN tb_mm_character ch ON ch.id_character = l.id_character
                     LEFT JOIN tb_mm_player pl ON pl.id_user = l.id_seller`;
@@ -174,7 +176,7 @@ class MeuMundoMarketService {
       for (const ch of chars.list) {
         const others = await othersOf(c, idUser, ch.id, active);
         const code = M.canList({ status: ch.status, final: !!(ch.age && ch.age.final), mine: true, listed: listed.has(ch.id), others, open });
-        list.push({ id: ch.id, status: ch.status, species: ch.species, sex: ch.sex, serialText: ch.serialText, certCode: ch.certCode, stage: ch.stage, activeDays: ch.activeDays, peaks: ch.peaks, petName: ch.petName, lineage: ch.lineage, block: code, listing: listed.get(ch.id) || null, minPrice: M.minPrice(ch.species) });
+        list.push({ id: ch.id, status: ch.status, species: ch.species, sex: ch.sex, serialText: ch.serialText, certCode: ch.certCode, stage: ch.stage, activeDays: ch.activeDays, peaks: ch.peaks, petName: ch.petName, lineage: ch.lineage, rank: ch.rank ?? null, block: code, listing: listed.get(ch.id) || null, minPrice: M.minPrice(ch.species) });
       }
       const mineRows = await c.query(`${CARD_SQL} WHERE l.id_seller = $1 OR l.id_buyer = $1 ORDER BY COALESCE(l.closed_at, l.created_at) DESC LIMIT 40`, [idUser]);
       return {
