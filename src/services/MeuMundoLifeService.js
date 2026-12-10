@@ -122,6 +122,8 @@ async function charXp(c, idCharacter) {
 async function recordNotices(c, idUser, idCharacter, needs, events) {
   const out = [];
   for (const n of needs) {
+    // 2026-12-09 (Alex): necessidade leve (nível 4–5) não fica guardada; o card dela é do cliente.
+    if (n.level > 3) continue;
     const row = await Inbox.insertNeed(c, idUser, {
       code: n.id,
       priority: Math.min(5, Math.max(1, n.level)),

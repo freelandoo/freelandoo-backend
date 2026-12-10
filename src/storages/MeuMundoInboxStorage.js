@@ -20,14 +20,17 @@ const NOTICE_FILTERS = Object.freeze({
  * médico ou caiu muito a energia". O resto (fome leve, sono, desejo, dica) segue
  * virando card na hora, mas não entra na lista nem no contador. Filtro de
  * LEITURA: nada é apagado, e mudar a lista não pede migration.
+ * 2026-12-09 (Alex): "só se for muito grave" — necessidade de nível 1–3
+ * (meuMundoLife.js `needs`) e evento de vida de prioridade 1–3; fala, desejo e
+ * dica não entram.
  */
-const NEED_HISTORY = Object.freeze(["hospital", "unwell", "exhausted", "starving"]);
+const NEED_HISTORY = Object.freeze(["hospital", "spent", "unwell", "exhausted", "old", "starving"]);
 const LIFE_INTERACTION = Object.freeze(["wish", "wish_ok", "wish_fail"]);
 const sqlList = (l) => l.map((c) => `'${c}'`).join(", ");
 const historySql = (a) =>
   `(${a}kind NOT IN ('need', 'life')
     OR (${a}kind = 'need' AND ${a}code IN (${sqlList(NEED_HISTORY)}))
-    OR (${a}kind = 'life' AND ${a}code NOT IN (${sqlList(LIFE_INTERACTION)})))`;
+    OR (${a}kind = 'life' AND ${a}priority <= 3 AND ${a}code NOT IN (${sqlList(LIFE_INTERACTION)})))`;
 const MAIL_TABS = Object.freeze({
   all: null,
   gift: `m.kind = 'gift'`,
