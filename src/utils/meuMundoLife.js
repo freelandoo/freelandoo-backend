@@ -2123,7 +2123,8 @@ function snapshot(s, t) {
       days: r2(ageOf(s)),
       wins: r2(winsOf(s)),
       adultAt: AGE.ADULT,
-      oldAt: AGE.OLD,
+      // LONGEVITY: velho em E − 1/DEATH_P, na régua de `days` (que inclui a perda)
+      oldAt: r2(oldAt(s) + lossDays(s)),
       dayWins: AGE.DAY_WINS,
       quality: !!(s.growth.old && s.growth.old.quality),
       oldSince: s.growth.old ? new Date(s.growth.old.at).toISOString() : null,
