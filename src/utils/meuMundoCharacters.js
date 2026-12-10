@@ -154,17 +154,18 @@ function bodySex(body                           )            {
  *  deixar mais grave, mais agudo alguns personagens para dar uma mudada"): o TOM da voz do personagem por
  *  corpo, como fator sobre a voz gerada (1 = como saiu; 0,5 = uma oitava abaixo; >1 = mais agudo). A tabela
  *  é do ADULTO; o jovem do mesmo corpo fica um degrau acima (÷ VOICE_STEP, no máx. VOICE_MAX).
- *  Demônios, deuses e grandes: graves (Morkhan 0,48 ≈ a amostra aprovada, 139 Hz); pequenos e leves: agudos;
+ *  Demônios, deuses e grandes: graves, nunca abaixo de 0,57 (10/12: mais fundo que isso não dava para
+ *  entender; Morkhan 0,57 ≈ a amostra aprovada, 139 Hz); pequenos e leves: agudos;
  *  o resto: normal. Só apresentação (engine/audio/voice.ts toneOf). Ajuste fino = mudar os números. */
 const VOICE_STEP = 0.88
 const VOICE_MAX = 1.12
 const VOICE_ADULT                         = {
   // demônios e deuses
-  morkhan: 0.48, kragor: 0.5, golem: 0.5, vampiro_brasa: 0.55, vampiro_rochedo: 0.6, varkos: 0.62, maru: 0.66,
+  morkhan: 0.57, kragor: 0.58, golem: 0.58, vampiro_brasa: 0.62, vampiro_rochedo: 0.64, varkos: 0.66, maru: 0.68,
   aurion: 0.78, noctis: 0.82,
   zephyra: 0.86, aeryn: 0.88, iris: 0.94, vampira_brasa: 0.78, vampira_rochedo: 0.76,
   // grandes
-  brutamontes: 0.62, raposa_bruxa: 0.66, raposa_bruxa_f: 0.82, ciborgue: 0.8, cavaleiro: 0.84, garras: 0.9,
+  brutamontes: 0.65, raposa_bruxa: 0.68, raposa_bruxa_f: 0.82, ciborgue: 0.8, cavaleiro: 0.84, garras: 0.9,
   // o resto (classes e humanos): normal, o adulto um degrau abaixo do jovem
   vampiro_adulto: 0.88, vampira_adulta: 0.9, sergio: 0.88, ekaterina: 0.92,
   // leves: agudos
@@ -177,7 +178,7 @@ function adultVoice(a        )         {
   if (v) return v
   const d = speciesById(a)
   // monstros dos Domínios pelo porte: 1,5 m agudo … 4 m no fundo grave
-  if (d?.kind === "monster") return d.adult <= 1.5 ? 1.12 : d.adult <= 2.2 ? 1.0 : d.adult <= 2.5 ? 0.8 : d.adult <= 3.0 ? 0.66 : 0.5
+  if (d?.kind === "monster") return d.adult <= 1.5 ? 1.12 : d.adult <= 2.2 ? 1.0 : d.adult <= 2.5 ? 0.8 : d.adult <= 3.0 ? 0.68 : 0.58
   return 0.9
 }
 function bodyVoicePitch(body                           )         {
