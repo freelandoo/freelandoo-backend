@@ -21,7 +21,7 @@
 // até 2 h depois (inclusive); passou disso, 2 h de penalidade GRADUAL.
 //
 // ═══ UNIDADES ═══
-// Vitais e fertilidade 0–100; inteligência, força e velocidade 0–1000 (ATTR). Taxas "por hora". Tempo em ms (epoch) nas
+// Vitais 0–100; inteligência, força e velocidade 0–1000 (ATTR). Taxas "por hora". Tempo em ms (epoch) nas
 // fronteiras e em horas (dt) dentro do passo. Massa em kg, energia da comida
 // em kcal. As regras por extenso estão no plano
 // (MEU MUNDO 3D/planos/2026-10-20-mm3d-13-vida-do-hospede.md) e no REGISTRO.
@@ -760,7 +760,6 @@ function birth(seed, t) {
     intelligence: r2(15 + r() * 15),
     strength: r2(15 + r() * 15),
     speed: r2(20 + r() * 15),
-    fertility: r2(70 + r() * 20),
     activity: { kind: "idle", startedAt: t, until: null, bed: null, resume: null },
     effects: [],
     peaks: null, // preenchido logo abaixo (maior valor já alcançado)
@@ -1217,7 +1216,7 @@ function severity(s) {
  *  • metabolismo: o corpo gasta menos kcal (não mexe na saciedade: a agenda já cobra);
  *  • ansiedade: o estresse sobe mais fácil;
  *  • disciplina: estudo/treino rendem menos (o jogador continua no controle);
- *  • fertilidade: o alvo desce; resistência: menos fôlego de corrida.
+ *  • resistência: menos fôlego de corrida.
  */
 function longTerm(s) {
   const e = s.exposure;
@@ -1226,7 +1225,6 @@ function longTerm(s) {
     metabolism: 1 - Math.min(0.15, e.hunger * 0.005),
     anxiety: 1 + Math.min(0.3, (e.sleep + e.stress) * 0.01),
     discipline: 1 - Math.min(0.25, e.sleep * 0.01 + e.stress * 0.005),
-    fertility: Math.min(25, 0.25 * (e.hunger + e.sleep + e.stress)),
     endurance: 1 - Math.min(0.4, (e.sleep + e.hunger + e.health) * 0.01),
   };
 }
@@ -1426,16 +1424,6 @@ function stepState(s, t, dt, events, out) {
   // Penalidade aguda da refeição: exata pela fração do tempo, até o piso.
   if (pen && s.health > MEALS.HEALTH_FLOOR) s.health = Math.max(MEALS.HEALTH_FLOOR, s.health - perH("health") * dt);
   if (s.health >= 80) s.vitality = clamp(s.vitality + (0.5 / 24) * dt);
-
-  // Fertilidade: caminha para um alvo
-  let ft = 85 + (p.resilience - 0.5) * 20;
-  if (anab) ft -= 40;
-  if (fp > 30) ft -= (fp - 30) * 1.5;
-  if (s.stress > 70) ft -= (s.stress - 70) * 0.5;
-  if (s.health < 50) ft -= (50 - s.health) * 0.6;
-  if (s.toxicity > 30) ft -= 15;
-  ft -= lt.fertility;
-  s.fertility = clamp(s.fertility + (clamp(ft) - s.fertility) * Math.min(1, 0.02 * dt));
 
   // Humor: caminha para um alvo
   const pleasure = s.effects.filter((e) => e.id === "pleasure" && e.until > t).reduce((n, e) => n + (e.mag || 0), 0);
@@ -2071,7 +2059,6 @@ function snapshot(s, t) {
       dexterity: r2(s.dexterity),
       accuracy: r2(s.accuracy || 0),
       vigor: r2(s.vigor || 0),
-      fertility: r2(s.fertility),
       // 0–1000: maior valor já alcançado e o piso que não se perde mais.
       peaks: Object.fromEntries(ATTRS.map((k) => [k, r2(s.peaks[k])])),
       floors: Object.fromEntries(ATTRS.map((k) => [k, r2(attrFloor(s, k))])),

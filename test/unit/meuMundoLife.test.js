@@ -16,7 +16,7 @@ function fresh(seed = 7, t = T0) {
 }
 
 function inRange(s) {
-  for (const k of ["energy", "satiety", "mood", "stress", "health", "vitality", "fertility"]) {
+  for (const k of ["energy", "satiety", "mood", "stress", "health", "vitality"]) {
     assert.ok(s[k] >= 0 && s[k] <= 100, `${k} fora de 0–100: ${s[k]}`);
   }
   for (const k of ["intelligence", "strength", "speed"]) {
@@ -340,7 +340,7 @@ test("ritmo: normal, cansado e exausto", () => {
   assert.equal(L.pace(s), L.PACE.EXHAUSTED);
 });
 
-test("treino com whey e anabolizante ganha mais força, e o anabolizante derruba a fertilidade", () => {
+test("treino com whey e anabolizante ganha mais força", () => {
   const plain = fresh(21);
   const juiced = fresh(21);
   for (const s of [plain, juiced]) {
@@ -354,9 +354,9 @@ test("treino com whey e anabolizante ganha mais força, e o anabolizante derruba
   L.simulate(plain, T0 + 4 * H);
   L.simulate(juiced, T0 + 4 * H);
   assert.ok(juiced.strength - plain.strength > 1, `${plain.strength} × ${juiced.strength}`);
-  L.simulate(juiced, T0 + 5 * 24 * H);
-  L.simulate(plain, T0 + 5 * 24 * H);
-  assert.ok(juiced.fertility < plain.fertility - 15, `fertilidade ${juiced.fertility} × ${plain.fertility}`);
+  // fertilidade saiu do jogo (10/12/2026): o estado não tem mais o campo.
+  assert.equal(juiced.fertility, undefined);
+  assert.equal("fertility" in L.snapshot(juiced, T0 + 4 * H).attributes, false);
 });
 
 test("trabalhar rende moedas", () => {

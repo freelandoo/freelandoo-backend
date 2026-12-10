@@ -42,7 +42,6 @@ function rowToState(r) {
     // mig 478: sem energia até dormir (null = normal)
     spent: r.spent || null,
     budget: r.attr_budget || { days: {} },
-    fertility: r.fertility,
     // mig 297: maior valor já alcançado (o piso que não se perde sai dele)
     peaks: r.attr_peaks || { intelligence: r.intelligence, strength: r.strength, speed: r.speed },
     activity: {
@@ -85,7 +84,7 @@ function rowToState(r) {
 const COLS = [
   "energy", "satiety", "mood", "stress", "health", "vitality", "fat_kg", "lean_kg",
   "diabetes_risk", "has_diabetes", "bp_risk", "has_hypertension", "toxicity", "cardiac",
-  "awake_h", "zero_energy_h", "diet", "intelligence", "strength", "speed", "fertility", "attr_peaks",
+  "awake_h", "zero_energy_h", "diet", "intelligence", "strength", "speed", "attr_peaks",
   "activity", "activity_started_at", "activity_until", "activity_bed", "activity_resume", "activity_place",
   "effects", "meals", "day_acc", "status", "died_at", "death_cause", "sim_at",
   "wear_days", "exposure", "boxing", "growth",
@@ -101,7 +100,7 @@ function values(s) {
   return [
     s.energy, s.satiety, s.mood, s.stress, s.health, s.vitality, s.fatKg, s.leanKg,
     s.diabetesRisk, s.hasDiabetes, s.bpRisk, s.hasHypertension, s.toxicity, s.cardiac,
-    s.awakeH, s.zeroEnergyH, s.diet, s.intelligence, s.strength, s.speed, s.fertility, JSON.stringify(s.peaks),
+    s.awakeH, s.zeroEnergyH, s.diet, s.intelligence, s.strength, s.speed, JSON.stringify(s.peaks),
     a.kind, iso(a.startedAt), iso(a.until),
     a.bed ? JSON.stringify(a.bed) : null,
     a.resume ? JSON.stringify(a.resume) : null,
@@ -165,6 +164,8 @@ class MeuMundoLifeStorage {
       "id_user", "generation", "seed", "personality", "height_m", "born_at",
       "species", "sex", "lineage_gen", "parent_a", "parent_b", "origin", "genetics", "frozen_at",
       ...COLS,
+      // fertilidade saiu do jogo (10/12/2026): a coluna da mig 295 ficou morta, mas é NOT NULL.
+      "fertility",
     ];
     const vals = [
       idUser, generation, s.seed, JSON.stringify(s.personality), s.heightM, iso(s.simAt),
@@ -172,6 +173,7 @@ class MeuMundoLifeStorage {
       meta.origin || "hospede", meta.genetics ? JSON.stringify(meta.genetics) : null,
       s.status === "capsule" ? iso(s.simAt) : null,
       ...values(s),
+      0,
     ];
     const r = await c.query(
       `INSERT INTO tb_mm_character (${cols.join(", ")})
