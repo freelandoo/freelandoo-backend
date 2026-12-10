@@ -190,6 +190,8 @@ router.post("/life/newcomer", ...admin, asyncHandler(MeuMundoController.lifeNewc
 router.get("/characters", ...admin, asyncHandler(MeuMundoController.characters));
 router.post("/characters/fuse", ...admin, asyncHandler(MeuMundoController.characterFuse));
 router.post("/characters/test-grant", ...ferramenta, asyncHandler(MeuMundoController.characterTestGrant));
+// 09/12: o admin zera o PRÓPRIO progresso do jogo (só a conta do token, numa transação).
+router.post("/progress/reset", ...ferramenta, rateLimit.checkout, asyncHandler(MeuMundoController.resetMyProgress));
 // 07/12: o admin põe o personagem ativo jovem ou adulto (testar os corpos); o serviço também confere o papel.
 router.post("/characters/admin-stage", ...ferramenta, asyncHandler(MeuMundoController.characterAdminStage));
 router.post("/characters/:id/use", ...admin, asyncHandler(MeuMundoController.characterUse));

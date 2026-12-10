@@ -542,6 +542,11 @@ async function domainsPlace(req, res) {
   return reply(res, await domains().place(req.user.id_user, req.body || {}));
 }
 
+// 09/12 (só admin): zera o PRÓPRIO progresso do Meu Mundo para testar do zero (pede { confirm: "ZERAR" }).
+async function resetMyProgress(req, res) {
+  return reply(res, await require("../services/MeuMundoResetService").resetMine(req.user.id_user, req.body || {}));
+}
+
 // TESTE (hoje só admin joga): ganha um personagem da espécie na cápsula.
 async function characterTestGrant(req, res) {
   return reply(res, await MeuMundoCharacterService.testGrant(req.user.id_user, req.body || {}));
@@ -565,6 +570,7 @@ async function adminStatus(_req, res) {
 }
 
 module.exports = {
+  resetMyProgress,
   gachaGet, gachaPull, gachaRecover, gachaHistory, gachaTickets, characterSummon, characterFragmentsBuy, inviteClaim, inviteGet, inviteReward,
   clanGet,
   clanChoose,
