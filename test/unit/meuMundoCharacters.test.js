@@ -50,6 +50,19 @@ test("personagens — ESPELHO: o TS do front e o back dão o mesmo resultado", a
     assert.equal(C.fusionTemper("psicopata", "covarde", a), F.fusionTemper("psicopata", "covarde", a));
   }
   assert.deepEqual(C.LEGACY_SPECIES, F.LEGACY_SPECIES);
+  // classe do personagem (10/12/2026)
+  for (const seed of [1, 7, 99, 123456, 2147483646]) {
+    for (const sp of ["raposa", "aurion", "ciborgue"]) {
+      assert.equal(C.birthRank(seed, sp), F.birthRank(seed, sp));
+      assert.equal(C.legacyRank(seed, sp), F.legacyRank(seed, sp));
+    }
+    for (const r of C.CHAR_RANKS) {
+      assert.equal(C.rankVigor(seed, r), F.rankVigor(seed, r));
+      assert.deepEqual(C.mixRank(r, "C", seed % 2 === 0, seed), F.mixRank(r, "C", seed % 2 === 0, seed));
+      const st = { strength: 33.33, intelligence: 12, dexterity: 7.5, speed: 20, accuracy: 9, hp: 100 };
+      assert.deepEqual(C.rankedStats(st, r), F.rankedStats(st, r));
+    }
+  }
 });
 
 test("crescer: 1,00 m ao nascer → jovem em 30 dias ativos → altura final em mais 30", () => {
@@ -235,4 +248,63 @@ test("mistura (03/12/2026): o padrão é a faixa da vida e o % acima dele é o e
   assert.equal(o.attrs.accuracy.pct, null, "padrão 0: sem %");
   assert.equal(o.attrs.accuracy.min, 4);
   assert.ok(o.total.pct > 0);
+});
+
+test("classe (10/12/2026): sorteio pela semente nas proporções do plano; deuses nascem no mínimo S", () => {
+  const sum = C.CHAR_RANKS.reduce((a, k) => a + C.CHAR_RANK_WEIGHT[k], 0);
+  assert.equal(Math.round(sum * 100) / 100, 100, "as chances somam 100%");
+  const n = {};
+  const N = 100000;
+  for (let i = 1; i <= N; i++) {
+    const r = C.rollCharRank((i * 2654435761) >>> 0);
+    n[r] = (n[r] || 0) + 1;
+  }
+  for (const k of C.CHAR_RANKS) assert.ok(Math.abs((n[k] || 0) / N * 100 - C.CHAR_RANK_WEIGHT[k]) < 0.6, `${k}: ${(n[k] || 0) / N * 100}%`);
+  assert.equal(C.rollCharRank(4242), C.rollCharRank(4242), "determinístico");
+  for (let s = 1; s < 3000; s++) {
+    assert.ok(C.charRankIndex(C.birthRank(s, "aurion")) >= C.charRankIndex("S"), "deus ≥ S");
+    assert.ok(C.charRankIndex(C.legacyRank(s, "zephyra")) >= C.charRankIndex("S"), "deus antigo sobe para S");
+    assert.equal(C.legacyRank(s, "raposa"), C.rollCharRank(s), "quem existe: a própria semente, sem piso");
+  }
+  assert.equal(C.rankFloor("raposa"), "E");
+  assert.equal(C.rankFloor("aurion"), "S");
+});
+
+test("classe: bônus nos 5 atributos (na ficha, nunca no estado), vigor na faixa da classe", () => {
+  const st = { strength: 100, intelligence: 50, dexterity: 10, speed: 20, accuracy: 0, hp: 77 };
+  assert.equal(C.rankedStats(st, "E"), st, "E = sem bônus");
+  assert.equal(C.rankedStats(st, null), st, "sem classe = sem bônus");
+  const m = C.rankedStats(st, "divine");
+  assert.equal(m.strength, 130);
+  assert.equal(m.intelligence, 65);
+  assert.equal(m.hp, 77, "só os 5 atributos");
+  assert.equal(st.strength, 100, "não mexe no original");
+  assert.equal(C.rankedStats(st, "S").speed, 22.4);
+  for (const r of C.CHAR_RANKS) {
+    const [lo, hi] = C.CHAR_RANK_VIGOR[r];
+    for (let s = 1; s < 200; s++) {
+      const v = C.rankVigor(s, r);
+      assert.ok(v >= lo - 1e-9 && v <= hi + 1e-9, `${r} ${v}`);
+    }
+  }
+  for (let i = 1; i < C.CHAR_RANKS.length; i++) assert.ok(C.CHAR_RANK_PCT[C.CHAR_RANKS[i]] > C.CHAR_RANK_PCT[C.CHAR_RANKS[i - 1]], "bônus cresce com a classe");
+});
+
+test("classe na mistura: a maior dos pais, sobe um degrau às vezes (25/10% + 10 do selo), nunca desce", () => {
+  let upSame = 0, upDiff = 0, upQ = 0;
+  const N = 20000;
+  for (let s = 1; s <= N; s++) {
+    const a = C.mixRank("B", "B", false, s);
+    assert.ok(a.rank === "B" || a.rank === "A");
+    if (a.up) upSame++;
+    const b = C.mixRank("E", "A", false, s);
+    assert.ok(b.rank === "A" || b.rank === "S", "a maior dos dois");
+    if (b.up) upDiff++;
+    if (C.mixRank("E", "A", true, s).up) upQ++;
+    assert.equal(C.mixRank("divine", "C", true, s).rank, "divine", "topo não passa de Mítica");
+  }
+  assert.ok(Math.abs(upSame / N - 0.25) < 0.015, `mesma ${upSame / N}`);
+  assert.ok(Math.abs(upDiff / N - 0.1) < 0.012, `diferente ${upDiff / N}`);
+  assert.ok(Math.abs(upQ / N - 0.2) < 0.015, `com selo ${upQ / N}`);
+  assert.equal(C.mixRank("divine", "divine", false, 1).chance, 0);
 });

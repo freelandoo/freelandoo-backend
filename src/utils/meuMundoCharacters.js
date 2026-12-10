@@ -483,6 +483,104 @@ function mixCount(countA                           , countB                     
   return 1 + Math.max(Number(countA) || 0, Number(countB) || 0)
 }
 
+// ═══ CLASSE DO PERSONAGEM (10/12/2026, pedido do Alex) ═══
+// A mesma escala de classe dos itens (E … Lendária) e, no topo, "Mítica" (chave interna `divine`, a mesma
+// cor/ordem dos itens). A classe é do INDIVÍDUO: sorteada pela semente ao despertar (deuses no mínimo S),
+// sobe na mistura e nunca desce. Ela multiplica os 5 atributos NA ENTRADA DA FICHA (rankedStats: o que se vê
+// e o que luta), não no estado da vida, e dá a faixa do vigor de nascença (longevidade). Gravada uma vez em
+// `genetics.rank` pelo servidor; o cliente só desenha.
+
+                                                                                                
+const CHAR_RANKS                      = Object.freeze(["E", "D", "C", "B", "A", "S", "SS", "SSR", "legendary", "divine"]              )
+/** Chance do sorteio ao despertar (%; somam 100). */
+const CHAR_RANK_WEIGHT                                     = Object.freeze({ E: 30, D: 22, C: 16, B: 12, A: 8, S: 5, SS: 3.5, SSR: 2, legendary: 1, divine: 0.5 })
+/** Bônus sobre os 5 atributos (%). */
+const CHAR_RANK_PCT                                     = Object.freeze({ E: 0, D: 2, C: 4, B: 6, A: 9, S: 12, SS: 16, SSR: 20, legendary: 25, divine: 30 })
+/** Faixa do vigor de nascença (fração sobre a base da expectativa de vida). */
+const CHAR_RANK_VIGOR                                                        = Object.freeze({
+  E: [-0.15, -0.08], D: [-0.08, -0.04], C: [-0.04, 0], B: [0, 0.03], A: [0.03, 0.06],
+  S: [0.06, 0.09], SS: [0.09, 0.11], SSR: [0.11, 0.13], legendary: [0.13, 0.14], divine: [0.14, 0.15],
+})
+/** Piso dos deuses ao despertar. */
+const GOD_RANK_FLOOR           = "S"
+/** Mistura: chance de subir um degrau (mesma classe dos dois / classes diferentes) e o extra do selo de qualidade. */
+const RANK_MIX = Object.freeze({ SAME: 0.25, DIFF: 0.1, QUALITY: 0.1 })
+
+const RANK_SALT = 0x2c1a55
+const RANK_MIX_SALT = 0x7a11e5
+
+const isCharRank = (r         )                => typeof r === "string" && (CHAR_RANKS                     ).includes(r)
+/** Posição na escala (0 = E); classe desconhecida = E. */
+const charRankIndex = (r                           )         => Math.max(0, (CHAR_RANKS                     ).indexOf(String(r)))
+/** A maior das duas classes. */
+const maxCharRank = (a                           , b                           )           => CHAR_RANKS[Math.max(charRankIndex(a), charRankIndex(b))]
+
+/** Piso de nascença da espécie: deus S, o resto E. */
+function rankFloor(species                           )           {
+  return speciesById(species)?.kind === "god" ? GOD_RANK_FLOOR : "E"
+}
+
+/** Sorteio pela semente (determinístico) entre as classes ≥ `floor`, nas mesmas proporções. */
+function rollCharRank(seed        , floor                            = "E")           {
+  const from = charRankIndex(floor)
+  const pool = CHAR_RANKS.slice(from)
+  const total = pool.reduce((a, k) => a + CHAR_RANK_WEIGHT[k], 0)
+  let u = rngOf((Number(seed) || 1) ^ RANK_SALT)() * total
+  for (const k of pool) {
+    u -= CHAR_RANK_WEIGHT[k]
+    if (u < 0) return k
+  }
+  return pool[pool.length - 1]
+}
+
+/** Classe de nascença de quem DESPERTA (fragmentos, prêmio, convocação): sorteio acima do piso da espécie. */
+const birthRank = (seed        , species                           )           => rollCharRank(seed, rankFloor(species))
+
+/**
+ * Classe de quem já existia antes da regra: a própria semente sem piso (não rebaixa ninguém) e, se for deus
+ * abaixo de S, sobe para S.
+ */
+const legacyRank = (seed        , species                           )           => maxCharRank(rollCharRank(seed, "E"), rankFloor(species))
+
+/**
+ * Classe do filho da mistura: a maior dos pais, com chance de subir um degrau (25% mesma classe, 10% classes
+ * diferentes; +10 pontos se algum pai tem o selo de qualidade). Nunca desce; o topo é Mítica.
+ */
+function mixRank(rankA                           , rankB                           , quality         , seed        )                                                                  {
+  const base = maxCharRank(rankA, rankB)
+  const same = charRankIndex(rankA) === charRankIndex(rankB)
+  const chance = Math.round(((same ? RANK_MIX.SAME : RANK_MIX.DIFF) + (quality ? RANK_MIX.QUALITY : 0)) * 100) / 100
+  const top = charRankIndex(base) >= CHAR_RANKS.length - 1
+  const up = !top && rngOf((Number(seed) || 1) ^ RANK_MIX_SALT)() < chance
+  return { rank: up ? CHAR_RANKS[charRankIndex(base) + 1] : base, base, up, chance: top ? 0 : chance }
+}
+
+/** O multiplicador da classe (1 + bônus). */
+const rankMult = (rank                           )         => 1 + (CHAR_RANK_PCT[CHAR_RANKS[charRankIndex(rank)]] || 0) / 100
+
+/**
+ * Os atributos com o bônus da classe (FUSION_ATTRS × rankMult, 2 casas). Entra na ficha, no Poder e na luta,
+ * nunca no estado da vida. Os outros campos passam iguais. Sem classe (null) = sem bônus.
+ */
+function rankedStats                                   (stats   , rank                           )    {
+  if (!stats || !rank) return stats
+  const m = rankMult(rank)
+  if (m === 1) return stats
+  const out                          = { ...stats }
+  for (const k of FUSION_ATTRS) {
+    const v = Number(stats[k])
+    if (Number.isFinite(v)) out[k] = Math.round(v * m * 100) / 100
+  }
+  return out     
+}
+
+/** Vigor de nascença pela classe e pela semente (fração; o mesmo valor sempre). */
+function rankVigor(seed        , rank                           )         {
+  const [lo, hi] = CHAR_RANK_VIGOR[CHAR_RANKS[charRankIndex(rank)]]
+  const v = rngOf((Number(seed) || 1) ^ 0x10e6e7)()
+  return Math.round((lo + (hi - lo) * v) * 10000) / 10000
+}
+
 // ═══ LABORATÓRIO DE CRIOGENIA (refeito em 02/12/2026, pedido do Alex) ═══
 // O laboratório tem o FREEZER (congela e descongela), a MISTURA e USAR FRAGMENTOS. Embrião, genética,
 // acelerador e o item Cápsula saíram do jogo. Todo personagem que chega (fragmentos, mistura, prêmio)
@@ -569,4 +667,4 @@ const LEGACY_SPECIES                                                            
   "vampira-adulta": { species: "vampiro", sex: "f" },
 })
 
-module.exports = { MONSTER_KIT, monsterBodiesOfKit, LINE_SPECIES, LINE_KIT, lineSpeciesOfKit, lineClan, linesOfClan, SPECIES, SPECIES_IDS, speciesById, bodySex, bodyVoicePitch, YOUNG_SUFFIX, YOUNG_SPECIES, adultBody, speciesSex, speciesBody, GROW, birthHeight, speciesHeight, activeDays, trainedDays, CAPSULE, FUSION, FUSION_ATTRS, fusionInherit, fusionSpecies, fusionSeed, fusionPersonality, fusionTemper, MIX_GRADE, mixGrade, mixPercent, mixInherit, mixSpecies, canMix, BIRTH_ATTRS, mixOutlook, mixCount, FRAGMENT_NEED, playableSpecies, fragmentNeed, FRAGMENT_SHOP, fragmentPrice, arrivalGrowth, serialText, LEGACY_SPECIES };
+module.exports = { MONSTER_KIT, monsterBodiesOfKit, LINE_SPECIES, LINE_KIT, lineSpeciesOfKit, lineClan, linesOfClan, SPECIES, SPECIES_IDS, speciesById, bodySex, bodyVoicePitch, YOUNG_SUFFIX, YOUNG_SPECIES, adultBody, speciesSex, speciesBody, GROW, birthHeight, speciesHeight, activeDays, trainedDays, CAPSULE, FUSION, FUSION_ATTRS, fusionInherit, fusionSpecies, fusionSeed, fusionPersonality, fusionTemper, MIX_GRADE, mixGrade, mixPercent, mixInherit, mixSpecies, canMix, BIRTH_ATTRS, mixOutlook, mixCount, CHAR_RANKS, CHAR_RANK_WEIGHT, CHAR_RANK_PCT, CHAR_RANK_VIGOR, GOD_RANK_FLOOR, RANK_MIX, isCharRank, charRankIndex, maxCharRank, rankFloor, rollCharRank, birthRank, legacyRank, mixRank, rankMult, rankedStats, rankVigor, FRAGMENT_NEED, playableSpecies, fragmentNeed, FRAGMENT_SHOP, fragmentPrice, arrivalGrowth, serialText, LEGACY_SPECIES };
