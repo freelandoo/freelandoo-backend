@@ -18,22 +18,24 @@ const { RANK_ORDER } = require("./rank");
 const RULES_VERSION = "durability-v1";
 const MAX = 100;
 
-const DESIGN = Object.freeze({
+// F8: objetos abertos (não congelados) para a config central (rules/designConfig.js) aplicar a versão
+// gravada pelo admin. Ninguém fora dela escreve aqui.
+const DESIGN = {
   /** Abaixo disto a peça começa a render menos. */
   floor: 40,
   /** Perda máxima de rendimento (em 0). */
   maxPenalty: 0.25,
   /** Perda por luta: base + por golpe, antes dos multiplicadores. */
-  edge: Object.freeze({ base: 0.3, perHit: 0.03 }),
+  edge: { base: 0.3, perHit: 0.03 },
   /** A estrutura da arma gasta esta fração da afiação. */
   weaponWear: 0.4,
-  armor: Object.freeze({ base: 0.3, perHitTaken: 0.05 }),
+  armor: { base: 0.3, perHitTaken: 0.05 },
   /** Acessório gasta esta fração da proteção. */
   trinketWear: 0.5,
   /** Teto da perda numa luta só (por medida). */
   capPerFight: 2.5,
   /** Resultado → multiplicador. */
-  outcome: Object.freeze({ perfect: 0.5, normal: 1, hard: 1.4, loss: 1.6 }),
+  outcome: { perfect: 0.5, normal: 1, hard: 1.4, loss: 1.6 },
   /** Vitória difícil: tomou ao menos isto de golpes OU durou ao menos isto (s). */
   hardHitsTaken: 12,
   hardSeconds: 120,
@@ -42,7 +44,7 @@ const DESIGN = Object.freeze({
   /** Manutenção: moedas por ponto que falta, × (1 + rankCost × índice da classe), arredondado para cima. */
   coinsPerPoint: 0.2,
   rankCost: 0.3,
-});
+};
 
 /** Conjunto de Conservação: nº de runas dele na peça → corte da perda. */
 const CONSERVATION_STEPS = Object.freeze({ 2: 0.15, 4: 0.35, 6: 0.6 });

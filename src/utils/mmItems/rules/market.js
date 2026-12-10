@@ -13,19 +13,20 @@ const Chars = require("../../meuMundoCharacters");
 const MARKET_VERSION = "market-v1";
 const MARK = "marco_mercado";
 
-const DESIGN = Object.freeze({
+// F8: aberto para a config central (rules/designConfig.js) aplicar a versão do admin.
+const DESIGN = {
   // preço em Marcos; o mínimo segue o peso do personagem (especial/deus = os fragmentos que ele pede)
-  PRICE_MIN: Object.freeze({ common: 30, special: 200, god: 250 }),
+  PRICE_MIN: { common: 30, special: 200, god: 250 },
   PRICE_MAX: 20000,
   // taxa do mercado (sumidouro): sai de quem vende, some do jogo. Arredonda para baixo, mínimo 1.
   FEE_PCT: 10,
   // ganho só jogando: vitória conferida (luta com saque) — Domínio 7+ e chefe pagam mais; teto por dia
-  EARN: Object.freeze({ WIN: 1, DOMAIN_HIGH: 3, BOSS: 10, DAILY_CAP: 40 }),
+  EARN: { WIN: 1, DOMAIN_HIGH: 3, BOSS: 10, DAILY_CAP: 40 },
   // pilha da moeda (venda nunca perde Marcos por teto: o crédito usa este teto, não o 9999 das pilhas)
   STACK_MAX: 999999,
   // quantos anúncios abertos por pessoa
   OPEN_MAX: 5,
-});
+};
 
 /** "common" | "special" | "god" — a faixa de preço da espécie. */
 function priceTier(species) {

@@ -34,17 +34,19 @@ const FAMILIES = Object.freeze({
 const FAMILY_OF = Object.freeze(Object.fromEntries(Object.entries(FAMILIES).flatMap(([f, ks]) => ks.map((k) => [k, f]))));
 
 /** Afinidade de uma casa → famílias aceitas. */
-const AFFINITY = Object.freeze({
+// F8: AFFINITY, DESIGN e DROP abertos para a config central (rules/designConfig.js); a lista de cada
+// afinidade continua congelada (a config troca a lista inteira, só ampliando).
+const AFFINITY = {
   off: Object.freeze(["off", "mys"]),
   def: Object.freeze(["def"]),
   util: Object.freeze(["util"]),
   any: Object.freeze(["off", "def", "mys", "util"]),
-});
+};
 
-const DESIGN = Object.freeze({
+const DESIGN = {
   maxSockets: 6,
   /** Engastes abertos pela classe da peça (índice = RANK_ORDER: E…Divina). */
-  socketsByRank: Object.freeze({ E: 1, D: 1, C: 2, B: 2, A: 3, S: 3, SS: 4, SSR: 4, legendary: 5, divine: 6 }),
+  socketsByRank: { E: 1, D: 1, C: 2, B: 2, A: 3, S: 3, SS: 4, SSR: 4, legendary: 5, divine: 6 },
   /** Estrelas da arma que abrem +1 engaste cada (teto maxSockets). */
   starSockets: Object.freeze([3, 5]),
   /** Afinidade das 6 casas: 0–2 à esquerda, 3–5 à direita. */
@@ -78,15 +80,15 @@ const DESIGN = Object.freeze({
   /** Refinar de r para r+1 custa round(refineBase × (r+1) × mult) + 1 runa doadora (mesma chave, grau ≥). */
   refineBase: 12,
   /** Despertar para o estágio s custa round(awakenCost[s-1] × mult). */
-  awakenCost: Object.freeze([150, 400, 900]),
+  awakenCost: [150, 400, 900],
   /** Dissolver devolve esta fração do pó investido + o valor do grau. */
   dissolveBack: 0.8,
-  gradeDust: Object.freeze([5, 15, 45, 135, 405]),
+  gradeDust: [5, 15, 45, 135, 405],
   /** Fusão: N iguais (mesma chave e grau) → 1 do grau seguinte. */
   fuseIn: 3,
   /** Conjunto de runas na MESMA peça: nº de runas → fração do subteto `set` em cada chave do conjunto. */
   setSteps: Object.freeze({ 2: 0.15, 4: 0.35, 6: 0.6 }),
-});
+};
 
 /** Conjuntos: um por Domínio (a mitologia do jogo), duas chaves cada. */
 const SETS = Object.freeze([
@@ -280,11 +282,11 @@ function secondaryOf(key, seed) {
  *   • elite da rua: chance pequena, grau I–II, sem conjunto.
  * Chave principal: 70% uma das duas do conjunto, senão qualquer chave de luta. Nunca sai de giro pago aqui.
  */
-const DROP = Object.freeze({
+const DROP = {
   /** Setor → chance (0–1) de cair uma runa na vitória. */
-  sectorChance: Object.freeze({ 7: 0.2, 8: 0.25, 9: 0.3 }),
+  sectorChance: { 7: 0.2, 8: 0.25, 9: 0.3 },
   /** Grau base do Domínio (o chefe soma 1). Segue a ordem dos Domínios (nível pedido 5…29). */
-  domainGrade: Object.freeze({ floresta: 1, canion: 2, gelo: 2, fabrica: 3, vulcao: 3, orbital: 4, vermelha: 4 }),
+  domainGrade: { floresta: 1, canion: 2, gelo: 2, fabrica: 3, vulcao: 3, orbital: 4, vermelha: 4 },
   eliteChance: 0.03,
   /** Elite: chance do grau II (o resto é grau I). */
   eliteGradeII: 0.25,
@@ -292,7 +294,7 @@ const DROP = Object.freeze({
   eliteConservation: 0.5,
   /** Fração das runas de conjunto que nascem numa chave do próprio conjunto. */
   setKeyShare: 0.7,
-});
+};
 
 /** Chave principal pelo conjunto: `R()` em [0,1). */
 function pickKey(setId, R) {

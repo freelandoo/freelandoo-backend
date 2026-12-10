@@ -92,6 +92,7 @@
     "test:meu-mundo-runas": "node test/meu-mundo-runas.e2e.js",
     "test:meu-mundo-durabilidade": "node test/meu-mundo-durabilidade.e2e.js",
     "test:meu-mundo-mercado": "node test/meu-mundo-mercado.e2e.js",
+    "test:meu-mundo-economia": "node test/meu-mundo-economia.e2e.js",
     "test:meu-mundo-chat": "node --test test/meu-mundo-chat.e2e.js",
     "test:academy-partner": "node test/academy-partner.e2e.js",
     "test:authz": "node test/authz-conta.e2e.js && node test/authz-feed.e2e.js && node test/authz-comunidades.e2e.js && node test/authz-site.e2e.js && node test/authz-comercio.e2e.js && node test/authz-atendimento.e2e.js && node test/authz-meu-mundo-itens.e2e.js && node test/authz-admin.e2e.js && node test/authz-admin-dados.e2e.js && node test/authz-meu-mundo.e2e.js",

@@ -250,5 +250,9 @@ router.post("/chat/global", ...admin, rateLimit.chat, asyncHandler(MeuMundoContr
 router.post("/chat/global/:id/report", ...admin, rateLimit.chat, asyncHandler(MeuMundoController.chatReport));
 router.post("/chat/direct", ...admin, asyncHandler(MeuMundoController.chatDirect));
 router.get("/status", ...ferramenta, asyncHandler(MeuMundoController.adminStatus));
+// Runas v2 F8: config central de design (números de runas, desgaste, saque, mercado) e economia real.
+router.get("/design-config", ...ferramenta, asyncHandler(MeuMundoController.designConfigGet));
+router.post("/design-config", ...ferramenta, rateLimit.mmItems, asyncHandler(MeuMundoController.designConfigSave));
+router.get("/economia", ...ferramenta, asyncHandler(MeuMundoController.economyOverview));
 
 module.exports = router;

@@ -13,7 +13,7 @@ function reply(res, out) {
   res.set("Cache-Control", "no-store");
   // F6: prédio fechado manda o nível que abre (o cliente desenha o cadeado com ele)
   // D1: Domínio fechado diz também se falta o nível ("trainer") ou a travessia ("crossing", de onde)
-  if (out && out.error) return res.status(out.statusCode || 400).json({ error: out.error, code: out.code, ...(out.level ? { level: out.level } : {}), ...(out.need ? { need: out.need } : {}), ...(out.from ? { from: out.from } : {}) });
+  if (out && out.error) return res.status(out.statusCode || 400).json({ error: out.error, code: out.code, ...(out.level ? { level: out.level } : {}), ...(out.need ? { need: out.need } : {}), ...(out.from ? { from: out.from } : {}), ...(Array.isArray(out.errors) ? { errors: out.errors } : {}), ...(Array.isArray(out.keys) ? { keys: out.keys } : {}), ...(Number.isInteger(out.version) ? { version: out.version } : {}) });
   return res.json(out);
 }
 
@@ -596,6 +596,16 @@ async function certificate(req, res) {
   return res.json(out);
 }
 
+// Runas v2 F8: config central de design (versão + auditoria) e painel de economia (só números do banco)
+async function designConfigGet(_req, res) {
+  return reply(res, await require("../services/MeuMundoDesignConfigService").get());
+}
+async function designConfigSave(req, res) {
+  return reply(res, await require("../services/MeuMundoDesignConfigService").save(req.user.id_user, req.body || {}));
+}
+async function economyOverview(_req, res) {
+  return reply(res, await require("../services/MeuMundoEconomyService").overview());
+}
 async function adminStatus(_req, res) {
   return reply(res, await MeuMundoService.status());
 }
@@ -611,6 +621,9 @@ module.exports = {
   adminNeighborhood,
   adminSession,
   adminStatus,
+  designConfigGet,
+  designConfigSave,
+  economyOverview,
   adminHouseLevel,
   houseEnter,
   houseExit,
