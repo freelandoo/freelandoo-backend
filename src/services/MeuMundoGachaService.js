@@ -11,6 +11,7 @@
 const crypto = require("crypto");
 const pool = require("../databases");
 const Rules = require("../utils/mmItems/rules/gacha");
+const Collection = require("../utils/mmItems/rules/collection");
 const Gear = require("../utils/meuMundoGear");
 const GearStore = require("../storages/MeuMundoGearStorage");
 const GachaStore = require("../storages/MeuMundoGachaStorage");
@@ -209,6 +210,18 @@ class MeuMundoGachaService {
     const list = await GachaStore.history(pool, idUser, { before, limit });
     const items = list.map((r) => ({ key: r.actionKey, at: r.at, ...r.result }));
     return { items, next: items.length === limit ? items[items.length - 1].at : null };
+  }
+
+  /**
+   * GET /meu-mundo/admin/gacha/collection — F6 (09/12/2026): a COLEÇÃO. Cada jogável com os fragmentos da
+   * mochila × o que pede ("Íris 143/250, faltam 107"), quantos a pessoa já tem (vivo/cápsula) e a rota de
+   * obtenção gerada do catálogo (rules/collection.js). Só leitura.
+   */
+  static async collection(idUser) {
+    const items = Collection.catalog().map((c) => c.item);
+    const have = await GearStore.qtyMap(pool, idUser, items);
+    const owned = await GachaStore.ownedBySpecies(pool, idUser);
+    return { version: Collection.COLLECTION_VERSION, items: Collection.collection(have, owned) };
   }
 
   static async sparkNow(idUser) {

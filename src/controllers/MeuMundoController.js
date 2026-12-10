@@ -377,6 +377,9 @@ async function gachaRecover(req, res) {
 async function gachaTickets(req, res) {
   return reply(res, await gacha().buyTickets(req.user.id_user, req.body || {}));
 }
+async function gachaCollection(req, res) {
+  return reply(res, await gacha().collection(req.user.id_user));
+}
 async function gachaHistory(req, res) {
   return reply(res, await gacha().history(req.user.id_user, req.query || {}));
 }
@@ -590,7 +593,7 @@ async function adminStatus(_req, res) {
 }
 
 module.exports = {
-  gachaGet, gachaPull, gachaRecover, gachaHistory, gachaTickets, characterSummon, characterFragmentsBuy, inviteClaim, inviteGet, inviteReward,
+  gachaGet, gachaPull, gachaRecover, gachaHistory, gachaCollection, gachaTickets, characterSummon, characterFragmentsBuy, inviteClaim, inviteGet, inviteReward,
   clanGet,
   clanChoose,
   clanChange,

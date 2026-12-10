@@ -67,7 +67,7 @@ const fail = (code) => {
 // "skin" = valor gravado na mig 340 (os primeiros personagens, "fundadores"); não existe skin no jogo.
 /** Espécies fora do jogo que só o teste do admin joga (sem vaga, já como ativo). */
 const ADMIN_PLAY_ONLY = new Set(["golem"]);
-const ORIGIN_OF_SOURCE = { skin: "skin", prize: "prize", gift: "gift", admin_test: "admin_test", lab: "lab" };
+const ORIGIN_OF_SOURCE = { skin: "skin", prize: "prize", gift: "gift", admin_test: "admin_test", lab: "lab", summon: "summon" };
 const KEY_RE = /^[A-Za-z0-9_-]{8,64}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const newSeed = () => crypto.randomInt(1, 2 ** 31 - 1);
@@ -158,6 +158,7 @@ function summary(row, s, k, now) {
     lifeLeftDays: Math.max(0, Math.round(Life.LIFE.DAYS - (s.wearDays || 0))),
     lineage: row.lineage_gen,
     origin: row.origin,
+    summonSeries: row.summon_series == null ? null : Number(row.summon_series),
     petName: so.petName || null,
     temper: so.temper,
     attrs: Object.fromEntries(Life.ATTRS.map((x) => [x, Math.round(Number(s[x]) || 0)])),
@@ -567,7 +568,9 @@ class MeuMundoCharacterService {
     if (!KEY_RE.test(key)) return fail("key");
     return LifeService().withLife(idUser, async (s, ctx) => {
       const c = ctx.client;
-      const grant = await LS.addGrant(c, idUser, { species: o.species, sex: Chars.speciesSex(o.species, body.sex), source: "prize", ref: `summon:${key}` });
+      // F6 (09/12/2026): fonte própria 'summon' (antes 'prize'); a chave antiga ainda conta como repetição
+      if (await LS.grantByRef(c, idUser, "prize", `summon:${key}`)) return { summoned: null, repeat: true };
+      const grant = await LS.addGrant(c, idUser, { species: o.species, sex: Chars.speciesSex(o.species, body.sex), source: "summon", ref: `summon:${key}` });
       if (!grant) return { summoned: null, repeat: true };
       if (s.status === "alive" && (await LS.capsuleCount(c, idUser)) >= Chars.CAPSULE.SLOTS) return fail("full");
       const GearStore = require("../storages/MeuMundoGearStorage");
@@ -582,8 +585,11 @@ class MeuMundoCharacterService {
       if (!target) return fail("notFound");
       const frozen = await freezeActive(c, s, ctx, "summon");
       if (frozen) return frozen;
+      // F6: número de série da espécie entre os convocados (lock por espécie; dado uma vez, nunca reescrito)
+      const series = await LS.assignSummonSeries(c, target.id_character, o.species);
+      await LS.insertEvents(c, target.id_character, [{ at: ctx.now, kind: "summoned", data: { series, used: o.need, item: o.item } }]);
       await thawInto(c, ctx, target, before);
-      return { summoned: { id: target.id_character, species: o.species, used: o.need } };
+      return { summoned: { id: target.id_character, species: o.species, used: o.need, series } };
     }).then((out) => (out && !out.error ? MeuMundoCharacterService.withList(idUser, out) : out));
   }
 
@@ -642,6 +648,8 @@ class MeuMundoCharacterService {
         diedAt: iso(row.died_at),
         deathCause: row.death_cause || null,
         origin: row.origin,
+        // F6: convocado no Laboratório — "Íris nº 3" (os de antes da mig 487 não têm série)
+        summonSeries: row.summon_series == null ? null : Number(row.summon_series),
         lineage: row.lineage_gen,
         stage: s.growth && s.growth.stage === "adult" ? "adult" : "young",
         activeDays: Chars.activeDays(s.growth, t),

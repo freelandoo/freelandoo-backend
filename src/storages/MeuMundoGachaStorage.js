@@ -35,6 +35,15 @@ class MeuMundoGachaStorage {
     );
   }
 
+  /** F6: quantos personagens a pessoa tem por espécie (vivo ou na cápsula). */
+  static async ownedBySpecies(c, idUser) {
+    const r = await c.query(
+      `SELECT species, COUNT(*)::int AS n FROM tb_mm_character WHERE id_user = $1 AND status IN ('alive', 'capsule') AND species IS NOT NULL GROUP BY species`,
+      [idUser]
+    );
+    return Object.fromEntries(r.rows.map((x) => [x.species, x.n]));
+  }
+
   /** Histórico: os recibos dos giros, do mais novo ao mais velho; `before` = cursor (ISO do último visto). */
   static async history(c, idUser, { before = null, limit = 20 } = {}) {
     const r = await c.query(
