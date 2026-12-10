@@ -391,6 +391,9 @@ const marketBuy = (req, res) => gatedFeature(req, res, "char_market", async () =
 // Venda de personagens por R$ (10/12/2026, V0): aba da plataforma games; flag MM_CHAR_SALE_ENABLED (sem ela, 503)
 const charSale = () => require("../services/MeuMundoCharSaleService");
 const charSaleMine = async (req, res) => reply(res, await charSale().mine(req.user.id_user));
+const charSaleList = async (req, res) => reply(res, await charSale().list(req.user.id_user, req.body || {}));
+const charSalePrice = async (req, res) => reply(res, await charSale().price(req.user.id_user, req.params.id, req.body || {}));
+const charSaleCancel = async (req, res) => reply(res, await charSale().cancel(req.user.id_user, req.params.id, req.body || {}));
 async function gachaHistory(req, res) {
   return reply(res, await gacha().history(req.user.id_user, req.query || {}));
 }
@@ -625,7 +628,7 @@ async function adminStatus(_req, res) {
 module.exports = {
   resetMyProgress,
   marketBrowse, marketMine, marketDetail, marketList, marketCancel, marketBuy,
-  charSaleMine,
+  charSaleMine, charSaleList, charSalePrice, charSaleCancel,
   gachaGet, gachaPull, gachaRecover, gachaHistory, gachaCollection, gachaTickets, characterSummon, characterFragmentsBuy, inviteClaim, inviteGet, inviteReward,
   clanGet,
   clanChoose,

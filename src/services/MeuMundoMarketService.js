@@ -62,6 +62,7 @@ async function marksOf(db, idUser) {
 }
 
 /** O anúncio aberto do personagem (o serviço de personagens usa para travar descongelar/misturar). */
+// (qualquer moeda: um personagem anunciado em R$ também fica travado — mig 490)
 async function openListing(db, idCharacter) {
   const r = await db.query(`SELECT id_listing FROM tb_mm_market_listing WHERE id_character = $1 AND status = 'open'`, [idCharacter]);
   return r.rows[0] ? r.rows[0].id_listing : null;
@@ -85,8 +86,32 @@ async function othersOf(c, idUser, exceptId, active) {
   return n;
 }
 
+/**
+ * V3 (10/12/2026): A TROCA DE DONO, uma só para o mercado em Marcos (F7) e a venda em R$ (V4). Dentro da
+ * transação de quem chama, com o personagem já travado (FOR UPDATE). O personagem vai para a conta `to` com
+ * `generation` nova; a aventura muda de dono; o loadout é desfeito (o equipamento é da conta de quem vendeu);
+ * fecha o dono antigo (until) e abre o novo com `reason` (CHECK da mig 340). Com `trade`, grava a linha no
+ * registro append-only (tb_mm_character_trade, mig 490) que a certidão lê. A certidão em si não muda.
+ */
+async function transferOwnership(c, { idCharacter, from, to, reason = "market", trade = null }) {
+  const gen = await LS.nextGeneration(c, to);
+  await c.query(`UPDATE tb_mm_character SET id_user = $2, generation = $3 WHERE id_character = $1`, [idCharacter, to, gen]);
+  await c.query(`UPDATE tb_mm_char_adventure SET id_user = $2 WHERE id_character = $1`, [idCharacter, to]);
+  await c.query(`DELETE FROM tb_mm_loadout WHERE id_character = $1`, [idCharacter]);
+  await c.query(`UPDATE tb_mm_character_owner SET until = NOW() WHERE id_character = $1 AND until IS NULL`, [idCharacter]);
+  await c.query(`INSERT INTO tb_mm_character_owner (id_character, id_user, reason) VALUES ($1, $2, $3)`, [idCharacter, to, reason]);
+  if (trade) {
+    await c.query(
+      `INSERT INTO tb_mm_character_trade (id_character, kind, id_from, id_to, currency, price, id_listing, id_order)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [idCharacter, trade.kind || "sale", from || null, to, trade.currency, Math.max(0, Math.round(Number(trade.price) || 0)), trade.idListing || null, trade.idOrder || null]
+    );
+  }
+  return { generation: gen };
+}
+
 const openCount = async (c, idUser) =>
-  Number((await c.query(`SELECT COUNT(*)::int AS n FROM tb_mm_market_listing WHERE id_seller = $1 AND status = 'open'`, [idUser])).rows[0].n);
+  Number((await c.query(`SELECT COUNT(*)::int AS n FROM tb_mm_market_listing WHERE id_seller = $1 AND status = 'open' AND currency = 'marks'`, [idUser])).rows[0].n);
 
 /** Vitrine: uma linha do anúncio com o que é público do personagem. */
 function card(r) {
@@ -122,7 +147,7 @@ class MeuMundoMarketService {
     const species = query.species && Chars.speciesById(String(query.species)) ? String(query.species) : null;
     const order = query.sort === "new" ? "l.created_at DESC" : "l.price ASC, l.created_at ASC";
     const r = await pool.query(
-      `${CARD_SQL} WHERE l.status = 'open' ${species ? "AND l.species = $1" : ""} ORDER BY ${order} LIMIT 60`,
+      `${CARD_SQL} WHERE l.status = 'open' AND l.currency = 'marks' ${species ? "AND l.species = $1" : ""} ORDER BY ${order} LIMIT 60`,
       species ? [species] : []
     );
     return {
@@ -138,7 +163,7 @@ class MeuMundoMarketService {
    */
   static async detail(idUser, rawId) {
     if (!uuid(rawId)) return fail("listing");
-    const r = await pool.query(`${CARD_SQL} WHERE l.id_listing = $1`, [rawId]);
+    const r = await pool.query(`${CARD_SQL} WHERE l.id_listing = $1 AND l.currency = 'marks'`, [rawId]);
     const x = r.rows[0];
     if (!x) return fail("listing");
     // anúncio fechado só para quem vendeu ou comprou
@@ -151,7 +176,7 @@ class MeuMundoMarketService {
       [x.id_character]
     );
     const sales = await pool.query(
-      `SELECT price, closed_at FROM tb_mm_market_listing WHERE id_character = $1 AND status = 'sold' ORDER BY closed_at ASC`,
+      `SELECT price, closed_at FROM tb_mm_market_listing WHERE id_character = $1 AND status = 'sold' AND currency = 'marks' ORDER BY closed_at ASC`,
       [x.id_character]
     );
     return {
@@ -178,7 +203,7 @@ class MeuMundoMarketService {
         const code = M.canList({ status: ch.status, final: !!(ch.age && ch.age.final), mine: true, listed: listed.has(ch.id), others, open });
         list.push({ id: ch.id, status: ch.status, species: ch.species, sex: ch.sex, serialText: ch.serialText, certCode: ch.certCode, stage: ch.stage, activeDays: ch.activeDays, peaks: ch.peaks, petName: ch.petName, lineage: ch.lineage, rank: ch.rank ?? null, block: code, listing: listed.get(ch.id) || null, minPrice: M.minPrice(ch.species) });
       }
-      const mineRows = await c.query(`${CARD_SQL} WHERE l.id_seller = $1 OR l.id_buyer = $1 ORDER BY COALESCE(l.closed_at, l.created_at) DESC LIMIT 40`, [idUser]);
+      const mineRows = await c.query(`${CARD_SQL} WHERE (l.id_seller = $1 OR l.id_buyer = $1) AND l.currency = 'marks' ORDER BY COALESCE(l.closed_at, l.created_at) DESC LIMIT 40`, [idUser]);
       return {
         rules: M.publicRules(),
         marks: await marksOf(c, idUser),
@@ -223,7 +248,7 @@ class MeuMundoMarketService {
     return GearService().withReceipt(idUser, "market_cancel", body.key, async (s, ctx) => {
       const c = ctx.client;
       const l = (await c.query(`SELECT * FROM tb_mm_market_listing WHERE id_listing = $1 AND id_seller = $2 FOR UPDATE`, [rawId, idUser])).rows[0];
-      if (!l) return fail("listing");
+      if (!l || l.currency !== "marks") return fail("listing");
       if (l.status !== "open") return fail("closed");
       await c.query(`UPDATE tb_mm_market_listing SET status = 'canceled', closed_at = NOW(), version = version + 1 WHERE id_listing = $1`, [rawId]);
       await LS.insertEvents(c, l.id_character, [{ at: ctx.now, kind: "market_canceled", data: { listing: rawId } }]);
@@ -237,7 +262,7 @@ class MeuMundoMarketService {
     return GearService().withReceipt(idUser, "market_buy", body.key, async (s, ctx) => {
       const c = ctx.client;
       const l = (await c.query(`SELECT * FROM tb_mm_market_listing WHERE id_listing = $1 FOR UPDATE`, [rawId])).rows[0];
-      if (!l) return fail("listing");
+      if (!l || l.currency !== "marks") return fail("listing"); // R$ não se compra com Marcos (V4: Mercado Pago)
       if (l.status !== "open") return fail("closed");
       if (l.id_seller === idUser) return fail("own");
       if (body.version != null && body.version !== "" && Number(body.version) !== Number(l.version)) return fail("version");
@@ -268,13 +293,9 @@ class MeuMundoMarketService {
       });
       await GearStore.addStack(c, seller, M.MARK, sellerGets, saleRec ? saleRec.eventId : null, M.DESIGN.STACK_MAX);
 
-      // o dono muda: o equipamento é da conta do vendedor (loadout desfeito); a certidão fica como está
-      const gen = await LS.nextGeneration(c, idUser);
-      await c.query(`UPDATE tb_mm_character SET id_user = $2, generation = $3 WHERE id_character = $1`, [l.id_character, idUser, gen]);
-      await c.query(`UPDATE tb_mm_char_adventure SET id_user = $2 WHERE id_character = $1`, [l.id_character, idUser]);
-      await c.query(`DELETE FROM tb_mm_loadout WHERE id_character = $1`, [l.id_character]);
-      await c.query(`UPDATE tb_mm_character_owner SET until = NOW() WHERE id_character = $1 AND until IS NULL`, [l.id_character]);
-      await c.query(`INSERT INTO tb_mm_character_owner (id_character, id_user, reason) VALUES ($1, $2, 'market')`, [l.id_character, idUser]);
+      // o dono muda (equipamento é da conta do vendedor; a certidão fica como está) + linha no registro de trocas
+      await transferOwnership(c, { idCharacter: l.id_character, from: seller, to: idUser, reason: "market",
+        trade: { kind: "sale", currency: "marks", price: l.price, idListing: rawId } });
       await c.query(
         `UPDATE tb_mm_market_listing SET status = 'sold', id_buyer = $2, fee = $3, closed_at = NOW(), version = version + 1 WHERE id_listing = $1`,
         [rawId, idUser, fee]
@@ -306,6 +327,7 @@ class MeuMundoMarketService {
 }
 
 MeuMundoMarketService.openListing = openListing;
+MeuMundoMarketService.transferOwnership = transferOwnership;
 MeuMundoMarketService.ERRORS = ERRORS;
 
 module.exports = MeuMundoMarketService;

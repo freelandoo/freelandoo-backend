@@ -677,6 +677,26 @@ class MeuMundoCharacterService {
     }).filter(Boolean);
     const so = Soul.soulOf(s);
     const species = speciesOf(row.species, k.clan);
+    // REGISTRO DE COMPRA E VENDA (mig 490, append-only): só o apelido do jogo de quem vendeu e de quem comprou,
+    // a data, o tipo e o valor. Nunca id, perfil, e-mail, CPF, tarifa nem líquido (D6 do plano da venda).
+    const trades = (await pool.query(
+      `SELECT t.kind, t.currency, t.price, t.created_at, pf.nickname AS from_nick, pt.nickname AS to_nick
+         FROM tb_mm_character_trade t
+         LEFT JOIN tb_mm_player pf ON pf.id_user = t.id_from
+         LEFT JOIN tb_mm_player pt ON pt.id_user = t.id_to
+        WHERE t.id_character = $1
+        ORDER BY t.created_at ASC, t.id_trade ASC
+        LIMIT 200`,
+      [row.id_character]
+    )).rows.map((t) => ({
+      kind: t.kind,
+      at: iso(t.created_at),
+      currency: t.currency,
+      // Marcos inteiros ou centavos (currency 'brl')
+      price: Number(t.price),
+      from: t.from_nick || null,
+      to: t.to_nick || null,
+    }));
     return {
       certificate: {
         serial: Number(row.serial),
@@ -700,6 +720,7 @@ class MeuMundoCharacterService {
         rank: rankOf(row, species),
         peaks: Object.fromEntries(Object.entries(peaksOf(s)).map(([x, v]) => [x, Math.round(v)])),
         parents: parentList,
+        trades,
       },
     };
   }
