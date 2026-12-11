@@ -1,5 +1,5 @@
 // test/unit/finance/NfseEmission.test.js
-// B11: DPS no leiaute 1.01, assinatura XMLDSig com certificado autoassinado gerado aqui, cliente da Sefin com
+// B11: DPS no leiaute 1.02, assinatura XMLDSig com certificado autoassinado gerado aqui, cliente da Sefin com
 // transporte falso (classificação de erro, GZip+Base64, leitura do XML da nota).
 const test = require("node:test");
 const assert = require("node:assert");
@@ -38,11 +38,18 @@ test("Id da DPS tem 45 posições: DPS + IBGE + tipo + CNPJ + série(5) + númer
   assert.strictEqual(id.length, 45);
 });
 
+test("DPS 1.02: cNBS antes de xDescServ", () => {
+  const { xml } = Dps.buildDps({ ...BASE, service: { ...BASE.service, municipalCode: "002", nbsCode: "1.1506.10.00" } });
+  assert.match(xml, /<cTribNac>010501<\/cTribNac><cTribMun>002<\/cTribMun><cNBS>115061000<\/cNBS><xDescServ>/);
+  assert.match(xml, /<\/toma><indDest>0<\/indDest><serv>/);
+  assert.match(xml, /<tpEmit>1<\/tpEmit><finNFSe>0<\/finNFSe><cLocEmi>/);
+});
+
 test("DPS: campos na ordem do XSD, valores formatados, escape e homologação", () => {
   const { id, xml, signTag } = Dps.buildDps(BASE);
   assert.strictEqual(signTag, "infDPS");
-  assert.ok(xml.startsWith(`<DPS xmlns="http://www.sped.fazenda.gov.br/nfse" versao="1.01"><infDPS Id="${id}">`));
-  const order = ["tpAmb", "dhEmi", "verAplic", "serie", "nDPS", "dCompet", "tpEmit", "cLocEmi", "prest", "toma", "serv", "valores"];
+  assert.ok(xml.startsWith(`<DPS xmlns="http://www.sped.fazenda.gov.br/nfse" versao="1.02"><infDPS Id="${id}">`));
+  const order = ["tpAmb", "dhEmi", "verAplic", "serie", "nDPS", "dCompet", "tpEmit", "finNFSe", "cLocEmi", "prest", "toma", "indDest", "serv", "cTribNac", "xDescServ", "valores"];
   let last = -1;
   for (const t of order) {
     const i = xml.indexOf(`<${t}>`);

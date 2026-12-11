@@ -1,14 +1,17 @@
 // src/services/finance/nfse/dps.js
 //
 // Monta a DPS (Declaração de Prestação de Serviço) e o pedido de cancelamento (evento e101101) no leiaute do
-// Sistema Nacional NFS-e, versão 1.01 (XSD oficial "esquemas-xsd-v1.01-20260209": DPS_v1.01.xsd,
-// tiposComplexos_v1.01.xsd, pedRegEvento_v1.01.xsd). Puro: não lê banco nem relógio (o chamador passa `now`).
+// Sistema Nacional NFS-e, versão 1.02 (NT 009; a produção restrita "SefinNacional_1.8.0" recusa 1.00 e 1.01 com
+// E1235 desde 12/2026). Diferenças para a 1.01 que usamos: finNFSe (0 = regular) logo depois de tpEmit, indDest
+// (0 = o destinatário é o próprio tomador) logo depois de toma, e cNBS antes de xDescServ. O grupo IBSCBS é
+// opcional e fica de fora (Simples). Ordem conferida contra o validador da produção restrita em 11/12/2026.
+// Puro: não lê banco nem relógio (o chamador passa `now`).
 //
 // O XML sai SEM espaços entre as tags e com o mesmo escape da forma canônica (C14N 1.0), para a assinatura
 // (xmlSign.js) poder canonicalizar o elemento assinado só acrescentando a declaração de namespace herdada.
 
 const NS = "http://www.sped.fazenda.gov.br/nfse";
-const VERSAO = "1.01";
+const VERSAO = "1.02";
 const VER_APLIC = "Freelandoo-B11";
 
 class DpsError extends Error {
@@ -146,8 +149,8 @@ function buildDps(p) {
 
   const tomaXml = el(toma.tag, toma.value) + el("xNome", takerName);
 
-  const cServ = el("cTribNac", cTribNac) + el("cTribMun", cTribMun || null) + el("xDescServ", desc) +
-    el("cNBS", cNBS || null);
+  const cServ = el("cTribNac", cTribNac) + el("cTribMun", cTribMun || null) + el("cNBS", cNBS || null) +
+    el("xDescServ", desc);
   const serv = group("locPrest", el("cLocPrestacao", municipio)) + group("cServ", cServ);
 
   const tribMun = el("tribISSQN", "1") + el("tpRetISSQN", "1") +
@@ -170,9 +173,11 @@ function buildDps(p) {
     el("nDPS", String(number)) +
     el("dCompet", compDay) +
     el("tpEmit", "1") +
+    el("finNFSe", "0") +
     el("cLocEmi", municipio) +
     group("prest", prest) +
     group("toma", tomaXml) +
+    el("indDest", "0") +
     group("serv", serv) +
     group("valores", valores);
 
