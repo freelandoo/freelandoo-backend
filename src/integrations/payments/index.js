@@ -320,7 +320,26 @@ async function getChargeFee(provider_ref, { provider } = {}) {
   return impl.getChargeFee(provider_ref);
 }
 
+/**
+ * O trilho de CUSTÓDIA (dinheiro de terceiro: subconta do vendedor + split +
+ * garantia). Fica FORA de `PROVIDERS` de propósito — lá é quem cobra receita
+ * da plataforma; aqui quem emite é a subconta do vendedor. Quem escolhe o
+ * trilho de um fluxo é `tb_payment_route`, nunca o ambiente.
+ *
+ * Lazy para o boot não carregar o módulo de quem não usa; a checagem de
+ * capacidades roda uma vez e estoura alto se faltar alguma.
+ */
+let escrowRailCache = null;
+function escrowRail() {
+  if (!escrowRailCache) {
+    const { assertCapabilities, SELLER_ESCROW_CAPABILITIES } = require("./contract");
+    escrowRailCache = assertCapabilities(require("./providers/asaas"), SELLER_ESCROW_CAPABILITIES);
+  }
+  return escrowRailCache;
+}
+
 module.exports = {
+  escrowRail,
   PROVIDERS,
   providerName,
   resolveProviderByRef,

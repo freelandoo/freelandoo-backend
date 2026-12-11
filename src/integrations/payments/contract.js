@@ -135,7 +135,42 @@ function providerOf(obj) {
   return p || "stripe";
 }
 
+/**
+ * O TRILHO DE CUSTÓDIA (dinheiro de terceiro): o que um provedor precisa saber
+ * fazer para que a venda seja DO VENDEDOR — subconta dele, cobrança emitida
+ * por ela, split da comissão, garantia de N dias, liberação, estorno e tarifa.
+ *
+ * ⚠️ É uma lista separada de propósito: o checkout com intenção (`createCheckout`)
+ * cobra RECEITA DA PLATAFORMA e cai na conta da empresa. Um provedor que só sabe
+ * aquilo não serve para dinheiro de terceiro, e `assertCapabilities` recusa no
+ * boot em vez de deixar um fluxo intermediado cobrar na conta errada.
+ *
+ * ⚠️ `disableEscrow` NÃO é capacidade: desligar a garantia de uma subconta com
+ * saldo pendente libera tudo na hora, sem volta.
+ */
+const SELLER_ESCROW_CAPABILITIES = Object.freeze([
+  "createSellerAccount",
+  "configureEscrow",
+  "createCharge",
+  "getEscrow",
+  "finishEscrow",
+  "refund",
+  "getChargeFee",
+]);
+
+/** Estoura (com a lista do que falta) se o provedor não cumpre as capacidades. */
+function assertCapabilities(provider, capabilities) {
+  const missing = capabilities.filter((c) => !provider || typeof provider[c] !== "function");
+  if (missing.length) {
+    const name = (provider && provider.name) || "provedor";
+    throw new Error(`${name} não implementa: ${missing.join(", ")}`);
+  }
+  return provider;
+}
+
 module.exports = {
+  SELLER_ESCROW_CAPABILITIES,
+  assertCapabilities,
   STRIPE_ONLY_FIELDS,
   CHARGE_STATUS,
   EVENT_KIND,
