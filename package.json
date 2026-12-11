@@ -66,6 +66,7 @@
     "test:fiscal-admin": "node test/fiscal-admin.e2e.js",
     "test:nfse-queue": "node test/nfse-queue.e2e.js",
     "test:nfse-emission": "node test/nfse-emission.e2e.js",
+    "test:nfse-delivery": "node test/nfse-delivery.e2e.js",
     "test:fiscal-month": "node test/fiscal-month.e2e.js",
     "test:affiliate-fiscal": "node test/affiliate-fiscal.e2e.js",
     "test:fiscal-b9": "node test/fiscal-b9.e2e.js",

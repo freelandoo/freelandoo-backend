@@ -628,6 +628,14 @@ function startSweeper() {
     } catch (err) {
       log.warn("nfse.sweep_fail", { message: err?.message });
     }
+    // Entrega ao cliente (B12): depois da emissão e em try/catch próprio — roda mesmo com a chave desligada, para
+    // a nota já emitida não ficar sem aviso, e uma falha aqui nunca volta a nota de ISSUED.
+    try {
+      const d = await require("./NfseDeliveryService").deliverPending(pool);
+      if (d.sent || d.failed || d.retry) log.info("nfse.delivery", { sent: d.sent, failed: d.failed, retry: d.retry, skipped: d.skipped });
+    } catch (err) {
+      log.warn("nfse.delivery_fail", { message: err?.message });
+    }
   };
   sweepTimer = setInterval(tick, 5 * 60 * 1000);
   sweepTimer.unref?.();

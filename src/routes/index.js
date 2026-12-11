@@ -18,6 +18,7 @@ const itensRoutes = require("./itens.routes");
 const checkoutRoutes = require("./checkout.routes");
 const orderRoutes = require("./order.routes");
 const affiliateRoutes = require("./affiliate.routes");
+const myNfseRoutes = require("./myNfse.routes");
 const affiliateAdminRoutes = require("./affiliateAdmin.routes");
 const enxameRoutes = require("./enxame.routes");
 const enxameAdminRoutes = require("./enxameAdmin.routes");
@@ -218,6 +219,8 @@ module.exports = (app) => {
   app.use("/checkout", checkoutRoutes);
   app.use("/order", orderRoutes);
   app.use("/me/affiliate", affiliateRoutes);
+  // "Minhas notas fiscais" (Projeto B, B12). Antes do app.use("/me", ...) genérico.
+  app.use("/me/nfse", myNfseRoutes);
   // Relatório de mercado local (mig 269). Base própria: ver o cabeçalho da rota.
   app.use("/local-market", marketReportRoutes);
   // Selo verificado (mig 268). Antes do app.use("/me", ...) genérico.

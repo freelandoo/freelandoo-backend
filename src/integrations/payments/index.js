@@ -166,6 +166,39 @@ async function resolvePayerDoc(flow, id_user, recurring) {
 }
 
 /**
+ * CPF OBRIGATÓRIO ANTES DE PAGAR (Projeto B, B12).
+ *
+ * Toda venda de receita própria (OWN_REVENUE_TYPES) gera NFS-e, e nota sem documento do tomador fica parada na
+ * fila. Por isso a cobrança é RECUSADA, antes de criar a intenção e antes da rede, quando quem paga não tem CPF
+ * válido no cadastro (vale também para quem tinha a dispensa da mig 326 e para contas antigas). O erro tem código
+ * estável e status próprio (428): o front reconhece, abre a janela de CPF que já existe e repete a chamada.
+ *
+ * Só para receita própria e com usuário conhecido; venda intermediada (vendedor terceiro) segue como era.
+ */
+class PayerDocRequiredError extends Error {
+  constructor() {
+    super("Para pagar, cadastre seu CPF. Ele vai na nota fiscal da compra.");
+    this.name = "PayerDocRequiredError";
+    this.statusCode = 428;
+    this.publicCode = "CPF_REQUIRED";
+  }
+}
+
+async function assertPayerDoc(flow, id_user, payerDoc) {
+  if (!id_user) return;
+  const { OWN_REVENUE_TYPES } = require("../../services/finance/OwnRevenueLedgerHook");
+  if (!OWN_REVENUE_TYPES.includes(flow)) return;
+  const { isValidCPF, isValidCNPJ } = require("../../utils/documents");
+  const given = String(payerDoc?.number || "").replace(/\D/g, "");
+  if ((given.length === 11 && isValidCPF(given)) || (given.length === 14 && isValidCNPJ(given))) return;
+  const { rows } = await pool.query("SELECT cpf FROM public.tb_user WHERE id_user = $1", [id_user]);
+  const digits = String(rows[0]?.cpf || "").replace(/\D/g, "");
+  if (digits.length === 11 && isValidCPF(digits)) return;
+  log.info("checkout.cpf_required", { flow });
+  throw new PayerDocRequiredError();
+}
+
+/**
  * Cria a cobrança e devolve um objeto com a forma de uma Checkout Session:
  * `{ id, url, ... }`. É essa forma que os chamadores já gravam como
  * `stripe_session_id` e que o webhook usa para achar o pedido de volta.
@@ -181,6 +214,9 @@ async function createCheckout(req = {}) {
   const recurring = req.recurring ?? isRecurringFlow(flow);
   const id_user = req.id_user || payload.user_id || req.clientReferenceId || null;
   const amount_cents = Math.round(Number(req.amount_cents) || 0);
+
+  // (0) CPF de quem paga, na receita própria (B12): sem ele, nada é criado.
+  await assertPayerDoc(flow, id_user, req.payerDoc);
 
   // (1) a intenção, antes da rede.
   const intent = await PaymentIntentStorage.create(pool, {
@@ -387,4 +423,6 @@ module.exports = {
   cancelSubscription,
   getSubscriptionPeriod,
   getChargeFee,
+  PayerDocRequiredError,
+  assertPayerDoc,
 };

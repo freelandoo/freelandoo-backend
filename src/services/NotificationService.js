@@ -1135,4 +1135,27 @@ NotificationService.notifyFiscalHabituality = async function notifyFiscalHabitua
   });
 };
 
+/**
+ * NFS-e emitida ou cancelada (Projeto B, B12). Canal "chat" da entrega quando não há conta oficial
+ * configurada (NFSE_OFFICIAL_USER_ID). Devolve a linha criada, ou null — o NfseDeliveryService trata null
+ * como falha e tenta de novo.
+ */
+NotificationService.notifyNfse = async function notifyNfse({ recipient_user_id, event, id_nfse, number, value_cents, access_key }) {
+  if (!recipient_user_id || !id_nfse) return null;
+  return safeNotify({
+    id_recipient_user: recipient_user_id,
+    id_recipient_profile: null,
+    type: event === "CANCELED" ? "nfse_canceled" : "nfse_issued",
+    id_actor_user: null,
+    entity_type: "nfse",
+    entity_id: null,
+    payload: {
+      id_nfse: Number(id_nfse),
+      number: number ? String(number).slice(0, 30) : null,
+      value_cents: Number(value_cents) || 0,
+      access_key: access_key ? String(access_key).slice(0, 50) : null,
+    },
+  });
+};
+
 module.exports = NotificationService;

@@ -188,8 +188,48 @@ async function sendBookingReminderEmail({ to, clientName, proName, dateLabel, ti
   }
 }
 
+function escHtml(v) {
+  return String(v == null ? "" : v)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+/**
+ * Aviso de NFS-e emitida ou cancelada (Projeto B, B12). O texto já vem pronto e traduzido do
+ * NfseDeliveryService.buildMessage: aqui só vira HTML.
+ */
+async function sendNfseEmail({ to, message }) {
+  log.info("sendNfseEmail.start", { to });
+  const rows = message.lines.slice(1).map((line) => `<li style="margin:4px 0">${escHtml(line)}</li>`).join("");
+  const response = await getResend().emails.send({
+    from: defaultFrom,
+    to,
+    subject: message.subject,
+    text: `${message.text}\n\n${message.footer}`,
+    html: `
+      <div style="font-family:Arial,sans-serif;max-width:600px;margin:auto;color:#0B0B0D">
+        <p style="font-size:16px">${escHtml(message.lines[0])}</p>
+        <ul style="padding-left:18px;font-size:15px">${rows}</ul>
+        <p style="margin:24px 0">
+          <a href="${escHtml(message.link)}" target="_blank"
+             style="display:inline-block;padding:12px 22px;background:#F2B705;color:#0B0B0D;text-decoration:none;font-weight:bold">
+            ${escHtml(message.seeLabel)}
+          </a>
+        </p>
+        <p style="font-size:12px;color:#555">${escHtml(message.footer)}</p>
+      </div>
+    `,
+  });
+  if (response.error) {
+    log.error("sendNfseEmail.resend_error", response.error);
+    throw new Error(response.error.message || "resend_error");
+  }
+  log.info("sendNfseEmail.ok", { id: response.data?.id });
+  return response.data;
+}
+
 module.exports = {
   sendActivationEmail,
   sendPasswordResetEmail,
   sendBookingReminderEmail,
+  sendNfseEmail,
 };

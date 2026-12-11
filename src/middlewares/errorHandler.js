@@ -98,7 +98,10 @@ function errorHandler(err, req, res, next) {
   // Detalhe do erro para o routeLog persistir em arch_route_logs (Painel de Arquitetura).
   res.locals.archError = { message: err?.message, stack: err?.stack };
 
-  return res.status(statusCode).json({ error: message });
+  // Código estável que o front reconhece (ex.: CPF_REQUIRED no checkout, B12). Só quando o erro declara um.
+  const body = { error: message };
+  if (typeof err.publicCode === "string" && statusCode < 500) body.code = err.publicCode;
+  return res.status(statusCode).json(body);
 }
 
 /** Rota que não existe: JSON (o padrão do Express é uma página HTML). */
