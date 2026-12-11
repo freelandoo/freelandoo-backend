@@ -76,6 +76,7 @@ function defaultDeps() {
     rail: () => require("../../integrations/payments/index").escrowRail(),
     ledger: () => require("../finance/LedgerService"),
     notify: (n) => require("../NotificationService").notifyEscrowDispute(n),
+    alert: (a) => require("../OpsAlertService").send(a),
     now: () => new Date(),
   };
 }
@@ -202,6 +203,13 @@ function createEscrowGuard(overrides = {}) {
     return { done: action, id_hold: h.id_hold };
   }
 
+  /** Alerta à equipe (e-mail/WhatsApp); nunca derruba a varredura. */
+  function opsAlert(a) {
+    return Promise.resolve()
+      .then(() => deps.alert(a))
+      .catch((err) => log.error("alert.fail", { id_hold: a.ref, message: err && err.message }));
+  }
+
   /** Avisos de prazo (uma vez cada). */
   async function raiseAlerts(now) {
     const d1 = await deps.pool.query(
@@ -212,7 +220,15 @@ function createEscrowGuard(overrides = {}) {
         RETURNING id_hold, release_at`,
       [now]
     );
-    for (const r of d1.rows) log.error("ALERTA.contestacao_sem_decisao_d1", { id_hold: r.id_hold, release_at: r.release_at });
+    for (const r of d1.rows) {
+      log.error("ALERTA.contestacao_sem_decisao_d1", { id_hold: r.id_hold, release_at: r.release_at });
+      await opsAlert({
+        subject: `Contestação sem decisão — garantia ${r.id_hold} vence amanhã`,
+        summary: "contestação sem decisão, o prazo da garantia termina amanhã",
+        ref: r.id_hold,
+        lines: [`Garantia nº ${r.id_hold} está em contestação e ninguém decidiu.`, `Prazo: ${new Date(r.release_at).toISOString()}`, "Decida em /admin/garantias."],
+      });
+    }
 
     // Prazo da garantia NO GATEWAY = criação + dias configurados na subconta. Passou disso, o gateway libera sozinho.
     const exp = await deps.pool.query(
@@ -226,7 +242,15 @@ function createEscrowGuard(overrides = {}) {
         RETURNING h.id_hold, h.status`,
       [now, DEFAULT_GATEWAY_DAYS, EXPIRY_ALERT_DAYS]
     );
-    for (const r of exp.rows) log.error("CRITICO.garantia_perto_de_vencer_no_gateway", { id_hold: r.id_hold, status: r.status });
+    for (const r of exp.rows) {
+      log.error("CRITICO.garantia_perto_de_vencer_no_gateway", { id_hold: r.id_hold, status: r.status });
+      await opsAlert({
+        subject: `CRÍTICO — garantia ${r.id_hold} perto de vencer no gateway`,
+        summary: "CRÍTICO: a garantia vence no gateway em até 3 dias e o dinheiro será liberado sozinho",
+        ref: r.id_hold,
+        lines: [`Garantia nº ${r.id_hold} (${r.status}) vence no gateway em até ${EXPIRY_ALERT_DAYS} dias.`, "Depois disso o gateway libera o dinheiro ao vendedor sozinho.", "Resolva em /admin/garantias."],
+      });
+    }
     return { d1: d1.rowCount, expiry: exp.rowCount };
   }
 

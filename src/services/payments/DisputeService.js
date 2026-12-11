@@ -93,6 +93,7 @@ function defaultDeps() {
     pool: require("../../databases"),
     guard: () => require("./EscrowGuard"),
     notify: (n) => require("../NotificationService").notifyEscrowDispute(n),
+    alert: (a) => require("../OpsAlertService").send(a),
     now: () => new Date(),
   };
 }
@@ -168,6 +169,21 @@ function createDisputeService(overrides = {}) {
       id_hold: idHold,
       payload: { due_at: iso(row.seller_response_due_at) },
     });
+    // Equipe sabe na hora: a decisão do admin tem prazo (antes do dia da liberação).
+    await Promise.resolve()
+      .then(() =>
+        deps.alert({
+          subject: `Nova contestação — garantia ${idHold}`,
+          summary: "contestação aberta pelo comprador, aguardando decisão",
+          ref: idHold,
+          lines: [
+            `O comprador contestou a compra em garantia nº ${idHold}.`,
+            `O vendedor tem até ${iso(row.seller_response_due_at)} para responder.`,
+            `Decidir antes de ${iso(row.release_at)} em /admin/garantias.`,
+          ],
+        })
+      )
+      .catch((err) => log.warn("alert.fail", { id_hold: idHold, message: err && err.message }));
     return publicHold(row, { viewer: buyerUserId, now });
   }
 
