@@ -17,6 +17,13 @@ router.put("/routes/:flow_type", ...admin, asyncHandler(C.updateRoute));
 router.get("/nfse", ...admin, asyncHandler(C.nfseMonth));
 router.get("/nfse/export", ...admin, asyncHandler(C.nfseExport));
 router.post("/nfse/:ym/exportadas", ...admin, asyncHandler(C.nfseMarkExported));
+// Emissão automática pelo Emissor Nacional (B11, mig 747): estado, prestador, chave, reenviar, varrer, teste.
+router.get("/nfse/emissao", ...admin, asyncHandler(C.nfseEmission));
+router.put("/nfse/emissao/prestador", ...admin, asyncHandler(C.nfseIssuer));
+router.put("/nfse/emissao/chave", ...admin, asyncHandler(C.nfseSwitch));
+router.post("/nfse/emissao/varrer", ...admin, asyncHandler(C.nfseSweepNow));
+router.post("/nfse/emissao/teste", ...admin, asyncHandler(C.nfseTest));
+router.post("/nfse/:id/reenviar", ...admin, asyncHandler(C.nfseRetry));
 // Painel mensal (B7): JSON e o ZIP para o contador.
 router.get("/mensal", ...admin, asyncHandler(C.monthReport));
 router.get("/mensal/export", ...admin, asyncHandler(C.monthExport));

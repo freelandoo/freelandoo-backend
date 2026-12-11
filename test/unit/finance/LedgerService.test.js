@@ -51,6 +51,15 @@ function fakeClient({ users = {}, anexo = "III", profile = { id_tax_profile: 7, 
         q.status = "CANCELED";
         return { rows: [q] };
       }
+      // B11: nota emitida pela API (com chave) e estornada por inteiro vira pedido de cancelamento.
+      if (/UPDATE public\.tb_fin_nfse_queue q\s+SET cancel_status = 'PENDING'/.test(sql)) {
+        const [id, gross] = params;
+        const reversed = -rows.filter((r) => r.reverses_id_ledger === id).reduce((n, r) => n + r.gross_amount_cents, 0);
+        const q = queue.find((x) => x.id_ledger === id && x.status === "ISSUED" && x.access_key && !x.cancel_status);
+        if (!q || reversed < gross) return { rows: [], rowCount: 0 };
+        q.cancel_status = "PENDING";
+        return { rows: [], rowCount: 1 };
+      }
       throw new Error("consulta inesperada: " + sql.slice(0, 60));
     },
   };
@@ -192,4 +201,15 @@ test("fila NFS-e: estorno parcial mantém a nota; o total cancela", async () => 
   assert.strictEqual(c.queue[0].status, "PENDING");
   await reverse(c, { flowType: SALE.flowType, sourceId: SALE.sourceId, refundCents: 6000, refundSourceId: "r2" });
   assert.strictEqual(c.queue[0].status, "CANCELED");
+});
+
+test("fila NFS-e (B11): nota emitida pela API e estornada por inteiro vira pedido de cancelamento", async () => {
+  const c = fakeClient({ users: { [SALE.buyerUserId]: { cpf: "12345678909", nome: "Ana" } } });
+  await record(c, SALE);
+  Object.assign(c.queue[0], { status: "ISSUED", access_key: "1".repeat(50) });
+  await reverse(c, { flowType: SALE.flowType, sourceId: SALE.sourceId, refundCents: 4000, refundSourceId: "r1" });
+  assert.strictEqual(c.queue[0].cancel_status, undefined, "parcial não pede");
+  await reverse(c, { flowType: SALE.flowType, sourceId: SALE.sourceId, refundCents: SALE.grossCents - 4000, refundSourceId: "r2" });
+  assert.strictEqual(c.queue[0].cancel_status, "PENDING");
+  assert.strictEqual(c.queue[0].status, "ISSUED", "fica ISSUED até o evento sair");
 });

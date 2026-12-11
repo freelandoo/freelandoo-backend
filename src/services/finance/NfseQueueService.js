@@ -5,11 +5,12 @@
 //  - enqueueSale: o LedgerService chama na MESMA transação da linha SALE. Só
 //    entra venda com base de imposto > 0 (comissão 0% não gera nota).
 //  - cancelIfFullyReversed: o estorno que zera a venda cancela a nota que ainda
-//    não saiu (PENDING/ERROR). Nota já exportada ou emitida fica como está: o
-//    cancelamento dela é feito na prefeitura e anotado à mão.
+//    não saiu (PENDING/ERROR). Nota emitida pela API (B11, com chave de acesso)
+//    ganha cancel_status = PENDING e a varredura da emissão manda o evento de
+//    cancelamento. Exportada ou emitida à mão fica como está (cancelar no emissor).
 //  - listMonth / exportMonth / markExported: painel /admin/fiscal/nfse. A emissão
-//    em si é manual neste momento (o contador sobe a planilha no emissor); a
-//    integração com o emissor é fatia futura.
+//    automática é a B11 (nfse/NfseEmissionService.js, atrás de chave); a
+//    exportação para o contador continua valendo.
 
 const SELLER_TAKER_STREAMS = new Set(["INTERMEDIATION", "DELIVERY_FEE", "CHARACTER_MARKETPLACE_FEE"]);
 const STATUSES = ["PENDING", "EXPORTED", "ISSUED", "CANCELED", "ERROR"];
@@ -53,6 +54,15 @@ async function enqueueSale(client, entry) {
 
 async function cancelIfFullyReversed(client, original) {
   if (!original || original.entry_kind !== "SALE") return null;
+  // B11: nota emitida pela API vira pedido de cancelamento (a varredura manda o evento).
+  await client.query(
+    `UPDATE public.tb_fin_nfse_queue q
+        SET cancel_status = 'PENDING', cancel_requested_at = now(), updated_at = now()
+      WHERE q.id_ledger = $1
+        AND q.status = 'ISSUED' AND q.access_key IS NOT NULL AND q.cancel_status IS NULL
+        AND (SELECT COALESCE(-SUM(x.gross_amount_cents), 0) FROM public.tb_fin_ledger x WHERE x.reverses_id_ledger = $1) >= $2`,
+    [original.id_ledger, Number(original.gross_amount_cents)]
+  );
   const { rows } = await client.query(
     `UPDATE public.tb_fin_nfse_queue q
         SET status = 'CANCELED', updated_at = now()
@@ -88,6 +98,8 @@ function parseMonth(v) {
 const ROW_SQL = `
   SELECT q.id_nfse, q.id_ledger, q.status, q.nfse_number, q.issued_at, q.exported_at, q.error,
          q.taker_doc, q.taker_name, q.taker_doc_source,
+         q.access_key, q.dps_id, q.emission_env, q.emission_state, q.emission_attempts, q.next_attempt_at,
+         q.cancel_status, q.cancel_error, q.canceled_at,
          l.occurred_at, l.flow_type, l.revenue_stream, l.item_ref, l.provider_payment_id,
          l.platform_gross_revenue_cents::bigint AS base_cents,
          l.tax_rate_applied,
@@ -111,6 +123,15 @@ function shapeRow(r) {
     takerDoc: r.taker_doc,
     takerName: r.taker_name,
     takerDocSource: r.taker_doc_source,
+    accessKey: r.access_key || null,
+    dpsId: r.dps_id || null,
+    emissionEnv: r.emission_env || null,
+    emissionState: r.emission_state || null,
+    emissionAttempts: r.emission_attempts == null ? 0 : Number(r.emission_attempts),
+    nextAttemptAt: r.next_attempt_at || null,
+    cancelStatus: r.cancel_status || null,
+    cancelError: r.cancel_error || null,
+    canceledAt: r.canceled_at || null,
     occurredAt: r.occurred_at,
     flowType: r.flow_type,
     revenueStream: r.revenue_stream,
@@ -170,6 +191,8 @@ const EXPORT_COLUMNS = [
   { key: "base", label: "Valor (R$)", money: true },
   { key: "reversed", label: "Estornado (R$)", money: true },
   { key: "status", label: "Status" },
+  { key: "nfseNumber", label: "Nº NFS-e" },
+  { key: "accessKey", label: "Chave de acesso" },
   { key: "idLedger", label: "ID livro" },
   { key: "paymentId", label: "ID pagamento" },
 ];
@@ -188,6 +211,8 @@ function exportRecords(items) {
     base: it.baseCents / 100,
     reversed: it.reversedCents / 100,
     status: it.status,
+    nfseNumber: it.nfseNumber || "",
+    accessKey: it.accessKey || "",
     idLedger: it.idLedger,
     paymentId: it.providerPaymentId || "",
   }));

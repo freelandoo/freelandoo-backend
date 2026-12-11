@@ -78,6 +78,7 @@ function dayBefore(iso) {
 async function listStreams(client) {
   const { rows } = await client.query(
     `SELECT s.revenue_stream, s.label, s.lc116_item, s.cnae, s.simples_anexo, s.nfse_service_code,
+            s.nfse_municipal_code, s.nfse_nbs_code,
             s.needs_accountant, s.note, s.updated_at,
             COALESCE((SELECT array_agg(r.flow_type ORDER BY r.flow_type)
                         FROM public.tb_payment_route r WHERE r.revenue_stream = s.revenue_stream), '{}') AS flows
@@ -112,7 +113,21 @@ async function updateStream(client, revenueStream, body = {}) {
     put("simples_anexo", a);
   }
   const code = optText(body.nfse_service_code, 20);
-  if (code !== undefined) put("nfse_service_code", code);
+  if (code !== undefined) {
+    // B11: código de tributação nacional (cTribNac) = 6 dígitos (item, subitem, desdobro). Aceita "01.05.01".
+    if (code !== null && !/^\d{2}\.?\d{2}\.?\d{2}$/.test(code)) throw bad("invalid_nfse_service_code", "código de tributação nacional com 6 dígitos (ex.: 01.05.01)");
+    put("nfse_service_code", code);
+  }
+  const mun = optText(body.nfse_municipal_code, 3);
+  if (mun !== undefined) {
+    if (mun !== null && !/^\d{3}$/.test(mun)) throw bad("invalid_nfse_municipal_code", "código de tributação municipal com 3 dígitos");
+    put("nfse_municipal_code", mun);
+  }
+  const nbs = optText(body.nfse_nbs_code, 12);
+  if (nbs !== undefined) {
+    if (nbs !== null && !/^\d{9}$/.test(nbs.replace(/\D/g, ""))) throw bad("invalid_nfse_nbs_code", "código NBS com 9 dígitos");
+    put("nfse_nbs_code", nbs === null ? null : nbs.replace(/\D/g, ""));
+  }
   const note = optText(body.note, 500);
   if (note !== undefined) put("note", note);
   if (body.needs_accountant !== undefined) {
@@ -125,7 +140,8 @@ async function updateStream(client, revenueStream, body = {}) {
   const { rows } = await client.query(
     `UPDATE public.tb_tax_stream SET ${sets.join(", ")}, updated_at = now()
       WHERE revenue_stream = $${vals.length}
-      RETURNING revenue_stream, label, lc116_item, cnae, simples_anexo, nfse_service_code, needs_accountant, note, updated_at`,
+      RETURNING revenue_stream, label, lc116_item, cnae, simples_anexo, nfse_service_code, nfse_municipal_code, nfse_nbs_code,
+                needs_accountant, note, updated_at`,
     vals
   );
   if (!rows.length) throw new FiscalAdminError("stream_not_found", "categoria não existe", 404);

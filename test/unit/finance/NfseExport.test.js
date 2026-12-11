@@ -45,7 +45,7 @@ test("CSV: BOM, ponto e vírgula, vírgula decimal, aspas escapadas, data em Bra
   const csv = toCsv(exportRecords([ITEM]));
   assert.ok(csv.startsWith("\uFEFFData (Brasília);Tomador;CPF/CNPJ"));
   const line = csv.split("\r\n")[1];
-  assert.match(line, /^30\/11\/2026, 23:30;"Ana ""A""; B";12345678909;CPF;payment;1\.05;;Cessão;polen_purchase;123,45;0,00;PENDING;12;mp-9$/);
+  assert.match(line, /^30\/11\/2026, 23:30;"Ana ""A""; B";12345678909;CPF;payment;1\.05;;Cessão;polen_purchase;123,45;0,00;PENDING;;;12;mp-9$/);
 });
 
 test("crc32 bate com o valor conhecido", () => {

@@ -5,6 +5,7 @@ const S = require("../services/tax/FiscalAdminService");
 const Nfse = require("../services/finance/NfseQueueService");
 const Monthly = require("../services/finance/FiscalMonthReportService");
 const Habituality = require("../services/finance/HabitualityService");
+const Emission = require("../services/finance/nfse/NfseEmissionService");
 const NotificationService = require("../services/NotificationService");
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -16,7 +17,7 @@ function companyOf(req) {
 
 function fail(res, err) {
   if (err instanceof S.FiscalAdminError || err instanceof Nfse.NfseQueueError || err instanceof Monthly.FiscalReportError ||
-      err instanceof Habituality.HabitualityError) {
+      err instanceof Habituality.HabitualityError || err instanceof Emission.NfseEmissionError) {
     return res.status(err.status).json({ error: err.code, message: err.message, ...err.extra });
   }
   throw err;
@@ -103,6 +104,64 @@ FiscalAdminController.nfseMarkExported = async function nfseMarkExported(req, re
   try {
     const out = await Nfse.markExported(pool, req.params.ym);
     return res.json(out);
+  } catch (err) {
+    return fail(res, err);
+  }
+};
+
+// ── Emissão automática de NFS-e (B11, mig 747) ──────────────────────────────
+
+FiscalAdminController.nfseEmission = async function nfseEmission(req, res) {
+  try {
+    return res.json(await Emission.status(pool));
+  } catch (err) {
+    return fail(res, err);
+  }
+};
+
+FiscalAdminController.nfseIssuer = async function nfseIssuer(req, res) {
+  try {
+    await Emission.updateIssuer(pool, req.body || {});
+    return res.json(await Emission.status(pool));
+  } catch (err) {
+    return fail(res, err);
+  }
+};
+
+FiscalAdminController.nfseSwitch = async function nfseSwitch(req, res) {
+  try {
+    return res.json(await Emission.setSwitch(pool, (req.body || {}).on));
+  } catch (err) {
+    return fail(res, err);
+  }
+};
+
+FiscalAdminController.nfseRetry = async function nfseRetry(req, res) {
+  try {
+    return res.json({ item: await Emission.retry(pool, req.params.id) });
+  } catch (err) {
+    return fail(res, err);
+  }
+};
+
+FiscalAdminController.nfseSweepNow = async function nfseSweepNow(req, res) {
+  try {
+    const out = await Emission.sweep(pool);
+    return res.json({ ...out, results: undefined });
+  } catch (err) {
+    return fail(res, err);
+  }
+};
+
+FiscalAdminController.nfseTest = async function nfseTest(req, res) {
+  try {
+    const b = req.body || {};
+    return res.json(await Emission.emitTest(pool, {
+      idNfse: b.idNfse || null,
+      takerDoc: b.takerDoc || null,
+      takerName: b.takerName || null,
+      cancel: b.cancel === true,
+    }));
   } catch (err) {
     return fail(res, err);
   }

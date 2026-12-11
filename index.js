@@ -135,6 +135,11 @@ const server = app.listen(PORT, () => {
   // mês e, se o aviso estiver ligado no painel fiscal, avisa o vendedor uma vez.
   require("./src/services/finance/HabitualityService").startSweeper();
 
+  // Emissão automática de NFS-e pelo Emissor Nacional (Projeto B, B11): a cada 5 min emite as notas pendentes e
+  // cancela as estornadas. Não faz nada com a chave `nfse_emissao_automatica` desligada (nasce assim), sem
+  // certificado/prestador completos ou fora de NFSE_AMBIENTE=producao.
+  require("./src/services/finance/nfse/NfseEmissionService").startSweeper();
+
   // Catálogo de alimentos (TACO curada): seed idempotente fill-if-absent.
   // Falha não derruba o boot (fitness fica sem catálogo até o próximo deploy).
   const { seedTacoFoods } = require("./scripts/seed-taco");

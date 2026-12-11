@@ -68,6 +68,8 @@ function check(label, cond, extra) {
     }
 
     // Desvio do pool do app para a transação.
+    // B11: a fila de NFS-e e as categorias usam as colunas da 747 (idempotente).
+    await rawQuery(fs.readFileSync(path.join(__dirname, "../src/databases/migrations/747_fin_nfse_emission.sql"), "utf8"));
     pool.query = guarded;
     pool.connect = async () => {
       let n = 0;

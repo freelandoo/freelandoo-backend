@@ -60,6 +60,8 @@ const num = (v) => Number(v);
       await client.query("ALTER TABLE tb_user ADD COLUMN IF NOT EXISTS nome VARCHAR(160)");
       const { rows: c743 } = await client.query("SELECT 1 FROM information_schema.columns WHERE table_name='tb_fin_nfse_queue' AND column_name='taker_doc'");
       if (!c743.length) await client.query(mig("743_fin_nfse_queue_taker.sql"));
+      // B11: a fila de NFS-e e as categorias usam as colunas da 747 (idempotente).
+      await client.query(mig("747_fin_nfse_emission.sql"));
     }
     await client.query(mig("742_ads_wallet.sql"));
     check("mig 742 é idempotente (roda de novo sem erro)", true);

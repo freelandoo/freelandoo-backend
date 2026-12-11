@@ -81,6 +81,8 @@ const CPF = "11144477735";
     const { rows: fl } = await rawQuery("SELECT is_enabled FROM tb_feature_flag WHERE flag_key = 'afiliados_regra_fiscal'");
     check("chave nasce DESLIGADA", fl[0] && fl[0].is_enabled === false, fl);
 
+    // B11: a fila de NFS-e e as categorias usam as colunas da 747 (idempotente).
+    await rawQuery(fs.readFileSync(path.join(__dirname, "../src/databases/migrations/747_fin_nfse_emission.sql"), "utf8"));
     pool.query = guarded;
     pool.connect = async () => {
       let n = 0;
