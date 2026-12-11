@@ -289,8 +289,12 @@ const INDICATORS = Object.freeze([
   I("eco.vab_publico", "economia", "Administração pública no valor adicionado", "pct", "ibge_sidra", { derived: true, method: "SIDRA 5938 v525 ÷ v498." }),
 
   // ─── Assistência social ───────────────────────────────────────────────────
-  I("ass.bf_familias", "assistencia", "Famílias no Bolsa Família", "count", "portal_transparencia"),
-  I("ass.bf_valor", "assistencia", "Valor recebido do Bolsa Família no ano", "brl", "portal_transparencia"),
+  I("ass.bf_familias", "assistencia", "Famílias no Bolsa Família (último mês publicado)", "count", "portal_transparencia", {
+    method: "Portal da Transparência, Novo Bolsa Família por município: beneficiados no mês.",
+  }),
+  I("ass.bf_valor", "assistencia", "Valor pago pelo Bolsa Família no mês (último publicado)", "brl", "portal_transparencia", {
+    method: "Portal da Transparência, Novo Bolsa Família por município: valor pago no mês. É um mês, não o ano.",
+  }),
   I("ass.pobreza", "assistencia", "Pessoas em pobreza (CadÚnico)", "pct", "mds", { direction: "lower", rule: { green: 10, yellow: 25 } }),
   I("ass.gasto", "assistencia", "Gasto em assistência social", "brl", "siconfi", { method: "DCA Anexo I-E, função 08, liquidado." }),
 

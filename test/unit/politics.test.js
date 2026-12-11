@@ -192,6 +192,58 @@ test("Portal da Transparência: valor em texto e localidade", () => {
   assert.equal(T.status(), "needs_key");
 });
 
+test("Portal: emendas agrupam por cidade e área, 429 espera e tenta de novo", async () => {
+  process.env.PORTAL_TRANSPARENCIA_API_KEY = "teste";
+  try {
+    const pages = {
+      1: [
+        { localidadeDoGasto: "MARÍLIA - SP", funcao: "Saúde", valorPago: "100.000,00" },
+        { localidadeDoGasto: "MARÍLIA - SP", funcao: "Saúde", valorPago: "50,50" },
+        { localidadeDoGasto: "BAHIA (UF)", funcao: "Saúde", valorPago: "9,00" },
+        { localidadeDoGasto: "Nacional", funcao: "Saúde", valorPago: "9,00" },
+        { localidadeDoGasto: "LASTRO - PB", funcao: "Educação", valorPago: "0,00" },
+      ],
+    };
+    let calls = 0;
+    let hit429 = false;
+    const fetchImpl = async (url, opts) => {
+      calls++;
+      assert.equal(opts.headers["chave-api-dados"], "teste");
+      if (!hit429) {
+        hit429 = true;
+        return { ok: false, status: 429, json: async () => ({}) };
+      }
+      const p = Number(new URL(url).searchParams.get("pagina"));
+      return { ok: true, status: 200, json: async () => pages[p] || [] };
+    };
+    const resolve = (norm, uf) => (norm === "marilia" && uf === "SP" ? 3529005 : norm === "lastro" ? 2508208 : null);
+    const r = await T.fetchAmendmentsYear(2025, resolve, { fetchImpl, gapMs: 0, retryMs: 0 });
+    assert.equal(r.status, "active");
+    assert.deepEqual(r.observations, [
+      { cod: 3529005, key: "amend.area.saude", year: 2025, value: 100050.5, source_ref: r.observations[0].source_ref },
+    ]);
+    assert.equal(calls, 3); // 429 + página 1 + página 2 vazia
+
+    const bf = await T.fetchBolsaFamilia(3550308, "202510", {
+      fetchImpl: async () => ({ ok: true, status: 200, json: async () => [{ valor: 386606568.0, quantidadeBeneficiados: 570542 }] }),
+      gapMs: 0,
+    });
+    assert.deepEqual(bf, { status: "active", familias: 570542, valor: 386606568 });
+    await assert.rejects(
+      T.fetchBolsaFamilia(1, "202510", { fetchImpl: async () => ({ ok: false, status: 500 }), gapMs: 0 }),
+      /500/
+    );
+  } finally {
+    delete process.env.PORTAL_TRANSPARENCIA_API_KEY;
+  }
+});
+
+test("status ao vivo da fonte com chave substitui o do catálogo", () => {
+  const ind = (s) => s.areas.find((a) => a.key === "assistencia").indicators.find((i) => i.key === "ass.bf_familias");
+  assert.equal(ind(buildStatus({ observations: [], rules: {} })).source.status, "needs_key");
+  assert.equal(ind(buildStatus({ observations: [], rules: {}, live: { portal_transparencia: "active" } })).source.status, "active");
+});
+
 test("residência: primeiro livre, mesma cidade não conta, troca respeita o intervalo", () => {
   const now = new Date("2026-11-30T12:00:00Z");
   assert.deepEqual(canChangeResidence({ current: null, next: 3550308, now }), { ok: true, kind: "first" });

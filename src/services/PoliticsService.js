@@ -28,6 +28,14 @@ const SIDRA_STALE_DAYS = 7;
 const RETENTION_YEARS = 5;
 const UFS = new Set("AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO".split(" "));
 const SIDRA_ALL = 0; // tb_pol_fetch.cod_municipio da importação em lote
+// Portal da Transparência (com chave): Bolsa Família por cidade, emendas por ano.
+const BF_SOURCE = "portal_bf";
+const BF_STALE_DAYS = 30;
+const BF_PER_TICK = 20;
+const AMEND_SOURCE = "portal_emendas"; // + _AAAA, cod_municipio = SIDRA_ALL
+const AMEND_STALE_DAYS = 7;
+/** Anos de emenda sendo importados agora. */
+const amendInflight = new Map();
 
 /** Cidades sendo buscadas agora (duas aberturas da mesma página = uma busca). */
 const inflight = new Map();
@@ -98,7 +106,7 @@ class PoliticsService {
         PoliticsStorage.observationsOf(pool, cod),
         PoliticsStorage.activeRules(pool),
       ]);
-      const status = buildStatus({ observations, rules });
+      const status = buildStatus({ observations, rules, live: { portal_transparencia: transparencia.status() } });
       await PoliticsStorage.saveStatus(pool, cod, {
         color: status.overall.color,
         counts: status.overall.counts,
@@ -131,6 +139,12 @@ class PoliticsService {
     if (!bulk?.ok && (!own || now - new Date(own.fetched_at).getTime() > SIDRA_STALE_DAYS * DAY_MS)) {
       jobs.push(this.importSidra(cod));
     }
+    if (transparencia.status() === "active") {
+      const bf = await PoliticsStorage.lastFetch(pool, cod, BF_SOURCE);
+      if (!bf || now - new Date(bf.fetched_at).getTime() > BF_STALE_DAYS * DAY_MS) {
+        jobs.push(this._refreshBolsaFamilia(cod).catch((e) => log.warn("bf.fail", { cod, error: e.message })));
+      }
+    }
     if (!jobs.length) return;
     // Teto de tempo: o que não chegar a tempo continua em segundo plano e
     // aparece na próxima abertura. A página nunca espera para sempre.
@@ -146,7 +160,6 @@ class PoliticsService {
           await PoliticsStorage.upsertObservations(pool, res.observations.map((o) => ({ ...o, cod })), "siconfi");
         }
         await PoliticsStorage.markFetch(pool, cod, "siconfi", { ok: true, error: res ? null : "sem DCA entregue" });
-        await this._refreshBolsaFamilia(cod);
       } catch (e) {
         log.warn("siconfi.fail", { cod, error: e.message });
         await PoliticsStorage.markFetch(pool, cod, "siconfi", { ok: false, error: e.message }).catch(() => {});
@@ -158,20 +171,36 @@ class PoliticsService {
     return job;
   }
 
-  /** Bolsa Família do mês de 2 meses atrás (o Portal publica com atraso). */
+  /**
+   * Bolsa Família do último mês publicado: o Portal publica com atraso, então
+   * tenta 1, 2, 3 e 4 meses atrás e fica com o primeiro que vier. Prazo próprio
+   * (`BF_SOURCE` em tb_pol_fetch), separado do Tesouro.
+   */
   static async _refreshBolsaFamilia(cod) {
     if (transparencia.status() !== "active") return;
-    const d = new Date();
-    d.setUTCMonth(d.getUTCMonth() - 2);
-    const mesAno = `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
-    const r = await transparencia.fetchBolsaFamilia(cod, mesAno).catch(() => null);
-    if (!r || r.status !== "active") return;
-    const year = d.getUTCFullYear();
-    const ref = `https://api.portaldatransparencia.gov.br/api-de-dados/novo-bolsa-familia-por-municipio?mesAno=${mesAno}&codigoIbge=${cod}`;
-    const rows = [];
-    if (r.familias != null) rows.push({ cod, key: "ass.bf_familias", year, value: r.familias, source_ref: ref });
-    if (r.valor != null) rows.push({ cod, key: "ass.bf_valor", year, value: r.valor, source_ref: ref });
-    await PoliticsStorage.upsertObservations(pool, rows, "portal_transparencia");
+    try {
+      for (let back = 1; back <= 4; back++) {
+        const d = new Date();
+        d.setUTCDate(1);
+        d.setUTCMonth(d.getUTCMonth() - back);
+        const mesAno = `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+        const r = await transparencia.fetchBolsaFamilia(cod, mesAno);
+        if (r.status !== "active") return;
+        if (r.familias == null && r.valor == null) continue;
+        const year = d.getUTCFullYear();
+        const ref = `https://api.portaldatransparencia.gov.br/api-de-dados/novo-bolsa-familia-por-municipio?mesAno=${mesAno}&codigoIbge=${cod}`;
+        const rows = [];
+        if (r.familias != null) rows.push({ cod, key: "ass.bf_familias", year, value: r.familias, source_ref: ref });
+        if (r.valor != null) rows.push({ cod, key: "ass.bf_valor", year, value: r.valor, source_ref: ref });
+        await PoliticsStorage.upsertObservations(pool, rows, "portal_transparencia");
+        await PoliticsStorage.markFetch(pool, cod, BF_SOURCE, { ok: true });
+        return;
+      }
+      await PoliticsStorage.markFetch(pool, cod, BF_SOURCE, { ok: true, error: "sem dado nos últimos 4 meses" });
+    } catch (e) {
+      await PoliticsStorage.markFetch(pool, cod, BF_SOURCE, { ok: false, error: e.message }).catch(() => {});
+      throw e;
+    }
   }
 
   /** SIDRA: `scope` = "all" (lote nacional) ou um código. */
@@ -189,14 +218,37 @@ class PoliticsService {
     }
   }
 
-  /** Emendas do Portal da Transparência de um ano inteiro (precisa da chave). */
+  /**
+   * Emendas do Portal da Transparência de um ano inteiro (precisa da chave).
+   * ~450 páginas espaçadas pelo limite do Portal: ~6 min. Falhou no meio =
+   * nada gravado (o ano entra inteiro ou não entra).
+   */
   static async importAmendments(year) {
     if (transparencia.status() !== "active") return { status: "needs_key" };
-    const index = await PoliticsStorage.ibgeIndex(pool);
-    const res = await transparencia.fetchAmendmentsYear(year, (norm, uf) => index.get(`${uf}|${norm}`) || null);
-    if (res.status !== "active") return res;
-    const n = await PoliticsStorage.upsertObservations(pool, res.observations, "portal_transparencia");
-    return { status: "active", rows: n };
+    const src = `${AMEND_SOURCE}_${year}`;
+    try {
+      const index = await PoliticsStorage.ibgeIndex(pool);
+      const res = await transparencia.fetchAmendmentsYear(year, (norm, uf) => index.get(`${uf}|${norm}`) || null);
+      if (res.status !== "active") return res;
+      const n = await PoliticsStorage.upsertObservations(pool, res.observations, "portal_transparencia");
+      await PoliticsStorage.markFetch(pool, SIDRA_ALL, src, { ok: true });
+      log.info("amendments.imported", { year, rows: n });
+      return { status: "active", rows: n };
+    } catch (e) {
+      await PoliticsStorage.markFetch(pool, SIDRA_ALL, src, { ok: false, error: e.message }).catch(() => {});
+      throw e;
+    }
+  }
+
+  /** Dispara o ano em segundo plano (a rota de admin não espera ~6 min). */
+  static startAmendmentsImport(year) {
+    if (transparencia.status() !== "active") return { status: "needs_key" };
+    if (amendInflight.has(year)) return { status: "running", year };
+    const job = this.importAmendments(year)
+      .catch((e) => log.warn("amendments.fail", { year, error: e.message }))
+      .finally(() => amendInflight.delete(year));
+    amendInflight.set(year, job);
+    return { status: "started", year };
   }
 
   // ─── Ranking, fontes, simulador ────────────────────────────────────────────
@@ -287,7 +339,8 @@ class PoliticsService {
     if (what === "sidra") return this.importSidra("all");
     if (what === "amendments") {
       const year = Number(body?.year) || new Date().getUTCFullYear() - 1;
-      return this.importAmendments(year);
+      if (year < 2014 || year > new Date().getUTCFullYear()) return { error: "Ano inválido." };
+      return this.startAmendmentsImport(year);
     }
     if (what === "city") {
       const cod = parseIbge(body?.cod_municipio);
@@ -330,6 +383,24 @@ class PoliticsService {
       }
 
       await PoliticsStorage.purgeOld(pool, new Date().getUTCFullYear() - RETENTION_YEARS);
+
+      if (transparencia.status() === "active") {
+        const bfOlder = new Date(Date.now() - BF_STALE_DAYS * DAY_MS);
+        const bfDue = await PoliticsStorage.oldestCities(pool, BF_SOURCE, bfOlder, BF_PER_TICK);
+        for (const cod of bfDue) {
+          await this._refreshBolsaFamilia(cod).catch((e) => log.warn("sweep.bf.fail", { cod, error: e.message }));
+        }
+        // Emendas dos dois anos de contas fechadas (o DCA de "especiais" é do
+        // ano anterior). Um ano por tique, em segundo plano, por último.
+        const y0 = new Date().getUTCFullYear();
+        for (const year of [y0 - 1, y0 - 2]) {
+          const f = await PoliticsStorage.lastFetch(pool, SIDRA_ALL, `${AMEND_SOURCE}_${year}`);
+          if (!f || Date.now() - new Date(f.fetched_at).getTime() > AMEND_STALE_DAYS * DAY_MS) {
+            this.startAmendmentsImport(year);
+            break;
+          }
+        }
+      }
     } catch (e) {
       log.error("sweep.fail", { error: e.message });
     } finally {

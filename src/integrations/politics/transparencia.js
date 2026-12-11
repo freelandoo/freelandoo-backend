@@ -66,20 +66,42 @@ function areaOfFuncao(funcao) {
   return "outras";
 }
 
-async function get(path, fetchImpl = fetch) {
+// Limite do Portal: 90 consultas/min das 6h à 0h (300/min de madrugada). Uma
+// fila única no processo espaça as chamadas (~85/min) e o 429 espera e tenta de
+// novo — o lote de emendas tem ~450 páginas por ano.
+const MIN_GAP_MS = 700;
+const RETRY_429_MS = 20_000;
+let nextSlot = 0;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function waitTurn(gapMs) {
+  const now = Date.now();
+  const at = Math.max(now, nextSlot);
+  nextSlot = at + gapMs;
+  if (at > now) await sleep(at - now);
+}
+
+async function get(path, fetchImpl = fetch, { gapMs = MIN_GAP_MS, retryMs = RETRY_429_MS } = {}) {
   const key = apiKey();
   if (!key) return { status: "needs_key" };
-  const ctrl = new AbortController();
-  const t = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
-  try {
-    const r = await fetchImpl(`${BASE}${path}`, {
-      signal: ctrl.signal,
-      headers: { Accept: "application/json", "chave-api-dados": key },
-    });
-    if (!r.ok) throw new Error(`Portal da Transparência ${r.status}`);
-    return { status: "active", data: await r.json() };
-  } finally {
-    clearTimeout(t);
+  for (let attempt = 0; ; attempt++) {
+    await waitTurn(gapMs);
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
+    try {
+      const r = await fetchImpl(`${BASE}${path}`, {
+        signal: ctrl.signal,
+        headers: { Accept: "application/json", "chave-api-dados": key },
+      });
+      if (r.status === 429 && attempt < 3) {
+        await sleep(retryMs);
+        continue;
+      }
+      if (!r.ok) throw new Error(`Portal da Transparência ${r.status}`);
+      return { status: "active", data: await r.json() };
+    } finally {
+      clearTimeout(t);
+    }
   }
 }
 
@@ -88,11 +110,11 @@ async function get(path, fetchImpl = fetch) {
  * @param {(norm:string, uf:string)=>number|null} resolveIbge
  * @returns {Promise<{status:string, observations?:{cod:number,key:string,year:number,value:number,source_ref:string}[]}>}
  */
-async function fetchAmendmentsYear(year, resolveIbge, { fetchImpl, maxPages = 2000 } = {}) {
+async function fetchAmendmentsYear(year, resolveIbge, { fetchImpl, maxPages = 2000, gapMs, retryMs } = {}) {
   if (!apiKey()) return { status: "needs_key" };
   const acc = new Map();
   for (let pagina = 1; pagina <= maxPages; pagina++) {
-    const r = await get(`/emendas?ano=${year}&pagina=${pagina}`, fetchImpl);
+    const r = await get(`/emendas?ano=${year}&pagina=${pagina}`, fetchImpl, { gapMs, retryMs });
     const rows = Array.isArray(r.data) ? r.data : [];
     if (!rows.length) break;
     for (const e of rows) {
@@ -113,8 +135,8 @@ async function fetchAmendmentsYear(year, resolveIbge, { fetchImpl, maxPages = 20
 }
 
 /** Bolsa Família de um mês (AAAAMM) numa cidade. */
-async function fetchBolsaFamilia(cod, mesAno, { fetchImpl } = {}) {
-  const r = await get(`/novo-bolsa-familia-por-municipio?mesAno=${mesAno}&codigoIbge=${cod}&pagina=1`, fetchImpl);
+async function fetchBolsaFamilia(cod, mesAno, { fetchImpl, gapMs, retryMs } = {}) {
+  const r = await get(`/novo-bolsa-familia-por-municipio?mesAno=${mesAno}&codigoIbge=${cod}&pagina=1`, fetchImpl, { gapMs, retryMs });
   if (r.status !== "active") return r;
   const row = Array.isArray(r.data) ? r.data[0] : null;
   if (!row) return { status: "active", value: null };

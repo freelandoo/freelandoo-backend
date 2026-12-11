@@ -122,7 +122,9 @@ function crossDerive(obs) {
  * @param {{key:string, year:number, value:number|null, source_ref?:string}[]} a.observations
  * @param {Record<string,{green:number,yellow:number,version:number}>} a.rules  regra ativa por chave
  */
-function buildStatus({ observations, rules }) {
+function buildStatus({ observations, rules, live = {} }) {
+  // `live`: status atual das fontes que dependem de chave (ex.: portal_transparencia),
+  // que o catálogo não sabe.
   const all = [...(observations || []), ...crossDerive(observations)];
   const latest = latestByKey(all);
   const refOf = new Map();
@@ -143,7 +145,7 @@ function buildStatus({ observations, rules }) {
       direction: ind.direction,
       rule: rule ? { green: rule.green, yellow: rule.yellow, version: rule.version ?? 1 } : null,
       method: ind.method,
-      source: src ? { key: ind.source, name: src.name, status: src.status, url: src.url } : null,
+      source: src ? { key: ind.source, name: src.name, status: live[ind.source] || src.status, url: src.url } : null,
       source_ref: cur ? refOf.get(`${ind.key}|${cur.year}`) || null : null,
     };
   };
