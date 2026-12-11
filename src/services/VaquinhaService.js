@@ -1,6 +1,19 @@
 // src/services/VaquinhaService.js
 // Vaquinha (campanha de doação). Doações via Stripe caem no Saldo do criador
 // (holdback 8 dias, espelha BookingPayout) menos a taxa da plataforma.
+//
+// ─── Trilho de custódia (Projeto A, fatia A14b, mig 712) ─────────────────────
+// Rota no trilho `asaas_escrow` = o dinheiro vai direto para a SUBCONTA de quem criou a campanha, com split da taxa
+// (vaquinha_settings.platform_fee_percent, travada na doação/no patrocínio), e fica em garantia (tb_escrow_hold) até
+// o EscrowGuard liberar. Sem tb_vaquinha_payout: o dinheiro não passa pela conta da empresa.
+//   • Doação avulsa (rota `vaquinha_donation`): Pix avulso; a intenção é do fluxo `donation` (o confirmador despacha
+//     por ele). Pago = doação paga + contador + garantia/livro (source = id da doação). Convidado também doa (CPF no
+//     corpo). Paga depois de vencer vale; campanha cancelada ou dono que não pode mais receber = devolve na hora.
+//   • Patrocínio mensal (rota `vaquinha_sponsorship`): assinatura Pix na subconta do dono (molde da comunidade paga,
+//     A13). O webhook chega como PAYMENT_* com `payment.subscription` (externalReference `vqs_<id>`); cada mês pago
+//     vira uma doação paga (id do pagamento em stripe_invoice_id) com garantia própria (source = id do pagamento).
+//     Vencido: pendente → expirado, ativo → em atraso, em atraso de novo → encerrado. Estorno de um mês = encerra.
+// A linha diz o trilho (`payment_rail`); confirmar, cancelar e estornar nunca leem a rota.
 const pool = require("../databases");
 const VaquinhaStorage = require("../storages/VaquinhaStorage");
 const PortfolioStorage = require("../storages/PortfolioStorage");
@@ -10,9 +23,19 @@ const { processPortfolioMedia } = require("../utils/mediaJobs");
 const { ensureFileBuffer, hasUpload } = require("../utils/mediaProcessing");
 const uploadVaquinhaMediaToR2 = require("../integrations/r2/uploadVaquinhaMedia");
 const uploadVaquinhaCoverToR2 = require("../integrations/r2/uploadVaquinhaCover");
+const StoreEscrow = require("./payments/StoreEscrowService");
 const { createLogger, runWithLogs } = require("../utils/logger");
 
 const log = createLogger("VaquinhaService");
+const FLOW_DONATION = "vaquinha_donation"; // rota/garantia/livro da doação avulsa
+const INTENT_DONATION = "donation"; // fluxo da intenção (o confirmador despacha por ele)
+const FLOW_SPONSOR = "vaquinha_sponsorship";
+const SPONSOR_LIVE = ["pending", "active", "past_due"];
+
+function toCents(v) {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.round(n * 100) : null;
+}
 const HOLDBACK_DAYS = 8;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -244,6 +267,7 @@ class VaquinhaService {
       // Bolsa encerrada → cancela as assinaturas dos patrocinadores (imediato).
       const live = await VaquinhaStorage.listLiveSponsorships(pool, id);
       for (const s of live) {
+        if (s.payment_rail === StoreEscrow.RAIL) await VaquinhaService._dropAsaasSubscription(s);
         if (s.stripe_subscription_id) {
           try {
             await PaymentGateway.cancelSubscription(s.stripe_subscription_id, { immediate: true });
@@ -275,6 +299,7 @@ class VaquinhaService {
       }
       const donors = await VaquinhaStorage.listPaidDonations(pool, v.id_vaquinha, { limit: 30 });
       const settings = await VaquinhaStorage.getSettings(pool);
+      const checkout = await VaquinhaService._publicCheckout(v, settings);
 
       let sponsors = [];
       let my_sponsorship = null;
@@ -293,7 +318,15 @@ class VaquinhaService {
               id_sponsorship: mine.id_sponsorship,
               monthly_cents: Number(mine.monthly_cents),
               status: mine.status,
+              rail: mine.payment_rail || "legacy",
             };
+            // A14b: no trilho novo o Pix não debita sozinho — a página mostra a cobrança do mês em aberto.
+            if (mine.payment_rail === StoreEscrow.RAIL && mine.asaas_subscription_id) {
+              const seller = await VaquinhaService._sellerOf(mine);
+              my_sponsorship.bill = seller
+                ? await require("./CommunityMembershipService")._openBill(mine.asaas_subscription_id, seller)
+                : null;
+            }
           }
         }
       }
@@ -309,7 +342,8 @@ class VaquinhaService {
         })),
         sponsors,
         my_sponsorship,
-        min_donation_cents: Number(settings.min_donation_cents),
+        min_donation_cents: Math.max(Number(settings.min_donation_cents), checkout.min_cents || 0),
+        checkout,
       };
     });
   }
@@ -335,6 +369,16 @@ class VaquinhaService {
 
       const donor_name = String(body.donor_name || (user ? "" : "Anônimo")).trim().slice(0, 80) || "Anônimo";
       const message = String(body.message || "").trim().slice(0, 280) || null;
+
+      // A14b: rota no trilho de custódia = Pix na subconta de quem criou a vaquinha.
+      const escrowState = await StoreEscrow.checkoutState({
+        flow: FLOW_DONATION,
+        sellerUserId: v.id_user,
+        amountCents: gross_cents,
+      });
+      if (escrowState.rail === StoreEscrow.RAIL) {
+        return VaquinhaService._escrowDonate({ user, v, body, state: escrowState, gross_cents, feePercent, donor_name, message });
+      }
 
       const frontend = String(process.env.FRONTEND_URL || "https://freelandoo.com").replace(/\/$/, "");
       const session = await PaymentGateway.createCheckout({
@@ -376,6 +420,8 @@ class VaquinhaService {
       typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id || null;
 
     let donation = await VaquinhaStorage.getDonationBySession(pool, session.id);
+    if (donation && donation.payment_rail === StoreEscrow.RAIL) return VaquinhaService._confirmEscrowDonation(session, donation);
+    if (!donation && meta.payment_rail === StoreEscrow.RAIL) return { error: "Doação não encontrada" };
     if (!donation) {
       // Fallback raro (webhook antes do commit do donate): recria da metadata.
       const v = await VaquinhaStorage.getById(pool, meta.id_vaquinha);
@@ -446,6 +492,21 @@ class VaquinhaService {
       }
 
       const sponsor_name = String(body.sponsor_name || "").trim().slice(0, 80) || "Anônimo";
+
+      // A14b: rota no trilho de custódia = assinatura Pix na subconta do dono da bolsa.
+      const escrowState = await StoreEscrow.checkoutState({
+        flow: FLOW_SPONSOR,
+        sellerUserId: v.id_user,
+        amountCents: monthly_cents,
+      });
+      if (escrowState.rail === StoreEscrow.RAIL) {
+        return VaquinhaService._escrowSponsor({ user, v, live, body, state: escrowState, monthly_cents, sponsor_name, settings });
+      }
+      // Voltou ao trilho antigo com um Pix abandonado do novo: a assinatura de lá não fica gerando cobrança.
+      if (live && live.payment_rail === StoreEscrow.RAIL) {
+        await VaquinhaService._dropAsaasSubscription(live);
+        await VaquinhaStorage.resetSponsorshipToLegacy(pool, live.id_sponsorship);
+      }
       // Reusa a linha pending (checkout abandonado) ou cria uma nova.
       const row =
         live ||
@@ -486,6 +547,7 @@ class VaquinhaService {
       if (!v) return { error: "Bolsa não encontrada", statusCode: 404 };
       const live = await VaquinhaStorage.getLiveSponsorshipForUser(pool, v.id_vaquinha, user.id_user);
       if (!live) return { error: "Você não patrocina esta bolsa.", statusCode: 404 };
+      if (live.payment_rail === StoreEscrow.RAIL) await VaquinhaService._dropAsaasSubscription(live);
       if (live.stripe_subscription_id) {
         try {
           await PaymentGateway.cancelSubscription(live.stripe_subscription_id, { immediate: true });
@@ -617,6 +679,7 @@ class VaquinhaService {
         paymentIntentId,
       });
       if (!donation) return null; // não é uma doação nossa
+      if (donation.payment_rail === StoreEscrow.RAIL) return VaquinhaService._escrowDonationRefunded(donation, charge);
       await VaquinhaStorage.markDonationRefunded(pool, donation.id_donation);
       await VaquinhaStorage.revertPayoutByDonation(pool, donation.id_donation);
       // Fatura de patrocínio estornada só reverte o valor (o patrocinador
@@ -625,6 +688,427 @@ class VaquinhaService {
       await VaquinhaStorage.bumpRaised(pool, donation.id_vaquinha, -Number(donation.gross_cents), donorDelta);
       return { reverted: true };
     });
+  }
+
+  // ═══ Trilho de custódia (A14b) ═══════════════════════════════════════════════
+
+  /** O que a página pública mostra: dá para doar/patrocinar pela plataforma? (só sim/não do dono). */
+  static async _publicCheckout(v, settings) {
+    const flow = v.kind === "bolsa" ? FLOW_SPONSOR : FLOW_DONATION;
+    const route = await StoreEscrow.routeOf(flow);
+    if (!route || route.rail !== StoreEscrow.RAIL) return { available: true, rail: "legacy" };
+    const { minCents } = StoreEscrow.rangeOf(route);
+    const amountCents = Math.max(Number(settings.min_donation_cents) || 0, minCents);
+    const st = await StoreEscrow.publicCheckout({ flow, sellerUserId: v.id_user, amountCents });
+    return { ...st, min_cents: minCents };
+  }
+
+  /** Conta de recebimento de quem tem o patrocínio (o dono da bolsa de quando ele nasceu). */
+  static async _sellerOf(row) {
+    const SellerOnboardingService = require("./payments/SellerOnboardingService");
+    return SellerOnboardingService.receivingAccount(pool, row.seller_user_id);
+  }
+
+  /** Apaga a assinatura no Asaas (para de gerar cobrança). Falha = log alto; nunca derruba quem chamou. */
+  static async _dropAsaasSubscription(row, seller = null) {
+    if (!row || !row.asaas_subscription_id) return false;
+    try {
+      const acc = seller || (await VaquinhaService._sellerOf(row));
+      if (!acc) throw Object.assign(new Error("subconta indisponível"), { code: "seller_receiving" });
+      await StoreEscrow.rail().cancelSubscription(row.asaas_subscription_id, { sellerApiKeyEnc: acc.apiKeyEnc });
+      return true;
+    } catch (err) {
+      log.error("escrow.subscription_cancel_fail", {
+        id_sponsorship: row.id_sponsorship,
+        code: (err && (err.code || err.statusCode)) || null,
+      });
+      return false;
+    }
+  }
+
+  static _unavailable(state, what) {
+    const err = StoreEscrow.unavailableError(state);
+    if (state.reason === "seller_receiving") {
+      err.error = `Quem criou esta ${what} ainda não configurou os recebimentos pela plataforma. Fale com a pessoa para combinar.`;
+    } else if (state.reason === "min") {
+      err.error = `O pagamento pela plataforma começa em R$ ${(state.minCents / 100).toFixed(2).replace(".", ",")}.`;
+    }
+    return err;
+  }
+
+  /** Doação avulsa no trilho novo: Pix na subconta de quem criou a vaquinha, com split da taxa. */
+  static async _escrowDonate({ user, v, body, state, gross_cents, feePercent, donor_name, message }) {
+    if (!state.available) return VaquinhaService._unavailable(state, "vaquinha");
+    const account = user?.id_user
+      ? (await pool.query(`SELECT nome, username, email, cpf FROM public.tb_user WHERE id_user = $1 LIMIT 1`, [user.id_user])).rows[0] || null
+      : null;
+    const document = StoreEscrow.cleanDocument(body.buyer_document) || StoreEscrow.cleanDocument(account && account.cpf);
+    if (!document) return StoreEscrow.buyerDocumentError();
+    const platform_fee_cents = Math.round((gross_cents * feePercent) / 100);
+    if (platform_fee_cents >= gross_cents) {
+      log.error("escrow.fee_too_high", { fee_percent: feePercent });
+      return { error: "Doação indisponível no momento.", statusCode: 409 };
+    }
+
+    const intent = await StoreEscrow.createIntent(pool, {
+      flow: INTENT_DONATION,
+      idUser: user?.id_user || null,
+      amountCents: gross_cents,
+      payload: {
+        payment_rail: StoreEscrow.RAIL,
+        id_vaquinha: v.id_vaquinha,
+        donor_name,
+        gross_cents: String(gross_cents),
+        platform_fee_cents: String(platform_fee_cents),
+      },
+    });
+    const donation = await VaquinhaStorage.createDonation(pool, {
+      id_vaquinha: v.id_vaquinha,
+      id_donor_user: user?.id_user || null,
+      donor_name,
+      message,
+      gross_cents,
+      platform_fee_cents,
+      net_cents: gross_cents - platform_fee_cents,
+      stripe_session_id: intent.id_payment_intent,
+      payment_rail: StoreEscrow.RAIL,
+    });
+
+    const email = (account && account.email) || (/^\S+@\S+\.\S+$/.test(String(body.email || "")) ? String(body.email) : null);
+    const payerName =
+      (account && (account.nome || account.username)) || (donor_name && donor_name !== "Anônimo" ? donor_name : "Doador");
+    let created;
+    try {
+      created = await StoreEscrow.charge({
+        intentId: intent.id_payment_intent,
+        seller: state.seller,
+        amountCents: gross_cents,
+        platformFeeCents: platform_fee_cents,
+        customer: { name: String(payerName).trim().slice(0, 120), ...(email ? { email } : {}), cpfCnpj: document },
+        description: `Doação - ${v.title || "vaquinha"}`.slice(0, 200),
+      });
+    } catch (err) {
+      log.error("escrow.charge_fail", { id_donation: donation.id_donation, code: (err && (err.code || err.statusCode)) || null });
+      await VaquinhaStorage.deletePendingDonation(pool, donation.id_donation).catch(() => {});
+      const PaymentIntentStorage = require("../storages/PaymentIntentStorage");
+      await PaymentIntentStorage.setStatus(pool, intent.id_payment_intent, "expired").catch(() => {});
+      if (err && err.code === "invalid_document") return StoreEscrow.buyerDocumentError();
+      return { error: "Não foi possível gerar o Pix. Tente de novo.", statusCode: 502 };
+    }
+    return {
+      checkout_url: created.payUrl,
+      session_id: intent.id_payment_intent,
+      id_donation: donation.id_donation,
+      pix: created.pix,
+      rail: StoreEscrow.RAIL,
+    };
+  }
+
+  /**
+   * Pix da doação pago no trilho novo. Na MESMA transação: doação paga + contador + garantia + livro. Reentrega = nada.
+   * Pago depois de a cobrança vencer vale (mesmo com a vaquinha já encerrada pelo prazo: é doação). Campanha
+   * cancelada ou dono que não pode mais receber = o Pix volta na hora.
+   */
+  static async _confirmEscrowDonation(session, donation) {
+    const paymentId =
+      typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id || null;
+    const client = await pool.connect();
+    let refundWhy = null;
+    let sellerId = null;
+    try {
+      await client.query("BEGIN");
+      const d = await VaquinhaStorage.getDonationById(client, donation.id_donation, { forUpdate: true });
+      if (!d || d.status !== "pending") {
+        await client.query("COMMIT");
+        return { ok: true, already: true };
+      }
+      const v = await VaquinhaStorage.getById(client, d.id_vaquinha);
+      sellerId = v ? v.id_user : null;
+      const owner = v
+        ? (await client.query(`SELECT ativo, blocked_at FROM public.tb_user WHERE id_user = $1`, [v.id_user])).rows[0]
+        : null;
+      if (!v || v.status === "canceled") refundWhy = "vaquinha_gone";
+      else if (!owner || owner.ativo === false || owner.blocked_at) refundWhy = "owner_gone";
+
+      if (refundWhy) {
+        await VaquinhaStorage.markDonationRefundedLate(client, d.id_donation, paymentId);
+      } else {
+        await VaquinhaStorage.markDonationPaid(client, d.id_donation, { paymentIntentId: paymentId, chargeId: null });
+        await StoreEscrow.recordSale(client, {
+          flow: FLOW_DONATION,
+          sourceId: d.id_donation,
+          sellerUserId: v.id_user,
+          buyerUserId: d.id_donor_user,
+          paymentId,
+          grossCents: Number(d.gross_cents),
+          platformFeeCents: Math.max(0, Number(d.platform_fee_cents) || 0),
+          itemRef: `vaquinha:${d.id_vaquinha}`,
+        });
+        await VaquinhaStorage.bumpRaised(client, d.id_vaquinha, Number(d.gross_cents), 1);
+      }
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+    if (refundWhy) {
+      log.warn("escrow.paid_refund", { id_donation: donation.id_donation, why: refundWhy });
+      const sent = await StoreEscrow.refundPayment({
+        sellerUserId: sellerId,
+        paymentId,
+        description: "Doação: a vaquinha não recebe mais. Pagamento devolvido.",
+        why: refundWhy,
+      });
+      return { error: "refunded_late", reason: refundWhy, refund_sent: sent };
+    }
+    return { ok: true, rail: StoreEscrow.RAIL };
+  }
+
+  /** Estorno total de uma doação do trilho novo: devolvida, contador desfeito, garantia fechada, estorno no livro (1×). */
+  static async _escrowDonationRefunded(donation, charge) {
+    const { isFullRefund } = require("../utils/refunds");
+    if (!isFullRefund(charge)) {
+      log.warn("escrow.refund.partial_ignored", { id_donation: donation.id_donation });
+      return { partial: true };
+    }
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const up = await VaquinhaStorage.markDonationRefunded(client, donation.id_donation);
+      if (up) {
+        const gross = Number(up.gross_cents);
+        await VaquinhaStorage.bumpRaised(client, up.id_vaquinha, -gross, up.id_sponsorship ? 0 : -1);
+        await StoreEscrow.reverseSale(client, {
+          flow: up.id_sponsorship ? FLOW_SPONSOR : FLOW_DONATION,
+          sourceId: up.id_sponsorship ? up.stripe_invoice_id : up.id_donation,
+          refundCents: gross,
+        });
+      }
+      await client.query("COMMIT");
+      return up ? { reverted: true, rail: StoreEscrow.RAIL } : { duplicate: true };
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  /** Patrocínio no trilho novo: assinatura Pix mensal na subconta do dono da bolsa (split travado). */
+  static async _escrowSponsor({ user, v, live, body, state, monthly_cents, sponsor_name, settings }) {
+    if (!state.available) return VaquinhaService._unavailable(state, "bolsa");
+    const buyer = (await pool.query(`SELECT * FROM public.tb_user WHERE id_user = $1 LIMIT 1`, [user.id_user])).rows[0];
+    if (!buyer) return { error: "Conta não encontrada", statusCode: 404 };
+    const document = StoreEscrow.cleanDocument(body && body.buyer_document) || StoreEscrow.cleanDocument(buyer.cpf);
+    if (!document) return StoreEscrow.buyerDocumentError();
+
+    const feePercent = Number(settings.platform_fee_percent) || 0;
+    const platform_fee_cents = Math.round((monthly_cents * feePercent) / 100);
+    if (platform_fee_cents >= monthly_cents) {
+      log.error("escrow.fee_too_high", { fee_percent: feePercent });
+      return { error: "Patrocínio indisponível no momento.", statusCode: 409 };
+    }
+
+    // Pix abandonado do mesmo trilho: a assinatura velha sai antes de nascer a nova.
+    if (live && live.payment_rail === StoreEscrow.RAIL && live.asaas_subscription_id) {
+      await VaquinhaService._dropAsaasSubscription(live, state.seller);
+    }
+    const row =
+      live ||
+      (await VaquinhaStorage.createSponsorship(pool, {
+        id_vaquinha: v.id_vaquinha,
+        id_sponsor_user: user.id_user,
+        sponsor_name,
+        monthly_cents,
+      }));
+
+    const now = StoreEscrow.now();
+    let created;
+    try {
+      created = await StoreEscrow.rail().createSubscription({
+        sellerApiKeyEnc: state.seller.apiKeyEnc,
+        amountCents: monthly_cents,
+        platformFeeCents: platform_fee_cents,
+        customer: {
+          name: String(buyer.nome || buyer.username || "Patrocinador").trim().slice(0, 120),
+          ...(buyer.email ? { email: buyer.email } : {}),
+          cpfCnpj: document,
+        },
+        externalReference: `vqs_${row.id_sponsorship}`,
+        nextDueDate: StoreEscrow.brDate(now),
+        description: `Patrocínio mensal - ${v.title || "bolsa"}`.slice(0, 200),
+      });
+    } catch (err) {
+      log.error("escrow.subscription_fail", { id_sponsorship: row.id_sponsorship, code: (err && (err.code || err.statusCode)) || null });
+      if (err && err.code === "invalid_document") return StoreEscrow.buyerDocumentError();
+      return { error: "Não foi possível gerar o Pix. Tente de novo.", statusCode: 502 };
+    }
+    await VaquinhaStorage.setSponsorshipEscrow(pool, row.id_sponsorship, {
+      asaas_subscription_id: created.id,
+      seller_user_id: v.id_user,
+      platform_fee_cents,
+      monthly_cents,
+    });
+    const bill = await require("./CommunityMembershipService")._openBill(created.id, state.seller);
+    return {
+      checkout_url: bill ? bill.pay_url : null,
+      session_id: `vqs_${row.id_sponsorship}`,
+      pix: bill ? bill.pix : null,
+      due_date: bill ? bill.due_date : StoreEscrow.brDate(now),
+      rail: StoreEscrow.RAIL,
+    };
+  }
+
+  /**
+   * Webhook do Asaas: cobrança de ASSINATURA (`payment.subscription`). `{ ignored: true }` quando não é patrocínio
+   * de bolsa (o webhook segue o caminho de sempre).
+   */
+  static async handleAsaasPaymentEvent(eventName, payment) {
+    const name = String(eventName || "").toUpperCase();
+    const subId = payment && payment.subscription ? String(payment.subscription) : null;
+    let row = subId ? await VaquinhaStorage.getSponsorshipByAsaasSubscription(pool, subId) : null;
+    if (!row) {
+      const ref = /^vqs_([0-9a-f-]{36})$/i.exec(String((payment && payment.externalReference) || ""));
+      if (ref) {
+        const byRef = await VaquinhaStorage.getSponsorshipById(pool, ref[1]);
+        if (byRef && (!subId || byRef.asaas_subscription_id === subId)) row = byRef;
+      }
+    }
+    if (!row || row.payment_rail !== StoreEscrow.RAIL) return { ignored: true, reason: "not_vaquinha_sponsorship" };
+
+    if (name === "PAYMENT_RECEIVED") return VaquinhaService._escrowSponsorPaid(row, payment);
+    if (name === "PAYMENT_REFUNDED") return VaquinhaService._escrowSponsorRefunded(row, payment);
+    if (name === "PAYMENT_PARTIALLY_REFUNDED") {
+      log.warn("escrow.partial_refund", { id_sponsorship: row.id_sponsorship });
+      return { ok: true, partial: true };
+    }
+    if (name === "PAYMENT_OVERDUE") return VaquinhaService._escrowSponsorOverdue(row);
+    return { ok: true, ignored_event: name };
+  }
+
+  static async _escrowSponsorPaid(row, payment) {
+    const paymentId = String(payment.id);
+    const paid = toCents(payment.value);
+    if (paid === null || paid < Number(row.monthly_cents)) {
+      log.error("escrow.amount_mismatch", { id_sponsorship: row.id_sponsorship, expected_cents: Number(row.monthly_cents), paid_cents: paid });
+      return { ignored: true, reason: "amount_mismatch" };
+    }
+    if (await VaquinhaStorage.getDonationByInvoice(pool, paymentId)) return { ok: true, already: true };
+
+    // Patrocínio já encerrado (cobrança que escapou do DELETE) ou bolsa encerrada: devolve na hora.
+    const v = await VaquinhaStorage.getById(pool, row.id_vaquinha);
+    const settled = !SPONSOR_LIVE.includes(row.status);
+    if (settled || !v || v.status !== "active") {
+      const sent = await StoreEscrow.refundPayment({
+        sellerUserId: row.seller_user_id,
+        paymentId,
+        description: "Patrocínio de bolsa já encerrado",
+        why: settled ? "vaquinha_sponsorship_settled" : "bolsa_ended",
+      });
+      if (!settled) {
+        await VaquinhaService._dropAsaasSubscription(row);
+        await VaquinhaStorage.markSponsorshipCanceled(pool, row.id_sponsorship);
+      }
+      return { ok: true, refunded_late: true, refund_sent: sent };
+    }
+
+    const fee = Math.max(0, Number(row.platform_fee_cents) || 0);
+    const isFirst = !row.activated_at;
+    const client = await pool.connect();
+    let donation = null;
+    let releaseAt = null;
+    try {
+      await client.query("BEGIN");
+      donation = await VaquinhaStorage.createPaidSponsorDonation(client, {
+        id_vaquinha: row.id_vaquinha,
+        id_donor_user: row.id_sponsor_user,
+        donor_name: row.sponsor_name || "Anônimo",
+        gross_cents: paid,
+        platform_fee_cents: fee,
+        net_cents: Math.max(0, paid - fee),
+        id_sponsorship: row.id_sponsorship,
+        stripe_invoice_id: paymentId,
+        stripe_payment_intent_id: paymentId,
+        payment_rail: StoreEscrow.RAIL,
+      });
+      if (donation) {
+        ({ releaseAt } = await StoreEscrow.recordSale(client, {
+          flow: FLOW_SPONSOR,
+          sourceId: paymentId,
+          sellerUserId: row.seller_user_id,
+          buyerUserId: row.id_sponsor_user,
+          paymentId,
+          grossCents: paid,
+          platformFeeCents: fee,
+          itemRef: `vaquinha:${row.id_vaquinha}`,
+        }));
+        // Patrocinador conta como apoiador 1× (no primeiro mês); as renovações só somam o valor.
+        await VaquinhaStorage.bumpRaised(client, row.id_vaquinha, paid, isFirst ? 1 : 0);
+        await VaquinhaStorage.activateSponsorship(client, row.id_sponsorship, {});
+      }
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+    if (!donation) return { ok: true, already: true };
+    log.info("sponsorship.escrow_paid", { id_sponsorship: row.id_sponsorship, renewal: !isFirst });
+    return { ok: true, renewal: !isFirst, release_at: releaseAt };
+  }
+
+  static async _escrowSponsorRefunded(row, payment) {
+    const paymentId = String(payment.id);
+    const client = await pool.connect();
+    let up = null;
+    try {
+      await client.query("BEGIN");
+      const d = await VaquinhaStorage.getDonationByInvoice(client, paymentId);
+      if (d) up = await VaquinhaStorage.markDonationRefunded(client, d.id_donation);
+      if (up) {
+        const gross = Number(up.gross_cents);
+        await VaquinhaStorage.bumpRaised(client, up.id_vaquinha, -gross, 0);
+        await StoreEscrow.reverseSale(client, { flow: FLOW_SPONSOR, sourceId: paymentId, refundCents: toCents(payment.value) ?? gross });
+      }
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+    // Devolução que nós mesmos mandamos (Pix de patrocínio encerrado) ou reentrega: nada mais a fazer.
+    if (!up) return { ok: true, already: true };
+    // Devolveu um mês: o patrocínio acabou.
+    const fresh = await VaquinhaStorage.getSponsorshipById(pool, row.id_sponsorship);
+    if (fresh && SPONSOR_LIVE.includes(fresh.status)) {
+      await VaquinhaService._dropAsaasSubscription(fresh);
+      await VaquinhaStorage.markSponsorshipCanceled(pool, fresh.id_sponsorship);
+    }
+    log.info("sponsorship.escrow_refunded", { id_sponsorship: row.id_sponsorship });
+    return { ok: true, refunded: true };
+  }
+
+  /** Mês vencido: o primeiro = patrocínio expira; em dia = em atraso; já em atraso = encerra (para de cobrar). */
+  static async _escrowSponsorOverdue(row) {
+    if (row.status === "pending") {
+      await VaquinhaService._dropAsaasSubscription(row);
+      const expired = await VaquinhaStorage.setSponsorshipStatus(pool, row.id_sponsorship, "expired", ["pending"]);
+      return { ok: true, expired };
+    }
+    if (row.status === "active") {
+      const past_due = await VaquinhaStorage.setSponsorshipStatus(pool, row.id_sponsorship, "past_due", ["active"]);
+      return { ok: true, past_due };
+    }
+    if (row.status === "past_due") {
+      await VaquinhaService._dropAsaasSubscription(row);
+      const canceled = await VaquinhaStorage.setSponsorshipStatus(pool, row.id_sponsorship, "canceled", ["past_due"]);
+      return { ok: true, canceled };
+    }
+    return { ok: true, ignored_status: row.status };
   }
 
   // ─── Posts (página da vaquinha + feed geral, mig 272) ──────────────────────

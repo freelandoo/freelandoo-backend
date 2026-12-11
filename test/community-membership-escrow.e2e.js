@@ -53,6 +53,7 @@ const one = async (c, sql, p = []) => (await c.query(sql, p)).rows[0];
     await mig("706_store_escrow_rail.sql");
     await mig("710_community_membership_escrow_rail.sql");
     await mig("710_community_membership_escrow_rail.sql"); // idempotente
+    await mig("712_vaquinha_escrow_rail.sql"); // A14b: o webhook de assinatura também pergunta ao patrocínio de bolsa
 
     // ── pool dos serviços = savepoints desta transação ───────────────────────
     let sp = 0;

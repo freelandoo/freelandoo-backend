@@ -26,7 +26,8 @@
 //                                      um dia, a decisão volta para cá.
 //  cobrança de ASSINATURA            → `payment.subscription` preenchido: não há intenção por cobrança; quem
 //  (payment.subscription)              responde é o dono da assinatura (A13: comunidade paga,
-//                                      CommunityMembershipService). Não sendo dele, segue o caminho de sempre.
+//                                      CommunityMembershipService; A14b: patrocínio de bolsa, VaquinhaService).
+//                                      Não sendo de nenhum, segue o caminho de sempre.
 //  ACCOUNT_STATUS_*                  → situação do cadastro da conta de recebimento
 //                                      (SellerOnboardingService; KYC, fatia A4).
 //  todo o resto                      → ignorado com motivo, 2xx (re-entrega
@@ -88,9 +89,10 @@ const LATE_PAID_FLOWS = new Set([
   "course_purchase",
   "academy_fee",
   "feed_bau",
+  "donation",
 ]);
 /** A12: estes só quando a intenção nasceu no trilho de custódia (o confirmador deles tem os dois caminhos). */
-const LATE_PAID_RAIL_ONLY = new Set(["course_purchase", "academy_fee", "feed_bau"]);
+const LATE_PAID_RAIL_ONLY = new Set(["course_purchase", "academy_fee", "feed_bau", "donation"]);
 
 function isLatePaidFlow(payload) {
   if (!payload || !LATE_PAID_FLOWS.has(payload.type)) return false;
@@ -203,6 +205,7 @@ function defaultDeps() {
     holds: holdsDefault,
     onboarding: () => require("./SellerOnboardingService"),
     memberships: () => require("../CommunityMembershipService"),
+    vaquinhas: () => require("../VaquinhaService"),
   };
 }
 
@@ -259,9 +262,15 @@ function createAsaasWebhookService(overrides = {}) {
 
     // A13: mensalidade de comunidade (assinatura na subconta do líder). Cada mês é uma cobrança nova da assinatura,
     // sem intenção própria: o serviço da comunidade acha a assinatura e grava o mês (garantia + livro).
+    // A14b: patrocínio mensal de bolsa (assinatura na subconta do dono) no mesmo molde.
     if (payment.subscription) {
-      const sub = await deps.memberships().handleAsaasPaymentEvent(name, payment);
-      if (!(sub && sub.ignored && sub.reason === "not_community_membership")) {
+      const owners = [
+        [deps.memberships, "not_community_membership"],
+        [deps.vaquinhas, "not_vaquinha_sponsorship"],
+      ];
+      for (const [owner, notMine] of owners) {
+        const sub = await owner().handleAsaasPaymentEvent(name, payment);
+        if (sub && sub.ignored && sub.reason === notMine) continue;
         if (kind === EVENT_KIND.CHECKOUT_PAID && sub && sub.ok && !sub.refunded_late) await stampEscrow(String(payment.id));
         return { ...(sub || {}), kind, subscription: true };
       }
@@ -292,6 +301,7 @@ function createAsaasWebhookService(overrides = {}) {
         // A12: Cursos entregam (não há estoque) se a pessoa ainda não tem o curso; Academia vale se a mensalidade
         // não foi paga por outro pedido — senão devolvem.
         // A14a: Baú — quem recebe foi sorteado na doação; vale (cai no feed dela) ou devolve se ela não pode mais.
+        // A14b: doação de vaquinha — vale (é doação), salvo campanha cancelada/dono que não pode mais receber.
         if (intent.status === "expired" && isLatePaidFlow(intent.payload)) {
           const late = await confirmer().fulfillCheckoutSession(buildSessionLike(intent, payment));
           await deps.intents.setStatus(deps.pool, intent.id_payment_intent, "paid");

@@ -45,6 +45,11 @@ function harness({ intent = null, sellerKey = "v1:sealed", escrow = { id: "esc_1
         claimed.set(id, "failed");
       },
     },
+    vaquinhas: () => ({
+      async handleAsaasPaymentEvent() {
+        return { ignored: true, reason: "not_vaquinha_sponsorship" };
+      },
+    }),
     confirmer: () => ({
       async fulfillCheckoutSession(session) {
         log.push(["fulfill", session]);
@@ -374,4 +379,28 @@ test("assinatura que não é de comunidade segue o caminho de sempre (intenção
   const out = await svc.createAsaasWebhookService(h.deps).dispatch(ev("PAYMENT_RECEIVED", pay({ subscription: "sub_outro" })));
   assert.strictEqual(out.ok, true);
   assert.ok(h.log.some((l) => l[0] === "fulfill"));
+});
+
+// ─────────────── A14b: cobrança de assinatura (patrocínio de bolsa) ───────────────
+
+test("assinatura que não é de comunidade mas é de bolsa: vai para a vaquinha e carimba a garantia", async () => {
+  const h = harness({ intent: null });
+  const seen = [];
+  h.deps.memberships = () => ({ async handleAsaasPaymentEvent() { return { ignored: true, reason: "not_community_membership" }; } });
+  h.deps.vaquinhas = () => ({
+    async handleAsaasPaymentEvent(name, payment) {
+      seen.push([name, payment.id]);
+      return { ok: true, renewal: false };
+    },
+  });
+  const out = await svc.createAsaasWebhookService(h.deps).dispatch(ev("PAYMENT_RECEIVED", pay({ id: "pay_v1", subscription: "sub_v", externalReference: "vqs_x" })));
+  assert.strictEqual(out.subscription, true);
+  assert.deepStrictEqual(seen, [["PAYMENT_RECEIVED", "pay_v1"]]);
+  assert.ok(h.log.some((l) => l[0] === "hold.stamp" && l[1] === "pay_v1"));
+  assert.ok(!h.log.some((l) => l[0] === "fulfill"));
+});
+
+test("doação de vaquinha paga depois de vencer: só no trilho novo", () => {
+  assert.strictEqual(svc.isLatePaidFlow({ type: "donation", payment_rail: "asaas_escrow" }), true);
+  assert.strictEqual(svc.isLatePaidFlow({ type: "donation" }), false);
 });

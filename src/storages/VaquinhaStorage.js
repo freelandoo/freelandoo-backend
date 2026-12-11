@@ -55,7 +55,7 @@ module.exports = {
   async setStatus(db, id, status) {
     const r = await db.query(
       `UPDATE public.tb_vaquinha
-          SET status = $2, ended_at = CASE WHEN $2 IN ('ended','canceled') THEN NOW() ELSE ended_at END, updated_at = NOW()
+          SET status = $2::varchar, ended_at = CASE WHEN $2::varchar IN ('ended','canceled') THEN NOW() ELSE ended_at END, updated_at = NOW()
         WHERE id_vaquinha = $1 RETURNING *`,
       [id, status]
     );
@@ -89,10 +89,11 @@ module.exports = {
   async createDonation(db, d) {
     const r = await db.query(
       `INSERT INTO public.tb_vaquinha_donation
-        (id_vaquinha, id_donor_user, donor_name, message, gross_cents, platform_fee_cents, net_cents, stripe_session_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
+        (id_vaquinha, id_donor_user, donor_name, message, gross_cents, platform_fee_cents, net_cents, stripe_session_id,
+         payment_rail)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
       [d.id_vaquinha, d.id_donor_user || null, d.donor_name || null, d.message || null,
-       d.gross_cents, d.platform_fee_cents, d.net_cents, d.stripe_session_id]
+       d.gross_cents, d.platform_fee_cents, d.net_cents, d.stripe_session_id, d.payment_rail || "legacy"]
     );
     return r.rows[0];
   },
@@ -342,16 +343,88 @@ module.exports = {
       `INSERT INTO public.tb_vaquinha_donation
         (id_vaquinha, id_donor_user, donor_name, message, gross_cents, platform_fee_cents,
          net_cents, status, paid_at, id_sponsorship, stripe_invoice_id,
-         stripe_payment_intent_id, stripe_charge_id)
-       VALUES ($1,$2,$3,NULL,$4,$5,$6,'paid',NOW(),$7,$8,$9,$10)
+         stripe_payment_intent_id, stripe_charge_id, payment_rail)
+       VALUES ($1,$2,$3,NULL,$4,$5,$6,'paid',NOW(),$7,$8,$9,$10,$11)
        ON CONFLICT (stripe_invoice_id) WHERE stripe_invoice_id IS NOT NULL DO NOTHING
        RETURNING *`,
       [d.id_vaquinha, d.id_donor_user || null, d.donor_name || null,
        d.gross_cents, d.platform_fee_cents, d.net_cents,
        d.id_sponsorship, d.stripe_invoice_id,
-       d.stripe_payment_intent_id || null, d.stripe_charge_id || null]
+       d.stripe_payment_intent_id || null, d.stripe_charge_id || null, d.payment_rail || "legacy"]
     );
     return r.rows[0] || null;
+  },
+
+  // ─── Trilho de custódia (A14b, mig 712) ──────────────────────────────────
+  async getDonationById(db, id, { forUpdate = false } = {}) {
+    const r = await db.query(
+      `SELECT * FROM public.tb_vaquinha_donation WHERE id_donation = $1 LIMIT 1${forUpdate ? " FOR UPDATE" : ""}`,
+      [id]
+    );
+    return r.rows[0] || null;
+  },
+
+  async getDonationByInvoice(db, invoiceId) {
+    const r = await db.query(
+      `SELECT * FROM public.tb_vaquinha_donation WHERE stripe_invoice_id = $1 LIMIT 1`,
+      [invoiceId]
+    );
+    return r.rows[0] || null;
+  },
+
+  async deletePendingDonation(db, id) {
+    await db.query(`DELETE FROM public.tb_vaquinha_donation WHERE id_donation = $1 AND status = 'pending'`, [id]);
+  },
+
+  // Pix do trilho novo pago mas devolvido na hora (vaquinha cancelada / dono que não pode mais receber).
+  async markDonationRefundedLate(db, id, paymentId) {
+    await db.query(
+      `UPDATE public.tb_vaquinha_donation
+          SET status = 'refunded', paid_at = NOW(), refunded_at = NOW(),
+              stripe_payment_intent_id = COALESCE($2, stripe_payment_intent_id)
+        WHERE id_donation = $1 AND status = 'pending'`,
+      [id, paymentId || null]
+    );
+  },
+
+  async setSponsorshipEscrow(db, id, { asaas_subscription_id, seller_user_id, platform_fee_cents, monthly_cents }) {
+    await db.query(
+      `UPDATE public.tb_vaquinha_sponsorship
+          SET payment_rail = 'asaas_escrow', asaas_subscription_id = $2, seller_user_id = $3,
+              platform_fee_cents = $4, monthly_cents = $5, stripe_session_id = NULL, updated_at = NOW()
+        WHERE id_sponsorship = $1`,
+      [id, asaas_subscription_id, seller_user_id, platform_fee_cents, monthly_cents]
+    );
+  },
+
+  async resetSponsorshipToLegacy(db, id) {
+    await db.query(
+      `UPDATE public.tb_vaquinha_sponsorship
+          SET payment_rail = 'legacy', asaas_subscription_id = NULL, seller_user_id = NULL,
+              platform_fee_cents = NULL, updated_at = NOW()
+        WHERE id_sponsorship = $1 AND status = 'pending'`,
+      [id]
+    );
+  },
+
+  async getSponsorshipByAsaasSubscription(db, asaas_subscription_id) {
+    const r = await db.query(
+      `SELECT * FROM public.tb_vaquinha_sponsorship WHERE asaas_subscription_id = $1 LIMIT 1`,
+      [asaas_subscription_id]
+    );
+    return r.rows[0] || null;
+  },
+
+  // Muda o estado só se ele ainda é um dos `from` (corrida entre webhooks). true = mudou.
+  async setSponsorshipStatus(db, id, status, from) {
+    const r = await db.query(
+      `UPDATE public.tb_vaquinha_sponsorship
+          SET status = $2::varchar, updated_at = NOW(),
+              canceled_at = CASE WHEN $2::varchar = 'canceled' THEN COALESCE(canceled_at, NOW()) ELSE canceled_at END
+        WHERE id_sponsorship = $1 AND status = ANY($3::text[])`,
+      [id, status, from]
+    );
+    return r.rowCount > 0;
   },
 
   // ─── Settings (taxa) ──────────────────────────────────────────────────────
