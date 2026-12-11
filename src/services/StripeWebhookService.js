@@ -185,6 +185,22 @@ async function handleCheckoutCompleted(conn, session) {
   });
 }
 
+// Livro (B2b): mensalidade paga de receita própria vira SALE depois que o
+// serviço dono tratou a fatura (renovação aplicada ou repetida). Fatura que o
+// dono não reconheceu ou recusou (sem id, erro) não entra. Falhar aqui sobe: o
+// evento fica failed, o reenvio cai no "duplicate" do dono e grava de novo.
+async function recordRenewalLedger(invoice, flowType, result) {
+  if (!result || result.ignored || result.error || result.handled === false) return;
+  try {
+    await OwnRevenueLedgerHook.recordOwnRevenueRenewal(invoice, { flowType, log });
+  } catch (err) {
+    log.error("ledger.renewal_record_fail", { invoice_id: invoice && invoice.id, flow_type: flowType, message: err.message });
+    // Marca para o catch do caminho "por metadata" não engolir este erro.
+    if (err && typeof err === "object") err.ledgerRenewal = true;
+    throw err;
+  }
+}
+
 async function handleInvoicePaid(conn, invoice) {
   const subscriptionId =
     typeof invoice.subscription === "string"
@@ -202,21 +218,33 @@ async function handleInvoicePaid(conn, invoice) {
     if (sponsorship && !sponsorship.ignored) return;
   }
   const atendimentoIa = await AtendimentoIaService.handleInvoicePaid(invoice, subscriptionId);
-  if (atendimentoIa && !atendimentoIa.ignored) return;
+  if (atendimentoIa && !atendimentoIa.ignored) {
+    await recordRenewalLedger(invoice, "atendimento_ia", atendimentoIa);
+    return;
+  }
   // Mensalidade de anúncio da vitrine territorial (mig 252): a renovação
   // empurra o `paid_until` do anúncio, deduplicada pelo id da fatura.
   const CommunityListingServiceInv = require("./CommunityListingService");
   const listingPaid = await CommunityListingServiceInv.handleInvoicePaid(invoice, subscriptionId);
-  if (listingPaid && !listingPaid.ignored) return;
+  if (listingPaid && !listingPaid.ignored) {
+    await recordRenewalLedger(invoice, "condo_listing_slot", listingPaid);
+    return;
+  }
   // Selo verificado (mig 268): a renovação empurra o selo um mês,
   // deduplicada pelo id da fatura.
   const VerificationServiceInv = require("./VerificationService");
   const verifiedPaid = await VerificationServiceInv.handleInvoicePaid(invoice, subscriptionId);
-  if (verifiedPaid && !verifiedPaid.ignored) return;
+  if (verifiedPaid && !verifiedPaid.ignored) {
+    await recordRenewalLedger(invoice, "verified_badge", verifiedPaid);
+    return;
+  }
   // Bancos conectados (mig 462): mesma mecânica do selo.
   const BankAccessServiceInv = require("./BankAccessService");
   const bankPaid = await BankAccessServiceInv.handleInvoicePaid(invoice, subscriptionId);
-  if (bankPaid && !bankPaid.ignored) return;
+  if (bankPaid && !bankPaid.ignored) {
+    await recordRenewalLedger(invoice, "bank_access", bankPaid);
+    return;
+  }
   const PlanService = require("./PlanService");
   const planSub = await PlanService.handleInvoicePaid(invoice, subscriptionId);
   if (planSub && !planSub.ignored) return;
@@ -252,7 +280,8 @@ async function handleInvoicePaid(conn, invoice) {
         return;
       }
       if (metaType === "atendimento_ia") {
-        await AtendimentoIaService.handleInvoicePaidByMetadata(invoice, subscription);
+        const iaByMeta = await AtendimentoIaService.handleInvoicePaidByMetadata(invoice, subscription);
+        await recordRenewalLedger(invoice, "atendimento_ia", iaByMeta);
         return;
       }
       if (metaType === "plan_subscription") {
@@ -261,6 +290,7 @@ async function handleInvoicePaid(conn, invoice) {
         return;
       }
     } catch (err) {
+      if (err && err.ledgerRenewal) throw err;
       log.warn("invoice.paid.subscription_lookup_fail", { subscriptionId, message: err.message });
     }
     log.warn("invoice.paid.row_missing", { subscriptionId });

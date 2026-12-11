@@ -51,6 +51,7 @@
     "test:community-delivery": "node test/community-delivery.e2e.js",
     "test:payments": "node test/payment-provider-truth.e2e.js",
     "test:fin-ledger": "node test/fin-ledger.e2e.js",
+    "test:fin-ledger-renewal": "node test/fin-ledger-renewal.e2e.js",
     "test:ads-wallet": "node test/ads-wallet.e2e.js",
     "test:seller-onboarding": "node test/seller-onboarding.e2e.js",
     "test:escrow-dispute": "node test/escrow-dispute.e2e.js",

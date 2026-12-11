@@ -60,7 +60,7 @@ function paymentIdOf(obj) {
 }
 
 function buyerUserIdOf(session, meta) {
-  const raw = meta.id_buyer_user || meta.user_id || session.client_reference_id || null;
+  const raw = meta.id_buyer_user || meta.user_id || meta.id_user || session.client_reference_id || null;
   if (raw == null) return null;
   const s = String(raw).trim();
   // A coluna é UUID (mig 741): id em outro formato (sessão antiga do Stripe)
@@ -182,6 +182,102 @@ async function recordOwnRevenueSale(session, opts = {}) {
   return inTransaction(opts.client, (c) => record(c, entry));
 }
 
+// ── Renovação mensal (B2b) ──────────────────────────────────────────────────
+//
+// A PRIMEIRA cobrança de uma assinatura entra pelo checkout (recordOwnRevenueSale,
+// sourceId = intenção). As seguintes chegam como fatura (`invoice.paid`) e caem
+// no serviço dono (selo, bancos, Atendimento IA, vaga da vitrine), que empurra o
+// `paid_until`. Depois que ELE trata a fatura, cada cobrança paga vira uma SALE
+// própria: sourceId = `invoice:<id da fatura>` (no Mercado Pago, o id do
+// pagamento da mensalidade — único por cobrança), base 100%, tarifa pelo gateway.
+// Tomador: a fatura não traz o pagador; a fila de NFS-e cai no cadastro pelo
+// comprador (`buyer_user_id`). O estorno de uma mensalidade acha esta linha pelo
+// `provider_payment_id` no `recordOwnRevenueRefund`, como qualquer venda.
+
+function invoicePaidAtOf(invoice) {
+  const t = invoice && invoice.status_transitions && invoice.status_transitions.paid_at;
+  if (Number.isFinite(t)) return new Date(t * 1000);
+  const iso = invoice && invoice.paid_at;
+  if (iso && !Number.isNaN(new Date(iso).getTime())) return new Date(iso);
+  if (invoice && Number.isFinite(invoice.created)) return new Date(invoice.created * 1000);
+  return new Date();
+}
+
+function invoicePaymentIdOf(invoice) {
+  return paymentIdOf(invoice) || (typeof (invoice && invoice.charge) === "string" ? invoice.charge || null : null);
+}
+
+/**
+ * Monta a SALE de uma mensalidade paga (pura). Null quando não serve: fluxo de
+ * terceiro, primeira cobrança (já gravada pelo checkout), sem id ou sem valor.
+ * @param {object} invoice  fatura (`buildInvoiceLike` do MP ou Stripe crua)
+ * @param {{ fee_cents:number|null }} [fee]
+ * @param {{ flowType?:string }} [opts]  o fluxo que o serviço dono reconheceu (vence a metadata)
+ */
+function buildRenewalEntry(invoice, fee, opts = {}) {
+  const meta = (invoice && invoice.metadata) || {};
+  const flowType = opts.flowType || meta.type;
+  if (!isOwnRevenue(flowType)) return null;
+  if (!invoice.id) return null;
+  if (invoice.billing_reason === "subscription_create") return null;
+  // ⚠️ Number(null) é ZERO: valor ausente não vira mensalidade de R$0.
+  const raw = invoice.amount_paid != null ? invoice.amount_paid : invoice.total;
+  if (raw == null) return null;
+  const gross = Number(raw);
+  if (!Number.isSafeInteger(gross) || gross <= 0) return null;
+  const feeCents = fee && Number.isSafeInteger(fee.fee_cents) && fee.fee_cents >= 0 ? fee.fee_cents : null;
+  return {
+    entryKind: "SALE",
+    flowType,
+    sourceId: `invoice:${String(invoice.id)}`,
+    providerPaymentId: invoicePaymentIdOf(invoice),
+    occurredAt: invoicePaidAtOf(invoice),
+    grossCents: gross,
+    thirdPartyCents: 0,
+    gatewayFeeCents: feeCents,
+    gatewayFeePayer: feeCents == null ? null : "platform",
+    takerDoc: null,
+    takerName: null,
+    sellerDoc: null,
+    buyerUserId: buyerUserIdOf(invoice, { ...meta, type: flowType }),
+    itemRef: itemRefOf({ ...meta, type: flowType }),
+  };
+}
+
+async function defaultInvoiceFeeLookup(invoice) {
+  const PaymentGateway = require("../../integrations/payments");
+  const { providerOf } = require("../../integrations/payments/contract");
+  const ref = invoicePaymentIdOf(invoice);
+  if (!ref) return { fee_cents: null };
+  return PaymentGateway.getChargeFee(ref, { provider: providerOf(invoice) });
+}
+
+/**
+ * Grava a mensalidade paga de uma assinatura de receita própria.
+ * @param {object} invoice
+ * @param {{ flowType?:string, client?:object, feeLookup?:Function, log?:object }} [opts]
+ */
+async function recordOwnRevenueRenewal(invoice, opts = {}) {
+  const meta = (invoice && invoice.metadata) || {};
+  const flowType = opts.flowType || meta.type;
+  if (!isOwnRevenue(flowType)) return { skipped: "not_own_revenue" };
+  if (invoice && invoice.billing_reason === "subscription_create") return { skipped: "first_charge_by_checkout" };
+
+  let fee = { fee_cents: null };
+  try {
+    fee = (await (opts.feeLookup || defaultInvoiceFeeLookup)(invoice)) || fee;
+  } catch (err) {
+    if (opts.log) opts.log.warn("ledger.renewal_fee_lookup_fail", { invoice_id: invoice && invoice.id, message: err.message });
+  }
+
+  const entry = buildRenewalEntry(invoice, fee, { flowType });
+  if (!entry) {
+    if (opts.log) opts.log.warn("ledger.renewal_unusable", { invoice_id: invoice && invoice.id, flow_type: flowType });
+    return { skipped: "unusable_invoice" };
+  }
+  return inTransaction(opts.client, (c) => record(c, entry));
+}
+
 /**
  * Grava o estorno de uma venda de receita própria. `charge.amount_refunded` é o
  * ACUMULADO (Stripe e `buildChargeLike` do MP): grava só a diferença para o que
@@ -240,6 +336,8 @@ module.exports = {
   OWN_REVENUE_TYPES,
   isOwnRevenue,
   buildSaleEntry,
+  buildRenewalEntry,
   recordOwnRevenueSale,
+  recordOwnRevenueRenewal,
   recordOwnRevenueRefund,
 };
