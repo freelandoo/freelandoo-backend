@@ -280,3 +280,58 @@ test("catálogo: toda fonte citada existe; regra só em indicador com direção"
   for (const s of Catalog.SPENDING) if (!s.match) assert.ok(Catalog.SOURCES[s.source], s.key);
   assert.equal(new Set(Catalog.INDICATORS.map((i) => i.key)).size, Catalog.INDICATORS.length);
 });
+
+// ─── SIM / SINASC (DATASUS) ──────────────────────────────────────────────────
+const DS = require("../../src/integrations/politics/datasus");
+const { crossDerive } = require("../../src/utils/politicsStatus");
+
+test("SIM: menor de 1 ano pela IDADE codificada", () => {
+  for (const s of ["010", "105", "212", "311", "400"]) assert.equal(DS.isInfant(s), true, s);
+  for (const s of ["401", "435", "512", "", null, "4"]) assert.equal(DS.isInfant(s), false, String(s));
+});
+
+test("SIM: homicídio = X85–Y09 + Y35–Y36 (Atlas da Violência)", () => {
+  for (const c of ["X850", "X99", "Y00", "Y099", "Y350", "Y36"]) assert.equal(DS.isHomicide(c), true, c);
+  for (const c of ["X84", "Y10", "Y34", "Y37", "V010", "W00", "", null]) assert.equal(DS.isHomicide(c), false, String(c));
+});
+
+test("SIM/SINASC: toda cidade recebe contagem, zero é dado", () => {
+  const deaths = new Map([["355030", { infant: 3, homic: 7 }]]);
+  const births = new Map([["355030", 200]]);
+  const rows = DS.toObservations(2024, deaths, births, [3550308, 1100015]);
+  assert.equal(rows.length, 6);
+  assert.equal(get(rows.filter((r) => r.cod === 3550308), "seg.homicidios_n"), 7);
+  assert.equal(get(rows.filter((r) => r.cod === 1100015), "sau.nascidos_vivos"), 0);
+  assert.ok(rows.every((r) => /^ftp:\/\/ftp\.datasus\.gov\.br/.test(r.source_ref)));
+});
+
+test("taxas: cidade grande usa o ano; pequena soma 3 anos e só com os 3", () => {
+  const big = [
+    { key: "pop", year: 2024, value: 200000 },
+    { key: "sau.obitos_infantis", year: 2024, value: 30 },
+    { key: "sau.nascidos_vivos", year: 2024, value: 2500 },
+    { key: "seg.homicidios_n", year: 2024, value: 40 },
+  ];
+  const b = crossDerive(big);
+  assert.equal(get(b, "sau.mortalidade_infantil"), 12);
+  assert.equal(get(b, "seg.homicidios"), 20);
+
+  const small = [
+    { key: "pop", year: 2021, value: 10000 },
+    { key: "pop", year: 2024, value: 10000 },
+    ...[2022, 2023, 2024].flatMap((y) => [
+      { key: "sau.obitos_infantis", year: y, value: y === 2024 ? 3 : 0 },
+      { key: "sau.nascidos_vivos", year: y, value: 100 },
+      { key: "seg.homicidios_n", year: y, value: 1 },
+    ]),
+  ];
+  const s = crossDerive(small);
+  assert.equal(get(s, "sau.mortalidade_infantil"), 10); // 3 ÷ 300 × 1000
+  assert.equal(get(s, "seg.homicidios"), 10); // 3 ÷ 30.000 × 100 mil
+  assert.equal(s.find((r) => r.key === "seg.homicidios").year, 2024);
+
+  const gap = small.filter((o) => !(o.year === 2023 && o.key !== "pop"));
+  assert.equal(get(crossDerive(gap), "sau.mortalidade_infantil"), null);
+  const noBirths = big.map((o) => (o.key === "sau.nascidos_vivos" ? { ...o, value: 0 } : o));
+  assert.equal(get(crossDerive(noBirths), "sau.mortalidade_infantil"), null);
+});

@@ -78,7 +78,14 @@ const SOURCES = Object.freeze({
     url: "https://datasus.saude.gov.br",
     frequency: "anual",
     status: "pending",
-    note: "Mortalidade infantil (SIM/SINASC), internações (SIH), atenção básica (e-Gestor). TabNet sem API estável.",
+    note: "Internações (SIH), atenção básica (e-Gestor) e leitos (CNES). Mortalidade infantil e homicídios já vêm do SIM/SINASC (datasus_sim).",
+  },
+  datasus_sim: {
+    name: "DATASUS — SIM (óbitos) e SINASC (nascidos vivos)",
+    url: "https://opendatasus.saude.gov.br",
+    frequency: "anual (dado fechado sai cerca de 18 meses depois do ano)",
+    status: "active",
+    note: "Arquivos oficiais fechados por município de residência (ftp.datasus.gov.br, DOBR/DNBR). Ano preliminar fica de fora.",
   },
   mds: {
     name: "Ministério do Desenvolvimento Social",
@@ -213,9 +220,15 @@ const INDICATORS = Object.freeze([
   }),
 
   // ─── Saúde ────────────────────────────────────────────────────────────────
-  I("sau.mortalidade_infantil", "saude", "Mortalidade infantil (por mil nascidos vivos)", "index", "datasus", {
-    direction: "lower", rule: { green: 12, yellow: 20 },
-    method: "SIM/SINASC. Referência: ODS 3.2 nacional (≤ 12).",
+  I("sau.mortalidade_infantil", "saude", "Mortalidade infantil (por mil nascidos vivos)", "index", "datasus_sim", {
+    direction: "lower", rule: { green: 12, yellow: 20 }, derived: true,
+    method: "Óbitos de menores de 1 ano (SIM) ÷ nascidos vivos (SINASC) × 1.000, por município de residência. Cidade com menos de 100 mil habitantes usa a soma dos 3 últimos anos. Referência: ODS 3.2 nacional (≤ 12).",
+  }),
+  I("sau.obitos_infantis", "saude", "Óbitos de menores de 1 ano", "people", "datasus_sim", {
+    method: "SIM, idade menor que 1 ano, por município de residência.",
+  }),
+  I("sau.nascidos_vivos", "saude", "Nascidos vivos", "people", "datasus_sim", {
+    method: "SINASC, por município de residência da mãe.",
   }),
   I("sau.atencao_basica", "saude", "Cobertura da atenção básica", "pct", "datasus", {
     direction: "higher", rule: { green: 80, yellow: 60 },
@@ -234,9 +247,12 @@ const INDICATORS = Object.freeze([
   }),
 
   // ─── Segurança ────────────────────────────────────────────────────────────
-  I("seg.homicidios", "seguranca", "Homicídios por 100 mil hab.", "index", "seguranca_estadual", {
-    direction: "lower", rule: { green: 10, yellow: 30 },
-    method: "Referência OMS: acima de 10 por 100 mil = nível epidêmico.",
+  I("seg.homicidios", "seguranca", "Homicídios por 100 mil hab.", "index", "datasus_sim", {
+    direction: "lower", rule: { green: 10, yellow: 30 }, derived: true,
+    method: "Óbitos por agressão (CID-10 X85–Y09) e por intervenção legal (Y35–Y36) no SIM, por município de residência, ÷ população × 100 mil — a definição do Atlas da Violência. Cidade com menos de 100 mil habitantes usa a soma dos 3 últimos anos. Referência OMS: acima de 10 = nível epidêmico.",
+  }),
+  I("seg.homicidios_n", "seguranca", "Homicídios no ano", "people", "datasus_sim", {
+    method: "SIM, mesma definição da taxa, por município de residência da vítima.",
   }),
   I("seg.roubos", "seguranca", "Roubos por 100 mil hab.", "index", "seguranca_estadual", { direction: "lower" }),
   I("seg.furtos", "seguranca", "Furtos por 100 mil hab.", "index", "seguranca_estadual", { direction: "lower" }),

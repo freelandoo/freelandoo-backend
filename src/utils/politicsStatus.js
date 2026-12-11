@@ -113,6 +113,52 @@ function crossDerive(obs) {
   per("eco.pib", "pop", "eco.pib_pc");
   per("eco.pib", "eco.pessoal_ocupado", "eco.pib_trabalhador");
   per("eco.empregos", "pop", "eco.emprego_formal", 100);
+  out.push(...vitalRates(obs));
+  return out;
+}
+
+/** Cidade abaixo deste porte usa a soma de 3 anos (como o Atlas da Violência). */
+const SMALL_CITY = 100000;
+
+/**
+ * Taxas do SIM/SINASC, no ano mais recente com contagem:
+ *   sau.mortalidade_infantil = óbitos < 1 ano ÷ nascidos vivos × 1.000
+ *   seg.homicidios           = homicídios ÷ população × 100.000
+ * Cidade com menos de 100 mil habitantes (ou sem população conhecida) usa a
+ * SOMA dos 3 últimos anos, e só se os 3 existirem: um único óbito numa cidade
+ * pequena faria a taxa saltar de 0 para 40 de um ano para o outro.
+ */
+function vitalRates(obs) {
+  const out = [];
+  const byYear = (key) => {
+    const m = new Map();
+    for (const o of obs || []) if (o.key === key && o.value != null) m.set(Number(o.year), Number(o.value));
+    return m;
+  };
+  const popNow = latestByKey((obs || []).filter((o) => o.key === "pop")).get("pop");
+  const small = !popNow || popNow.value == null || popNow.value < SMALL_CITY;
+
+  const rate = (numKey, denOf, key, factor) => {
+    const num = byYear(numKey);
+    if (!num.size) return;
+    const year = Math.max(...num.keys());
+    const years = small ? [year - 2, year - 1, year] : [year];
+    let n = 0;
+    let d = 0;
+    for (const y of years) {
+      if (!num.has(y)) return;
+      const den = denOf(y);
+      if (den == null) return;
+      n += num.get(y);
+      d += den;
+    }
+    if (!d) return;
+    out.push({ key, year, value: Math.round((n / d) * factor * 100) / 100 });
+  };
+
+  const births = byYear("sau.nascidos_vivos");
+  rate("sau.obitos_infantis", (y) => (births.has(y) ? births.get(y) : null), "sau.mortalidade_infantil", 1000);
+  rate("seg.homicidios_n", (y) => valueAtOrBefore(obs, "pop", y)?.value || null, "seg.homicidios", 100000);
   return out;
 }
 
