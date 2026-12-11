@@ -98,6 +98,11 @@ async function checkoutState({ flow, sellerUserId, amountCents, client = null, r
   return { rail: RAIL, available: true, route: r, seller };
 }
 
+/** Quem vende tem conta de recebimento aprovada? (sem valor: para ligar/desligar um botão "Pagar"). */
+async function sellerReady(sellerUserId, client = null) {
+  return !!(await deps.receivingAccount(client || deps.pool, sellerUserId));
+}
+
 /** O que a página pública do produto mostra (sem nada do vendedor além do sim/não). */
 async function publicCheckout({ flow, sellerUserId, amountCents }) {
   const st = await checkoutState({ flow, sellerUserId, amountCents });
@@ -262,6 +267,7 @@ module.exports = {
   cleanDocument,
   rangeOf,
   checkoutState,
+  sellerReady,
   publicCheckout,
   unavailableError,
   buyerDocumentError,

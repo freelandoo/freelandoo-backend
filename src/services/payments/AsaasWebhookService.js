@@ -82,7 +82,16 @@ const LATE_PAID_FLOWS = new Set([
   "store_cart",
   "booking_deposit",
   "community_listing_order",
+  "course_purchase",
+  "academy_fee",
 ]);
+/** A12: estes só quando a intenção nasceu no trilho de custódia (o confirmador deles tem os dois caminhos). */
+const LATE_PAID_RAIL_ONLY = new Set(["course_purchase", "academy_fee"]);
+
+function isLatePaidFlow(payload) {
+  if (!payload || !LATE_PAID_FLOWS.has(payload.type)) return false;
+  return !LATE_PAID_RAIL_ONLY.has(payload.type) || payload.payment_rail === "asaas_escrow";
+}
 
 /** A "Checkout Session" que os confirmadores leem. `id` = o da INTENÇÃO. */
 function buildSessionLike(intent, payment) {
@@ -265,7 +274,9 @@ function createAsaasWebhookService(overrides = {}) {
         // A9: Loja/carrinho também — o fluxo entrega se ainda der (estoque) ou devolve o Pix na hora.
         // A10: sinal do agendamento — confirma se o horário ainda está livre, senão devolve.
         // A11: Vitrine — confirma se o anúncio ainda está no ar, senão devolve.
-        if (intent.status === "expired" && intent.payload && LATE_PAID_FLOWS.has(intent.payload.type)) {
+        // A12: Cursos entregam (não há estoque) se a pessoa ainda não tem o curso; Academia vale se a mensalidade
+        // não foi paga por outro pedido — senão devolvem.
+        if (intent.status === "expired" && isLatePaidFlow(intent.payload)) {
           const late = await confirmer().fulfillCheckoutSession(buildSessionLike(intent, payment));
           await deps.intents.setStatus(deps.pool, intent.id_payment_intent, "paid");
           if (!(late && late.error)) await stampEscrow(String(payment.id));

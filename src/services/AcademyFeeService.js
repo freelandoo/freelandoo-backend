@@ -32,10 +32,24 @@ const { splitFee, PIX_TYPES, normalizePixKey, hintOf, digits } = require("../uti
 const { isValidCPF, isValidCNPJ } = require("../utils/documents");
 const { createLogger, runWithLogs } = require("../utils/logger");
 const realtime = require("../realtime/socket");
+const StoreEscrow = require("./payments/StoreEscrowService");
 
 const log = createLogger("AcademyFeeService");
 
 const PAYABLE = ["pending", "overdue"];
+
+/**
+ * Fluxo da mensalidade em tb_payment_route. A12: quando a rota vira `asaas_escrow`, o Pix sai da SUBCONTA do dono
+ * da academia, com split da taxa da plataforma (R$ 2,50 da mig 310), e fica em garantia até o EscrowGuard liberar.
+ * Sem repasse por PIX manual (tb_academy_payout) nem apuração de tarifa: a subconta paga a tarifa do Pix. A chave
+ * Pix cadastrada continua valendo só para os pedidos do trilho antigo.
+ */
+const FLOW = "academy_fee";
+
+async function escrowRoute() {
+  const r = await StoreEscrow.routeOf(FLOW);
+  return r && r.rail === StoreEscrow.RAIL ? r : null;
+}
 
 function frontendUrl() {
   return String(process.env.FRONTEND_URL || "https://freelandoo.com.br").replace(/\/$/, "");
@@ -63,11 +77,11 @@ class AcademyFeeService {
   /** As três condições do "Pagar" (sem contar a situação da cobrança). */
   static async payEnabled(academy) {
     if (!academy || academy.is_active === false || academy.pay_callback !== true) return false;
-    const [settings, account] = await Promise.all([
-      AcademyFeeStorage.getSettings(pool),
-      AcademyFeeStorage.getAccount(pool, academy.id_academy),
-    ]);
-    return settings.is_active && !!account;
+    const settings = await AcademyFeeStorage.getSettings(pool);
+    if (!settings.is_active) return false;
+    if (await escrowRoute()) return StoreEscrow.sellerReady(academy.id_owner_user);
+    const account = await AcademyFeeStorage.getAccount(pool, academy.id_academy);
+    return !!account;
   }
 
   /** { [external_id]: { status, checkout_url } } — pedidos vivos do aluno. */
@@ -235,7 +249,12 @@ class AcademyFeeService {
           return { error: "Esta mensalidade já foi paga.", statusCode: 409 };
         }
         if (open?.status === "pending" && open.checkout_url) {
-          return { order: open, checkout_url: open.checkout_url, reused: true };
+          return {
+            order: open,
+            checkout_url: open.checkout_url,
+            reused: true,
+            ...(open.pix_payload ? { pix: { payload: open.pix_payload, encodedImage: null } } : {}),
+          };
         }
 
         // ── a cobrança AGORA, na academia ──
@@ -256,6 +275,9 @@ class AcademyFeeService {
         }
         const amount = Math.round(Number(charge.amount_cents) || 0);
         if (amount <= 0) return { error: "Valor da mensalidade inválido.", statusCode: 409 };
+
+        const escrow = await escrowRoute();
+        if (escrow) return this._payEscrow({ user, member, academy, external_id, charge, amount, route: escrow });
 
         const StoreGovernanceService = require("./StoreGovernanceService");
         const [settings, gov] = await Promise.all([
@@ -331,6 +353,7 @@ class AcademyFeeService {
    * → baixa na academia → avisa o dono.
    */
   static async confirmStripeSession(session) {
+    if (session?.metadata?.payment_rail === StoreEscrow.RAIL) return this._confirmEscrow(session);
     const paymentIntentId =
       typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id || null;
 
@@ -399,6 +422,7 @@ class AcademyFeeService {
     if (!ref) return { ignored: true };
     const order = await AcademyFeeStorage.getByProviderRef(pool, ref);
     if (!order) return { ignored: true };
+    if (order.payment_rail === StoreEscrow.RAIL) return this._refundEscrow(order, charge);
     if (!isFullRefund(charge)) {
       log.warn("academy_fee.refund.partial_ignored", { id_order: order.id_order });
       return { handled: false, partial: true };
@@ -416,6 +440,240 @@ class AcademyFeeService {
       if (refunded) await this._reopenAcademy(refunded).catch(() => {});
     }
     log.info("academy_fee.refunded", { id_order: order.id_order, payout: payoutStatus });
+    push(order.id_user, { external_id: order.external_id, status: "refunded" });
+    return { handled: true };
+  }
+
+  /* ──────────────────── A12 — trilho de custódia (subconta) ──────────────────── */
+
+  /**
+   * O Pix na subconta do dono da academia. O pedido (trava de um checkout por cobrança) e a intenção nascem
+   * ANTES da rede; o CPF de quem paga é o do vínculo (já conferido contra a cobrança da academia).
+   */
+  static async _payEscrow({ user, member, academy, external_id, charge, amount, route }) {
+    const st = await StoreEscrow.checkoutState({
+      flow: FLOW,
+      sellerUserId: academy.id_owner_user,
+      amountCents: amount,
+      route,
+    });
+    if (!st.available) {
+      const err = StoreEscrow.unavailableError(st);
+      if (st.reason === "seller_receiving") err.error = "Esta academia ainda não recebe pela Freelandoo.";
+      else if (st.reason === "min") err.error = "Esta mensalidade é paga na recepção da academia.";
+      return err;
+    }
+    const document = StoreEscrow.cleanDocument(member.cpf);
+    if (!document) return StoreEscrow.buyerDocumentError();
+
+    const settings = await AcademyFeeStorage.getSettings(pool);
+    const money = splitFee({ amountCents: amount, platformFeeCents: settings.platform_fee_cents, processorFeeCents: 0 });
+    let order = await AcademyFeeStorage.createOrder(pool, {
+      id_academy: academy.id_academy,
+      id_member: member.id_member,
+      id_user: user.id_user,
+      external_id: String(external_id),
+      due_date: charge.due_date || null,
+      amount_cents: money.amount_cents,
+      platform_fee_cents: money.platform_fee_cents,
+      processor_fee_cents: 0,
+      processor_fee_source: "none",
+      net_cents: money.net_cents,
+    });
+    if (!order) {
+      const other = await AcademyFeeStorage.getOpenOrder(pool, academy.id_academy, external_id);
+      if (other?.checkout_url) return { order: other, checkout_url: other.checkout_url, reused: true };
+      return { error: "Pagamento já em andamento. Atualize a página.", statusCode: 409 };
+    }
+    const intent = await StoreEscrow.createIntent(pool, {
+      flow: FLOW,
+      idUser: user.id_user,
+      amountCents: money.amount_cents,
+      payload: {
+        type: FLOW,
+        payment_rail: StoreEscrow.RAIL,
+        user_id: user.id_user,
+        id_academy: academy.id_academy,
+        id_order: String(order.id_order),
+      },
+    });
+    await pool.query(
+      `UPDATE public.tb_academy_fee_order
+          SET payment_rail = $2, payment_provider = 'asaas', session_id = $3, updated_at = NOW()
+        WHERE id_order = $1`,
+      [order.id_order, StoreEscrow.RAIL, intent.id_payment_intent]
+    );
+
+    let created;
+    try {
+      created = await StoreEscrow.charge({
+        intentId: intent.id_payment_intent,
+        seller: st.seller,
+        amountCents: money.amount_cents,
+        platformFeeCents: money.platform_fee_cents,
+        customer: {
+          name: String(member.member_name || user.nome || "Aluno").trim().slice(0, 120),
+          ...(user.email ? { email: user.email } : {}),
+          cpfCnpj: document,
+        },
+        description: `Mensalidade — ${academy.nome}`.slice(0, 200),
+      });
+    } catch (err) {
+      log.error("pay.escrow.charge_fail", { id_order: order.id_order, code: (err && (err.code || err.statusCode)) || null });
+      await AcademyFeeStorage.cancelById(pool, order.id_order);
+      const PaymentIntentStorage = require("../storages/PaymentIntentStorage");
+      await PaymentIntentStorage.setStatus(pool, intent.id_payment_intent, "expired").catch(() => {});
+      return { error: "Não foi possível iniciar o pagamento. Tente de novo.", statusCode: 502 };
+    }
+    const { rows } = await pool.query(
+      `UPDATE public.tb_academy_fee_order
+          SET provider_ref = $2, checkout_url = $3, pix_payload = $4, updated_at = NOW()
+        WHERE id_order = $1
+        RETURNING *`,
+      [order.id_order, created.id, created.payUrl, created.pix ? created.pix.payload : null]
+    );
+    order = rows[0] || order;
+    return {
+      order,
+      checkout_url: created.payUrl,
+      session_id: intent.id_payment_intent,
+      pix: created.pix,
+      rail: StoreEscrow.RAIL,
+    };
+  }
+
+  /**
+   * Pix pago no trilho novo. Na MESMA transação: pedido pago + garantia + livro SALE (savepoint).
+   *   • reentrega → nada;
+   *   • pedido cancelado (a cobrança venceu) e pago depois: vale se nenhum outro pedido desta mensalidade está
+   *     vivo ou pago; senão devolve o Pix na hora pela subconta (`refunded_late`).
+   * Depois: espelho pago, baixa na API da academia, aviso ao dono.
+   */
+  static async _confirmEscrow(session) {
+    const paymentId =
+      typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id || null;
+    const client = await pool.connect();
+    let order = null;
+    let refund = null;
+    let academy = null;
+    try {
+      await client.query("BEGIN");
+      const { rows } = await client.query(
+        `SELECT * FROM public.tb_academy_fee_order WHERE session_id = $1 FOR UPDATE`,
+        [session.id]
+      );
+      const o = rows[0];
+      if (!o) {
+        await client.query("COMMIT");
+        return { error: "Pedido de mensalidade não encontrado para esta sessão." };
+      }
+      if (o.status === "paid" || o.status === "refunded" || (o.status === "canceled" && o.provider_ref === paymentId && o.paid_at)) {
+        await client.query("COMMIT");
+        return { already: true };
+      }
+      academy = await AcademyStorage.getById(client, o.id_academy);
+      let canPay = o.status === "pending";
+      if (!canPay && o.status === "canceled") {
+        const other = await client.query(
+          `SELECT 1 FROM public.tb_academy_fee_order
+            WHERE id_academy = $1 AND external_id = $2 AND status IN ('pending', 'paid') AND id_order <> $3
+            LIMIT 1`,
+          [o.id_academy, o.external_id, o.id_order]
+        );
+        canPay = other.rowCount === 0;
+      }
+      if (!academy) canPay = false;
+      if (!canPay) {
+        // `paid_at` marca o Pix que chegou e foi devolvido (o pedido continua cancelado).
+        await client.query(
+          `UPDATE public.tb_academy_fee_order SET provider_ref = $2, paid_at = NOW(), updated_at = NOW() WHERE id_order = $1`,
+          [o.id_order, paymentId]
+        );
+        await client.query("COMMIT");
+        refund = o;
+      } else {
+        const up = await client.query(
+          `UPDATE public.tb_academy_fee_order
+              SET status = 'paid', paid_at = NOW(), canceled_at = NULL,
+                  provider_ref = COALESCE($2, provider_ref), updated_at = NOW()
+            WHERE id_order = $1
+            RETURNING *`,
+          [o.id_order, paymentId]
+        );
+        order = up.rows[0];
+        await StoreEscrow.recordSale(client, {
+          flow: FLOW,
+          sourceId: order.id_order,
+          sellerUserId: academy.id_owner_user,
+          buyerUserId: order.id_user,
+          paymentId,
+          grossCents: Number(order.amount_cents) || 0,
+          platformFeeCents: Number(order.platform_fee_cents) || 0,
+          itemRef: `academy:${order.id_academy}`,
+        });
+        await client.query("COMMIT");
+      }
+    } catch (err) {
+      await client.query("ROLLBACK");
+      throw err;
+    } finally {
+      client.release();
+    }
+
+    if (refund) {
+      log.warn("academy_fee.escrow.paid_late_refund", { id_order: refund.id_order });
+      await StoreEscrow.refundPayment({
+        sellerUserId: academy ? academy.id_owner_user : null,
+        paymentId,
+        description: "Mensalidade já paga ou fora do prazo: pagamento devolvido",
+        why: "academy_fee_unavailable",
+      });
+      return { error: "refunded_late", id_order: refund.id_order };
+    }
+
+    await AcademyFeeStorage.markMirrorPaid(pool, order.id_academy, order.external_id).catch((err) =>
+      log.warn("academy_fee.mirror.fail", { id_order: order.id_order, message: err?.message })
+    );
+    await this._notifyAcademy(order).catch(() => {});
+    this._notifyOwner(order).catch(() => {});
+    push(order.id_user, { external_id: order.external_id, status: "paid" });
+    return { order };
+  }
+
+  /**
+   * Estorno total no trilho novo: o dinheiro sai da subconta da academia (ela não fica com ele), então a cobrança
+   * SEMPRE reabre lá. Garantia fechada + estorno no livro, uma vez só. O Pix devolvido por chegar tarde não
+   * chegou a ser pago: nada a fazer.
+   */
+  static async _refundEscrow(order, charge) {
+    if (!isFullRefund(charge)) {
+      log.warn("academy_fee.escrow.refund.partial_ignored", { id_order: order.id_order });
+      return { handled: false, partial: true };
+    }
+    if (order.status !== "paid") return { handled: true, duplicate: true };
+    const client = await pool.connect();
+    let refunded = null;
+    try {
+      await client.query("BEGIN");
+      refunded = await AcademyFeeStorage.markRefunded(client, order.id_order, { reopen: true });
+      if (refunded) {
+        await StoreEscrow.reverseSale(client, {
+          flow: FLOW,
+          sourceId: order.id_order,
+          refundCents: Number(order.amount_cents) || 0,
+        });
+      }
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK");
+      throw err;
+    } finally {
+      client.release();
+    }
+    if (!refunded) return { handled: true, duplicate: true };
+    await AcademyFeeStorage.markMirrorReopened(pool, order.id_academy, order.external_id).catch(() => {});
+    await this._reopenAcademy(refunded).catch(() => {});
+    log.info("academy_fee.escrow.refunded", { id_order: order.id_order });
     push(order.id_user, { external_id: order.external_id, status: "refunded" });
     return { handled: true };
   }

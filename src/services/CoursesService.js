@@ -20,6 +20,7 @@ const PaymentGateway = require("../integrations/payments");
 const StoreGovernanceService = require("./StoreGovernanceService");
 const AffiliateConversionService = require("./AffiliateConversionService");
 const NotificationService = require("./NotificationService");
+const StoreEscrow = require("./payments/StoreEscrowService");
 const uploadCourseImageToR2 = require("../integrations/r2/uploadCourseImageToR2");
 const { assertMinorPermission } = require("../utils/supervision");
 const { slugify } = require("../utils/slug");
@@ -28,6 +29,9 @@ const { isFullRefund } = require("../utils/refunds");
 const { createLogger, runWithLogs } = require("../utils/logger");
 
 const log = createLogger("CoursesService");
+
+/** Fluxo da compra de curso em tb_payment_route (A12: trilho de custódia quando a rota vira `asaas_escrow`). */
+const FLOW = "course_purchase";
 
 const MIN_PUBLISH_PRICE_CENTS = 500;
 const TITLE_MAX_LEN = 160;
@@ -212,6 +216,16 @@ class CoursesService {
         const display = pricing.display_price_cents;
         const affiliate_commission_cents = pricing.affiliate_commission_cents || 0;
 
+        // A12: rota em `asaas_escrow` = Pix na subconta de quem vende o curso.
+        const escrowState = await StoreEscrow.checkoutState({
+          flow: FLOW,
+          sellerUserId: course.owner_user_id,
+          amountCents: display,
+        });
+        if (escrowState.rail === StoreEscrow.RAIL) {
+          return CoursesService._escrowCheckout({ user, course, body, pricing, state: escrowState });
+        }
+
         const frontend = String(
           process.env.FRONTEND_URL || "https://freelandoo.com",
         ).replace(/\/$/, "");
@@ -255,6 +269,8 @@ class CoursesService {
   static async confirmStripeSession(session) {
     const meta = session?.metadata || {};
     if (meta.type !== "course_purchase") return { ignored: true };
+    // A12: compra nascida no trilho de custódia segue o caminho dela.
+    if (meta.payment_rail === StoreEscrow.RAIL) return CoursesService._confirmEscrowPurchase(session);
     const courseId = meta.course_id;
     const userId = meta.user_id;
     // Receita do dono = seller value (price_cents), não o display cobrado. Fallback
@@ -319,6 +335,9 @@ class CoursesService {
     const enrollment = await CoursesStorage.getEnrollmentByPaymentIntent(pool, paymentIntentId);
     if (!enrollment) return { ignored: true };
     if (enrollment.status === "refunded") return { enrollment, duplicate: true };
+    if (enrollment.payment_rail === StoreEscrow.RAIL) {
+      return CoursesService._handleEscrowRefund(enrollment, charge);
+    }
     if (!isFullRefund(charge)) {
       log.warn("refund.partial_ignored", {
         enrollment_id: enrollment.id,
@@ -372,6 +391,254 @@ class CoursesService {
       }
 
       await client.query("COMMIT");
+      return { enrollment: updated };
+    } catch (err) {
+      await client.query("ROLLBACK");
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  // --------------------------------------------------------------
+  // A12 — trilho de custódia (Pix na subconta de quem vende)
+  // --------------------------------------------------------------
+
+  /** Comissão que vai por split: tudo que não é de quem vende nem a parte que cobria a tarifa do Pix. */
+  static _escrowPlatformFee(totalCents, sellerCents, processorFeeCents) {
+    return Math.max(0, (Number(totalCents) || 0) - (Number(sellerCents) || 0) - (Number(processorFeeCents) || 0));
+  }
+
+  /**
+   * Checkout no trilho novo. Não existe linha "pendente": a INTENÇÃO é o pedido (nasce antes da rede) e a
+   * matrícula nasce no pagamento. Curso de perfil-clan fica fora (o líquido é rateado entre os membros, e a
+   * subconta é de UMA pessoa) até existir split por membro.
+   */
+  static async _escrowCheckout({ user, course, body, pricing, state }) {
+    if (course.profile_id) {
+      const profile = await ProfileStorage.getProfileById(pool, course.profile_id);
+      if (profile && profile.is_clan) {
+        return {
+          error: "Este curso ainda não recebe pagamento pela plataforma. Fale com quem vende.",
+          statusCode: 409,
+          code: "clan_receiving",
+        };
+      }
+    }
+    if (!state.available) {
+      const err = StoreEscrow.unavailableError(state);
+      if (state.reason === "seller_receiving") {
+        err.error = "Quem vende este curso ainda não configurou os recebimentos pela plataforma. Fale com essa pessoa.";
+      }
+      return err;
+    }
+    const buyerRes = await pool.query(`SELECT * FROM public.tb_user WHERE id_user = $1 LIMIT 1`, [user.id_user]);
+    const buyer = buyerRes.rows[0];
+    if (!buyer) return { error: "Conta não encontrada", statusCode: 404 };
+    const document = StoreEscrow.cleanDocument(body && body.buyer_document) || StoreEscrow.cleanDocument(buyer.cpf);
+    if (!document) return StoreEscrow.buyerDocumentError();
+
+    const display = Number(pricing.display_price_cents) || 0;
+    const seller_cents = Number(course.price_cents) || 0;
+    const processor_fee_cents = Number(pricing.processor_fee_cents) || 0;
+    const platform_fee_cents = CoursesService._escrowPlatformFee(display, seller_cents, processor_fee_cents);
+    const affiliate_commission_cents = pricing.affiliate_commission_cents || 0;
+    const metadata = {
+      type: FLOW,
+      payment_rail: StoreEscrow.RAIL,
+      user_id: user.id_user,
+      course_id: course.id,
+      seller_user_id: course.owner_user_id,
+      amount_cents: String(display),
+      seller_amount_cents: String(seller_cents),
+      service_fee_cents: String(pricing.service_fee_cents || 0),
+      processor_fee_cents: String(processor_fee_cents),
+      platform_fee_cents: String(platform_fee_cents),
+      total_cents: String(display),
+      ...(course.affiliates_allowed === true && body?.coupon_code && affiliate_commission_cents > 0
+        ? {
+            coupon_code: String(body.coupon_code).trim().toUpperCase().slice(0, 40),
+            affiliate_commission_cents: String(affiliate_commission_cents),
+          }
+        : {}),
+    };
+    const intent = await StoreEscrow.createIntent(pool, {
+      flow: FLOW,
+      idUser: user.id_user,
+      amountCents: display,
+      payload: metadata,
+    });
+    let created;
+    try {
+      created = await StoreEscrow.charge({
+        intentId: intent.id_payment_intent,
+        seller: state.seller,
+        amountCents: display,
+        platformFeeCents: platform_fee_cents,
+        customer: {
+          name: String(buyer.nome || buyer.username || "Aluno").trim().slice(0, 120),
+          ...(buyer.email ? { email: buyer.email } : {}),
+          cpfCnpj: document,
+        },
+        description: `Curso - ${course.title}`.slice(0, 200),
+      });
+    } catch (err) {
+      log.error("escrow.charge_fail", { course_id: course.id, code: (err && (err.code || err.statusCode)) || null });
+      const PaymentIntentStorage = require("../storages/PaymentIntentStorage");
+      await PaymentIntentStorage.setStatus(pool, intent.id_payment_intent, "expired").catch(() => {});
+      if (err && err.code === "invalid_document") return StoreEscrow.buyerDocumentError();
+      return { error: "Não foi possível gerar o Pix. Tente de novo.", statusCode: 502 };
+    }
+    return {
+      checkout_url: created.payUrl,
+      session_id: intent.id_payment_intent,
+      pix: created.pix,
+      rail: StoreEscrow.RAIL,
+    };
+  }
+
+  /**
+   * Pix do curso pago no trilho novo. Na MESMA transação: matrícula ativa + garantia + livro SALE (savepoint).
+   * A garantia é por compra (source_id = intenção), porque a matrícula reabre na recompra depois de estorno.
+   *   • reentrega do mesmo pagamento → nada;
+   *   • a pessoa já tem o curso por OUTRO pagamento (dois Pix pagos), é a dona, ou o curso sumiu → devolve na
+   *     hora pela subconta (`refunded_late`). Pago depois de a cobrança vencer entrega normalmente (não há
+   *     estoque a disputar).
+   */
+  static async _confirmEscrowPurchase(session) {
+    const meta = session.metadata || {};
+    const courseId = meta.course_id;
+    const userId = meta.user_id;
+    const intentId = session.id;
+    const paymentId =
+      typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id || null;
+    if (!courseId || !userId) return { error: "Metadata inválido" };
+    const totalCents = toCents(meta.total_cents, toCents(session.amount_total, 0));
+    const sellerCents = toCents(meta.seller_amount_cents, 0);
+    const platformFeeCents = toCents(
+      meta.platform_fee_cents,
+      CoursesService._escrowPlatformFee(totalCents, sellerCents, toCents(meta.processor_fee_cents, 0)),
+    );
+
+    const client = await pool.connect();
+    let enrollment = null;
+    let course = null;
+    let refundWhy = null;
+    try {
+      await client.query("BEGIN");
+      course = (await client.query(`SELECT * FROM public.courses WHERE id = $1 FOR SHARE`, [courseId])).rows[0] || null;
+      const existing = (await client.query(
+        `SELECT * FROM public.course_enrollments WHERE course_id = $1 AND user_id = $2 FOR UPDATE`,
+        [courseId, userId],
+      )).rows[0] || null;
+      if (existing && existing.stripe_session_id === intentId) {
+        await client.query("COMMIT");
+        return { enrollment: existing, duplicate: true };
+      }
+      if (!course) refundWhy = "course_gone";
+      else if (String(course.owner_user_id) === String(userId)) refundWhy = "own_course";
+      else if (existing && existing.status === "active") refundWhy = "already_enrolled";
+      if (refundWhy) {
+        await client.query("COMMIT");
+      } else {
+        const { rows } = await client.query(
+          `INSERT INTO public.course_enrollments
+             (course_id, user_id, amount_paid_cents, currency, status, stripe_session_id, stripe_payment_intent,
+              total_cents, fee_cents, refunded_at, payment_rail)
+           VALUES ($1, $2, $3, 'BRL', 'active', $4, $5, $6, $7, NULL, $8)
+           ON CONFLICT (course_id, user_id) DO UPDATE
+             SET status = 'active', amount_paid_cents = EXCLUDED.amount_paid_cents,
+                 stripe_session_id = EXCLUDED.stripe_session_id,
+                 stripe_payment_intent = EXCLUDED.stripe_payment_intent,
+                 total_cents = EXCLUDED.total_cents, fee_cents = EXCLUDED.fee_cents,
+                 refunded_at = NULL, payment_rail = EXCLUDED.payment_rail, updated_at = NOW()
+           RETURNING *, (xmax = 0) AS was_inserted`,
+          [courseId, userId, sellerCents, intentId, paymentId, totalCents, platformFeeCents, StoreEscrow.RAIL],
+        );
+        enrollment = rows[0];
+        await StoreEscrow.recordSale(client, {
+          flow: FLOW,
+          sourceId: intentId,
+          sellerUserId: course.owner_user_id,
+          buyerUserId: userId,
+          paymentId,
+          grossCents: totalCents,
+          platformFeeCents,
+          itemRef: `course:${courseId}`,
+        });
+        await client.query("COMMIT");
+      }
+    } catch (err) {
+      await client.query("ROLLBACK");
+      throw err;
+    } finally {
+      client.release();
+    }
+
+    if (refundWhy) {
+      log.warn("escrow.paid_refund", { course_id: courseId, why: refundWhy });
+      await StoreEscrow.refundPayment({
+        sellerUserId: course ? course.owner_user_id : meta.seller_user_id,
+        paymentId,
+        description: "Curso já liberado ou indisponível: pagamento devolvido",
+        why: refundWhy,
+      });
+      return { error: "refunded_late", reason: refundWhy };
+    }
+
+    NotificationService.notifyCourseSale({
+      owner_user_id: course.owner_user_id,
+      owner_profile_id: course.profile_id,
+      buyer_user_id: userId,
+      id_course: courseId,
+      amount_cents: sellerCents,
+      course_title: course.title,
+    }).catch(() => {});
+    return { enrollment };
+  }
+
+  /**
+   * Estorno de uma compra do trilho novo. Total: matrícula devolvida + garantia fechada + estorno no livro
+   * (uma vez só). Parcial: só registra.
+   */
+  static async _handleEscrowRefund(enrollment, charge) {
+    if (!isFullRefund(charge)) {
+      log.warn("escrow.refund.partial_ignored", { enrollment_id: enrollment.id });
+      return { partial: true };
+    }
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const { rows } = await client.query(
+        `SELECT * FROM public.course_enrollments WHERE id = $1 FOR UPDATE`,
+        [enrollment.id],
+      );
+      const e = rows[0];
+      if (!e || e.status === "refunded") {
+        await client.query("COMMIT");
+        return { enrollment: e || enrollment, duplicate: true };
+      }
+      const updated = await CoursesStorage.markEnrollmentRefunded(client, e.id);
+      await StoreEscrow.reverseSale(client, {
+        flow: FLOW,
+        sourceId: e.stripe_session_id,
+        refundCents: Number(e.total_cents) || 0,
+      });
+      const order = (await client.query(
+        `SELECT * FROM public.tb_order WHERE payment_provider_ref = ANY($1::text[]) LIMIT 1`,
+        [[e.stripe_session_id, e.stripe_payment_intent].filter(Boolean)],
+      )).rows[0];
+      if (order) {
+        await AffiliateConversionService.onOrderStatusChange(client, {
+          order,
+          newStatus: "CANCELED",
+          source: "asaas_webhook",
+          source_event_id: `charge.refunded:${charge.id}`,
+          payload: { charge_id: charge.id, amount_refunded: charge.amount_refunded, course_enrollment_id: e.id },
+        });
+      }
+      await client.query("COMMIT");
+      log.info("escrow.refund.applied", { enrollment_id: e.id });
       return { enrollment: updated };
     } catch (err) {
       await client.query("ROLLBACK");
@@ -482,6 +749,19 @@ class CoursesService {
             affiliatePercent: row.affiliate_percent,
           },
         );
+        // A12: no trilho de custódia a página troca o "Comprar" por um aviso quando não dá para pagar aqui
+        // (sem nada de quem vende além do sim/não).
+        course.checkout = await StoreEscrow.publicCheckout({
+          flow: FLOW,
+          sellerUserId: row.owner_user_id,
+          amountCents: course.pricing.display_price_cents,
+        });
+        if (course.checkout.rail === StoreEscrow.RAIL && course.checkout.available && row.profile_id) {
+          const profile = await ProfileStorage.getProfileById(pool, row.profile_id);
+          if (profile && profile.is_clan) {
+            course.checkout = { available: false, rail: StoreEscrow.RAIL, reason: "clan_receiving" };
+          }
+        }
         return { course };
       },
     );

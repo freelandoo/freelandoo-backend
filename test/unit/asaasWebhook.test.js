@@ -197,11 +197,20 @@ test("venda de personagem paga depois de expirada: o fluxo decide (entrega ou es
 });
 
 test("Loja, carrinho e sinal do agendamento pagos depois de expirados: o fluxo decide (entrega com estoque ou devolve)", async () => {
-  for (const type of ["profile_product_order", "store_cart", "booking_deposit"]) {
-    const h = harness({ intent: { ...INTENT, status: "expired", payload: { type, order: "9" } } });
+  for (const type of ["profile_product_order", "store_cart", "booking_deposit", "course_purchase", "academy_fee"]) {
+    const h = harness({ intent: { ...INTENT, status: "expired", payload: { type, order: "9", payment_rail: "asaas_escrow" } } });
     const { lines } = await quiet(() => h.service.dispatch(ev("PAYMENT_RECEIVED")));
     assert.strictEqual(lines.result.late, true, type);
     assert.ok(h.log.some((l) => l[0] === "fulfill"), type);
+  }
+});
+
+test("Curso e mensalidade do trilho antigo pagos depois de expirados NÃO vão ao confirmador", async () => {
+  for (const type of ["course_purchase", "academy_fee"]) {
+    const h = harness({ intent: { ...INTENT, status: "expired", payload: { type, order: "9" } } });
+    const { lines } = await quiet(() => h.service.dispatch(ev("PAYMENT_RECEIVED")));
+    assert.strictEqual(lines.result.reason, "paid_after_settled", type);
+    assert.ok(!h.log.some((l) => l[0] === "fulfill"), type);
   }
 });
 
