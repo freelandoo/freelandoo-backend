@@ -4,6 +4,7 @@ const asyncHandler = require("../utils/asyncHandler");
 const WhatsappCloudWebhookController = require("../controllers/WhatsappCloudWebhookController");
 const MercadoPagoController = require("../controllers/MercadoPagoController");
 const MalvoWebhookController = require("../controllers/MalvoWebhookController");
+const AsaasWebhookController = require("../controllers/AsaasWebhookController");
 
 const router = Router();
 
@@ -69,6 +70,19 @@ router.post(
   "/malvo",
   express.raw({ type: "*/*", limit: "1mb" }),
   asyncHandler(MalvoWebhookController.receive)
+);
+
+/**
+ * Trilho de custódia (subconta do vendedor + garantia de 8 dias).
+ *
+ * ⚠️ Autenticado por TOKEN no header `asaas-access-token` (sem HMAC do corpo),
+ * então `express.json()` normal. Aqui, junto dos outros webhooks, para ficar
+ * ANTES do json global e do rate limit (retry legítimo não pode levar 429).
+ */
+router.post(
+  "/asaas",
+  express.json({ limit: "1mb" }),
+  asyncHandler(AsaasWebhookController.handleWebhook)
 );
 
 module.exports = router;
