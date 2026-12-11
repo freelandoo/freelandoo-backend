@@ -205,6 +205,7 @@ module.exports = {
   SIMPLES_TABLES,
   SIMPLES_ANEXOS,
   FATOR_R_THRESHOLD,
+  SIMPLES_CEILING,
   DEFAULT_SELIC_MONTHLY,
   effectiveRate,
   estimateDas,

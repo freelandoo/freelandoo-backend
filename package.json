@@ -56,6 +56,7 @@
     "test:escrow-dispute": "node test/escrow-dispute.e2e.js",
     "test:fiscal-admin": "node test/fiscal-admin.e2e.js",
     "test:nfse-queue": "node test/nfse-queue.e2e.js",
+    "test:fiscal-month": "node test/fiscal-month.e2e.js",
     "test:subscription-end": "node test/subscription-end.e2e.js",
     "test:atendimento-ai": "node test/atendimento-ai.e2e.js",
     "test:ai-context": "node test/ai-context.e2e.js",

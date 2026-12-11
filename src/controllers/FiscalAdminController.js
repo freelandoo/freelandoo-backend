@@ -3,9 +3,17 @@
 const pool = require("../databases");
 const S = require("../services/tax/FiscalAdminService");
 const Nfse = require("../services/finance/NfseQueueService");
+const Monthly = require("../services/finance/FiscalMonthReportService");
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function companyOf(req) {
+  const c = req.query.company ? String(req.query.company) : null;
+  if (c && !UUID_RE.test(c)) throw new Monthly.FiscalReportError("invalid_company", "empresa inválida");
+  return c;
+}
 
 function fail(res, err) {
-  if (err instanceof S.FiscalAdminError || err instanceof Nfse.NfseQueueError) {
+  if (err instanceof S.FiscalAdminError || err instanceof Nfse.NfseQueueError || err instanceof Monthly.FiscalReportError) {
     return res.status(err.status).json({ error: err.code, message: err.message, ...err.extra });
   }
   throw err;
@@ -92,6 +100,30 @@ FiscalAdminController.nfseMarkExported = async function nfseMarkExported(req, re
   try {
     const out = await Nfse.markExported(pool, req.params.ym);
     return res.json(out);
+  } catch (err) {
+    return fail(res, err);
+  }
+};
+
+// ── Painel fiscal mensal (B7) ───────────────────────────────────────────────
+
+FiscalAdminController.monthReport = async function monthReport(req, res) {
+  try {
+    const out = await Monthly.monthReport(pool, req.query.month, { companyId: companyOf(req) });
+    return res.json(out);
+  } catch (err) {
+    return fail(res, err);
+  }
+};
+
+// ZIP do fechamento (resumo + livro linha a linha + notas). Contém CPF/CNPJ: só admin.
+FiscalAdminController.monthExport = async function monthExport(req, res) {
+  try {
+    const out = await Monthly.exportZip(pool, req.query.month, { companyId: companyOf(req) });
+    res.setHeader("Content-Type", out.contentType);
+    res.setHeader("Content-Disposition", `attachment; filename="${out.filename}"`);
+    res.setHeader("Cache-Control", "no-store");
+    return res.send(out.body);
   } catch (err) {
     return fail(res, err);
   }

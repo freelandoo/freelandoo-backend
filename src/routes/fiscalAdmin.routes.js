@@ -17,5 +17,8 @@ router.put("/routes/:flow_type", ...admin, asyncHandler(C.updateRoute));
 router.get("/nfse", ...admin, asyncHandler(C.nfseMonth));
 router.get("/nfse/export", ...admin, asyncHandler(C.nfseExport));
 router.post("/nfse/:ym/exportadas", ...admin, asyncHandler(C.nfseMarkExported));
+// Painel mensal (B7): JSON e o ZIP para o contador.
+router.get("/mensal", ...admin, asyncHandler(C.monthReport));
+router.get("/mensal/export", ...admin, asyncHandler(C.monthExport));
 
 module.exports = router;
