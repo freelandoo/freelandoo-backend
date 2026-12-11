@@ -273,6 +273,26 @@ test("o avulso devolve o id da INTENÇÃO e a preferência como provider_ref", a
   }
 });
 
+test("B6: o CPF do pagador vai na PREFERÊNCIA; sem ele, o payer sai só com e-mail", async () => {
+  const original = mp.createPreference;
+  const bodies = [];
+  mp.createPreference = async (body) => { bodies.push(body); return { id: "pref_x", init_point: "https://mp/pay" }; };
+  try {
+    await provider.createCheckout(
+      { amount_cents: 990, productName: "Selo", customerEmail: "a@b.com", payerDoc: { type: "CPF", number: "12345678909" } },
+      { intentId: "intent-cpf" }
+    );
+    await provider.createCheckout({ amount_cents: 990, productName: "Selo", customerEmail: "a@b.com" }, { intentId: "intent-sem" });
+    await provider.createCheckout({ amount_cents: 990, productName: "Selo", payerDoc: { type: "RG", number: "1" } }, { intentId: "intent-rg" });
+    assert.deepStrictEqual(bodies[0].payer, { email: "a@b.com", identification: { type: "CPF", number: "12345678909" } });
+    assert.deepStrictEqual(bodies[1].payer, { email: "a@b.com" });
+    // tipo desconhecido não vira identification, e sem e-mail nem documento não há payer
+    assert.strictEqual(bodies[2].payer, undefined);
+  } finally {
+    mp.createPreference = original;
+  }
+});
+
 test("a assinatura devolve o preapproval em `subscription` (não o id da intenção)", async () => {
   const original = mp.createPreapproval;
   mp.createPreapproval = async () => ({ id: "preapp_1", init_point: "https://mp/sub" });

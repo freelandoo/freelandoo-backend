@@ -133,6 +133,39 @@ function resolveFlow(req) {
 }
 
 /**
+ * O CPF/CNPJ de quem paga, para ir NA PREFERÊNCIA (B6 — tomador da NFS-e).
+ *
+ * Só para receita própria (OWN_REVENUE_TYPES) e fora de assinatura: é nessas
+ * vendas que a plataforma emite nota, e o `payer.identification` que o MP
+ * devolve no pagamento vira o tomador na fila. Mandar o documento já cadastrado
+ * pré-preenche o checkout e diminui as notas sem documento.
+ *
+ * ⚠️ NUNCA BLOQUEIA A COMPRA: sem CPF, CPF malformado ou qualquer erro na
+ * consulta devolve null e a cobrança segue como antes — o MP pede o documento
+ * no próprio checkout, e a fila ainda cai no `tb_user.cpf` depois.
+ */
+async function resolvePayerDoc(flow, id_user, recurring) {
+  if (recurring || !id_user) return null;
+  try {
+    // require tardio: o gancho do livro puxa o LedgerService, que não precisa
+    // carregar junto com a porta de cobrança.
+    const { OWN_REVENUE_TYPES } = require("../../services/finance/OwnRevenueLedgerHook");
+    if (!OWN_REVENUE_TYPES.includes(flow)) return null;
+    const { rows } = await pool.query(
+      "SELECT cpf FROM public.tb_user WHERE id_user = $1",
+      [id_user]
+    );
+    const digits = String(rows[0]?.cpf || "").replace(/\D/g, "");
+    if (digits.length === 11) return { type: "CPF", number: digits };
+    if (digits.length === 14) return { type: "CNPJ", number: digits };
+    return null;
+  } catch (err) {
+    log.warn("checkout.payer_doc_lookup_failed", { flow, error: err.message });
+    return null;
+  }
+}
+
+/**
  * Cria a cobrança e devolve um objeto com a forma de uma Checkout Session:
  * `{ id, url, ... }`. É essa forma que os chamadores já gravam como
  * `stripe_session_id` e que o webhook usa para achar o pedido de volta.
@@ -168,8 +201,9 @@ async function createCheckout(req = {}) {
   const customerId = req.customerId || null;
 
   // (2) a cobrança no gateway.
+  const payerDoc = req.payerDoc || (await resolvePayerDoc(flow, id_user, recurring));
   const session = await provider.createCheckout(
-    { ...req, flow, recurring, payload, amount_cents },
+    { ...req, flow, recurring, payload, amount_cents, payerDoc },
     { intentId, customerId }
   );
 

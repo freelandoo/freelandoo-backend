@@ -53,6 +53,14 @@ const num = (v) => Number(v);
       await client.query(mig("742_ads_wallet.sql"));
       console.log("  (mig 742 aplicada dentro da transação)");
     }
+    // B6: a fila de NFS-e lê tb_user.cpf/nome (o banco local é um esboço) e usa a 743.
+    {
+      const { rows: c188 } = await client.query("SELECT 1 FROM information_schema.columns WHERE table_name='tb_user' AND column_name='cpf'");
+      if (!c188.length) await client.query(mig("188_user_cpf.sql"));
+      await client.query("ALTER TABLE tb_user ADD COLUMN IF NOT EXISTS nome VARCHAR(160)");
+      const { rows: c743 } = await client.query("SELECT 1 FROM information_schema.columns WHERE table_name='tb_fin_nfse_queue' AND column_name='taker_doc'");
+      if (!c743.length) await client.query(mig("743_fin_nfse_queue_taker.sql"));
+    }
     await client.query(mig("742_ads_wallet.sql"));
     check("mig 742 é idempotente (roda de novo sem erro)", true);
 

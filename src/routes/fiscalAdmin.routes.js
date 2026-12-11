@@ -13,5 +13,9 @@ router.put("/streams/:revenue_stream", ...admin, asyncHandler(C.updateStream));
 router.post("/profiles", ...admin, asyncHandler(C.openProfile));
 router.put("/months/:ym", ...admin, asyncHandler(C.upsertMonth));
 router.put("/routes/:flow_type", ...admin, asyncHandler(C.updateRoute));
+// Fila de NFS-e (B6, mig 743).
+router.get("/nfse", ...admin, asyncHandler(C.nfseMonth));
+router.get("/nfse/export", ...admin, asyncHandler(C.nfseExport));
+router.post("/nfse/:ym/exportadas", ...admin, asyncHandler(C.nfseMarkExported));
 
 module.exports = router;

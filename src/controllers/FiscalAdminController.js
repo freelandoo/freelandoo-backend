@@ -2,9 +2,10 @@
 // (a trava fica nas rotas). Textos pt-only: painel interno.
 const pool = require("../databases");
 const S = require("../services/tax/FiscalAdminService");
+const Nfse = require("../services/finance/NfseQueueService");
 
 function fail(res, err) {
-  if (err instanceof S.FiscalAdminError) {
+  if (err instanceof S.FiscalAdminError || err instanceof Nfse.NfseQueueError) {
     return res.status(err.status).json({ error: err.code, message: err.message, ...err.extra });
   }
   throw err;
@@ -62,5 +63,38 @@ class FiscalAdminController {
     }
   }
 }
+
+// ── Fila de NFS-e (B6) ──────────────────────────────────────────────────────
+
+FiscalAdminController.nfseMonth = async function nfseMonth(req, res) {
+  try {
+    const out = await Nfse.listMonth(pool, req.query.month, { status: req.query.status || null });
+    return res.json(out);
+  } catch (err) {
+    return fail(res, err);
+  }
+};
+
+// Só leitura: baixar não muda status (o admin marca como exportadas à parte).
+FiscalAdminController.nfseExport = async function nfseExport(req, res) {
+  try {
+    const out = await Nfse.exportMonth(pool, req.query.month, req.query.format);
+    res.setHeader("Content-Type", out.contentType);
+    res.setHeader("Content-Disposition", `attachment; filename="${out.filename}"`);
+    res.setHeader("Cache-Control", "no-store");
+    return res.send(out.body);
+  } catch (err) {
+    return fail(res, err);
+  }
+};
+
+FiscalAdminController.nfseMarkExported = async function nfseMarkExported(req, res) {
+  try {
+    const out = await Nfse.markExported(pool, req.params.ym);
+    return res.json(out);
+  } catch (err) {
+    return fail(res, err);
+  }
+};
 
 module.exports = FiscalAdminController;

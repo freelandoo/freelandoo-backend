@@ -9,12 +9,14 @@ const assert = require("node:assert");
 const { record, reverse } = require("../../../src/services/finance/LedgerService");
 
 /** Cliente que entende só as consultas do LedgerService/TaxEngine. */
-function fakeClient({ anexo = "III", profile = { id_tax_profile: 7, regime: "SIMPLES_NACIONAL", valid_from: "2026-01-01", valid_to: null, rate_source: "SIMPLES_EFFECTIVE", rate_override: null } } = {}) {
+function fakeClient({ users = {}, anexo = "III", profile = { id_tax_profile: 7, regime: "SIMPLES_NACIONAL", valid_from: "2026-01-01", valid_to: null, rate_source: "SIMPLES_EFFECTIVE", rate_override: null } } = {}) {
   const rows = [];
   let seq = 0;
   const calls = { insert: 0 };
+  const queue = [];
   return {
     rows,
+    queue,
     calls,
     async query(sql, params = []) {
       if (/FROM public\.tb_tax_profile/.test(sql)) return { rows: profile ? [profile] : [] };
@@ -32,6 +34,22 @@ function fakeClient({ anexo = "III", profile = { id_tax_profile: 7, regime: "SIM
         if (rows.some((r) => r.entry_kind === row.entry_kind && r.flow_type === row.flow_type && r.source_id === row.source_id)) return { rows: [] };
         rows.push(row);
         return { rows: [row] };
+      }
+      // Fila de NFS-e (B6)
+      if (/FROM public\.tb_user WHERE id_user/.test(sql)) return { rows: users[params[0]] ? [users[params[0]]] : [] };
+      if (/INSERT INTO public\.tb_fin_nfse_queue/.test(sql)) {
+        if (queue.some((q) => q.id_ledger === params[0])) return { rows: [] };
+        const q = { id_ledger: params[0], status: "PENDING", taker_doc: params[1], taker_name: params[2], taker_doc_source: params[3], error: params[4] };
+        queue.push(q);
+        return { rows: [q] };
+      }
+      if (/UPDATE public\.tb_fin_nfse_queue q\s+SET status = 'CANCELED'/.test(sql)) {
+        const [id, gross] = params;
+        const reversed = -rows.filter((r) => r.reverses_id_ledger === id).reduce((n, r) => n + r.gross_amount_cents, 0);
+        const q = queue.find((x) => x.id_ledger === id && (x.status === "PENDING" || x.status === "ERROR"));
+        if (!q || reversed < gross) return { rows: [] };
+        q.status = "CANCELED";
+        return { rows: [q] };
       }
       throw new Error("consulta inesperada: " + sql.slice(0, 60));
     },
@@ -132,4 +150,46 @@ test("reverse: estorno de intermediado devolve só a parte nossa da base", async
   assert.strictEqual(r.entry.third_party_amount_cents, -18000);
   assert.strictEqual(r.entry.platform_gross_revenue_cents, -2000);
   assert.strictEqual(r.entry.tax_provision_cents, -120);
+});
+
+// ── Fila de NFS-e (B6) ─────────────────────────────────────────────────────
+
+test("fila NFS-e: venda tributável entra com o CPF do cadastro quando o pagamento não trouxe", async () => {
+  const c = fakeClient({ users: { [SALE.buyerUserId]: { cpf: "12345678909", nome: "Ana" } } });
+  await record(c, SALE);
+  assert.strictEqual(c.queue.length, 1);
+  assert.deepStrictEqual(
+    [c.queue[0].taker_doc, c.queue[0].taker_name, c.queue[0].taker_doc_source, c.queue[0].error],
+    ["12345678909", "Ana", "profile", null]
+  );
+});
+
+test("fila NFS-e: documento do pagador vence o do cadastro", async () => {
+  const c = fakeClient({ users: { [SALE.buyerUserId]: { cpf: "12345678909", nome: "Ana" } } });
+  await record(c, { ...SALE, takerDoc: "987.654.321-00", takerName: "Ana Paga" });
+  assert.deepStrictEqual([c.queue[0].taker_doc, c.queue[0].taker_doc_source], ["98765432100", "payment"]);
+});
+
+test("fila NFS-e: sem documento fica pendente com missing_taker_doc", async () => {
+  const c = fakeClient();
+  await record(c, SALE);
+  assert.strictEqual(c.queue[0].taker_doc, null);
+  assert.strictEqual(c.queue[0].error, "missing_taker_doc");
+});
+
+test("fila NFS-e: comissão 0% (base zero) não entra; intermediação usa o vendedor", async () => {
+  const c = fakeClient();
+  await record(c, { ...SALE, flowType: "mm_char_sale", sourceId: "mm-1", rail: "asaas_escrow", revenueStream: "CHARACTER_MARKETPLACE_FEE", thirdPartyCents: 10000 });
+  assert.strictEqual(c.queue.length, 0);
+  await record(c, { ...SALE, flowType: "service_order", sourceId: "so-1", rail: "mp_split", revenueStream: "INTERMEDIATION", thirdPartyCents: 9000, sellerDoc: "11.222.333/0001-81", takerDoc: "12345678909" });
+  assert.deepStrictEqual([c.queue[0].taker_doc, c.queue[0].taker_doc_source], ["11222333000181", "seller"]);
+});
+
+test("fila NFS-e: estorno parcial mantém a nota; o total cancela", async () => {
+  const c = fakeClient({ users: { [SALE.buyerUserId]: { cpf: "12345678909", nome: "Ana" } } });
+  await record(c, SALE);
+  await reverse(c, { flowType: SALE.flowType, sourceId: SALE.sourceId, refundCents: 4000, refundSourceId: "r1" });
+  assert.strictEqual(c.queue[0].status, "PENDING");
+  await reverse(c, { flowType: SALE.flowType, sourceId: SALE.sourceId, refundCents: 6000, refundSourceId: "r2" });
+  assert.strictEqual(c.queue[0].status, "CANCELED");
 });

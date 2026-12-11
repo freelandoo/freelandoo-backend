@@ -51,6 +51,15 @@ async function expectError(client, label, sql, params, re) {
       await client.query(sql);
       console.log("  (mig 741 aplicada dentro da transação)");
     }
+    // B6: a fila de NFS-e lê tb_user.cpf/nome (o banco local é um esboço) e usa a 743.
+    {
+      const m = (f) => fs.readFileSync(path.join(__dirname, "../src/databases/migrations/" + f), "utf8");
+      const { rows: c188 } = await client.query("SELECT 1 FROM information_schema.columns WHERE table_name='tb_user' AND column_name='cpf'");
+      if (!c188.length) await client.query(m("188_user_cpf.sql"));
+      await client.query("ALTER TABLE tb_user ADD COLUMN IF NOT EXISTS nome VARCHAR(160)");
+      const { rows: c743 } = await client.query("SELECT 1 FROM information_schema.columns WHERE table_name='tb_fin_nfse_queue' AND column_name='taker_doc'");
+      if (!c743.length) await client.query(m("743_fin_nfse_queue_taker.sql"));
+    }
 
     // Rotas ─────────────────────────────────────────────────────────────────
     const routes = await listRoutes(client);
@@ -137,8 +146,9 @@ async function expectError(client, label, sql, params, re) {
          third_party_amount_cents, platform_gross_revenue_cents, tax_rate_applied, tax_provision_cents)
        VALUES ('SALE','x','split','mp','ADS',now(),1000,900,1000,0,0)`, [], /chk_fin_ledger_split/);
 
-    // Fila de NFS-e: status muda (a linha do livro não).
-    const { rows: q } = await client.query("INSERT INTO tb_fin_nfse_queue (id_ledger) VALUES ($1) RETURNING id_nfse", [a.entry.id_ledger]);
+    // Fila de NFS-e: a venda tributável já entrou pelo record (B6); status muda (a linha do livro não).
+    const { rows: q } = await client.query("SELECT id_nfse FROM tb_fin_nfse_queue WHERE id_ledger = $1", [a.entry.id_ledger]);
+    check("venda tributável entrou sozinha na fila", q.length === 1);
     await client.query("UPDATE tb_fin_nfse_queue SET status = 'EXPORTED', exported_at = now() WHERE id_nfse = $1", [q[0].id_nfse]);
     check("fila de NFS-e aceita troca de status", true);
     await expectError(client, "uma nota por linha do livro",

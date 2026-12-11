@@ -186,6 +186,21 @@ function couponExpiry(req) {
   };
 }
 
+/**
+ * O `payer` da PREFERÊNCIA: e-mail e, quando o gateway achou, o documento
+ * (B6 — tomador da NFS-e). Só na preferência: o preapproval não tem esse campo.
+ * Sem nenhum dos dois, não manda `payer` — o MP pede no checkout.
+ */
+function buildPayer(req) {
+  const payer = {};
+  if (req.customerEmail) payer.email = String(req.customerEmail).trim();
+  const doc = req.payerDoc;
+  if (doc && doc.number && (doc.type === "CPF" || doc.type === "CNPJ")) {
+    payer.identification = { type: doc.type, number: String(doc.number) };
+  }
+  return Object.keys(payer).length ? { payer } : {};
+}
+
 async function createCheckout(req, { intentId, customerId } = {}) {
   const successUrl = resolveReturnUrl(req.successUrl, intentId);
   const cancelUrl = resolveReturnUrl(req.cancelUrl, intentId);
@@ -252,7 +267,7 @@ async function createCheckout(req, { intentId, customerId } = {}) {
       ...(canAutoReturn(successUrl) ? { auto_return: "approved" } : {}),
       ...couponExpiry(req),
       ...pixOnly(req),
-      ...(req.customerEmail ? { payer: { email: String(req.customerEmail).trim() } } : {}),
+      ...buildPayer(req),
       ...(notificationUrl() ? { notification_url: notificationUrl() } : {}),
     },
     { idempotencyKey: intentId }

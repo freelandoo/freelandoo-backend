@@ -18,8 +18,11 @@
 //  - ADS_SPEND e ESCROW_RELEASE são movimento, não receita: base e imposto zero
 //    (o anúncio é receita na recarga; a comissão do intermediado, na venda).
 //  - A alíquota é resolvida na data da operação e gravada na linha.
+//  - SALE com base > 0 entra na fila de NFS-e na mesma transação; o estorno que
+//    zera a venda cancela a nota pendente (NfseQueueService, B6).
 
 const { computeBreakdown, resolveRate } = require("../tax/TaxEngine");
+const NfseQueue = require("./NfseQueueService");
 // PaymentRouter puxa o pool: carregado só quando a rota é lida (unit test não abre banco).
 const routeFor = (...args) => require("../payments/PaymentRouter").routeFor(...args);
 
@@ -118,7 +121,11 @@ async function record(client, input) {
       i.reversesIdLedger == null ? null : Number(i.reversesIdLedger),
     ]
   );
-  if (rows.length) return { created: true, entry: rows[0] };
+  if (rows.length) {
+    // Fila de NFS-e (B6): venda com base > 0 entra na mesma transação.
+    await NfseQueue.enqueueSale(client, rows[0]);
+    return { created: true, entry: rows[0] };
+  }
   // Corrida com outro webhook entre o SELECT e o INSERT: o outro ganhou.
   return { created: false, entry: await findOne(client, i.entryKind, flowType, sourceId) };
 }
@@ -176,7 +183,11 @@ async function reverse(client, q) {
       original.id_ledger,
     ]
   );
-  if (rows.length) return { created: true, entry: rows[0] };
+  if (rows.length) {
+    // Estorno que zera a venda cancela a nota que ainda não saiu (B6).
+    await NfseQueue.cancelIfFullyReversed(client, original);
+    return { created: true, entry: rows[0] };
+  }
   return { created: false, entry: await findOne(client, entryKind, original.flow_type, sourceId) };
 }
 
