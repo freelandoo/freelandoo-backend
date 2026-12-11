@@ -29,18 +29,19 @@ function mpSession(over = {}) {
   };
 }
 
-test("lista fechada: os 14 fluxos de receita própria e nenhum intermediado", () => {
-  assert.equal(OWN_REVENUE_TYPES.length, 14);
+test("lista fechada: os 15 fluxos de receita própria e nenhum intermediado", () => {
+  assert.equal(OWN_REVENUE_TYPES.length, 15);
   for (const t of ["polen_purchase", "function_purchase", "premium", "verified_badge", "xp_boost", "manifestation",
     "atendimento_ia", "bank_access", "space_slot", "clan_slot", "community_slot", "condo_listing_slot",
-    "casa_hologram", "ads_impulso"]) assert.ok(isOwnRevenue(t), t);
+    "casa_hologram", "ads_impulso", "ads_wallet_topup"]) assert.ok(isOwnRevenue(t), t);
   for (const t of ["profile_product_order", "store_cart", "booking_deposit", "course_purchase", "community_delivery",
     "vaquinha_sponsorship", "feed_bau", "academy_fee", "mm_char_sale", undefined]) assert.equal(isOwnRevenue(t), false, t);
   assert.throws(() => { OWN_REVENUE_TYPES.push("x"); });
 });
 
-test("a lista bate com o seed da mig 740: todo fluxo próprio está no trilho mp, fora de INTERMEDIATION", () => {
-  const sql = fs.readFileSync(path.join(__dirname, "../../../src/databases/migrations/740_payment_route_tax_ledger.sql"), "utf8");
+test("a lista bate com o seed das migs 740/742: todo fluxo próprio está no trilho mp, fora de INTERMEDIATION", () => {
+  const dir = path.join(__dirname, "../../../src/databases/migrations");
+  const sql = ["740_payment_route_tax_ledger.sql", "742_ads_wallet.sql"].map((f) => fs.readFileSync(path.join(dir, f), "utf8")).join("\n");
   for (const t of OWN_REVENUE_TYPES) {
     const m = sql.match(new RegExp(`\\('${t}',\\s*'([a-z_]+)',\\s*'([A-Z_]+)'`));
     assert.ok(m, `rota de ${t} semeada`);

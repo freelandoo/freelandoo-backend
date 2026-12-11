@@ -54,7 +54,9 @@ async function expectError(client, label, sql, params, re) {
 
     // Rotas ─────────────────────────────────────────────────────────────────
     const routes = await listRoutes(client);
-    check("26 rotas semeadas (25 fluxos + mm_char_sale)", routes.length === 26, routes.length);
+    // 742 (B4) acrescenta ads_wallet_topup quando já rodou no banco.
+    const base740 = routes.filter((r) => (r.flowType || r.flow_type) !== "ads_wallet_topup");
+    check("26 rotas semeadas (25 fluxos + mm_char_sale)", base740.length === 26, base740.length);
     const mm = await routeFor("mm_char_sale", { client });
     check("mm_char_sale: asaas_escrow, 0%, R$10–R$2.000, 8 dias, INCLUSIVE",
       mm.rail === "asaas_escrow" && mm.feePercent === 0 && mm.minCents === 1000 && mm.maxCents === 200000 && mm.releaseDays === 8 && mm.pricingMode === "INCLUSIVE", mm);
@@ -65,7 +67,7 @@ async function expectError(client, label, sql, params, re) {
     let unknownErr = null;
     try { await routeFor("nao_existe", { client }); } catch (e) { unknownErr = e; }
     check("fluxo sem rota → UNKNOWN_FLOW", unknownErr?.code === "UNKNOWN_FLOW");
-    const { rows: own } = await client.query("SELECT count(*)::int n FROM tb_payment_route WHERE rail='mp'");
+    const { rows: own } = await client.query("SELECT count(*)::int n FROM tb_payment_route WHERE rail='mp' AND flow_type <> 'ads_wallet_topup'");
     check("14 fluxos de receita própria no mp", own[0].n === 14, own[0].n);
     const { rows: acct } = await client.query("SELECT count(*)::int n FROM tb_tax_stream WHERE needs_accountant");
     check("todas as categorias marcadas para o contador", acct[0].n >= 8, acct[0].n);

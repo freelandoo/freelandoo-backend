@@ -931,6 +931,11 @@ async function fulfillCheckoutSession(session) {
     // Freelandoo Ads (mig 461): pago → a campanha entra no ar.
     const AdsService = require("./AdsService");
     result = await AdsService.confirmStripeSession(session);
+  } else if (meta.type === "ads_wallet_topup") {
+    // Carteira de anúncios em R$ (mig 742): Pix pago → saldo na carteira. O
+    // livro (SALE, receita na recarga) sai do gancho logo abaixo.
+    const AdsWalletService = require("./AdsWalletService");
+    result = await AdsWalletService.confirmTopupSession(session);
   } else if (meta.type === "feed_bau") {
     // Baú de doação (mig 460): pago → entra no poço da região para o sorteio.
     const FeedBauService = require("./FeedBauService");
@@ -1126,6 +1131,12 @@ async function expireCheckoutSession(session, reason) {
         const AdsService = require("./AdsService");
         const ex = await AdsService.expireBySession(session.id);
         if (ex) log.info("expire.ads_impulso", { session_id: session.id, reason });
+        break;
+      }
+      case "ads_wallet_topup": {
+        const AdsWalletService = require("./AdsWalletService");
+        const ex = await AdsWalletService.expireTopupBySession(session.id);
+        if (ex) log.info("expire.ads_wallet_topup", { session_id: session.id, reason });
         break;
       }
       case "feed_bau": {

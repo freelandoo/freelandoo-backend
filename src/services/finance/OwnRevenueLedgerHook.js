@@ -37,7 +37,14 @@ const OWN_REVENUE_TYPES = Object.freeze([
   "condo_listing_slot",
   "casa_hologram",
   "ads_impulso",
+  // Recarga da carteira de anúncios (mig 742): a receita é reconhecida NA
+  // RECARGA (master D11). O consumo depois é só movimento da carteira.
+  "ads_wallet_topup",
 ]);
+
+// Fluxos cujo estorno NÃO vira REFUND aqui: a devolução mexe em saldo (carteira)
+// e grava ADS_REFUND no serviço dono, que também concilia estorno feito fora.
+const SELF_REFUND_TYPES = new Set(["ads_wallet_topup"]);
 const OWN_SET = new Set(OWN_REVENUE_TYPES);
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -85,7 +92,7 @@ function takerOf(session) {
 }
 
 function itemRefOf(meta) {
-  const keys = ["item_ref", "id_polen_product", "product_id", "function_key", "id_campaign", "campaign_id", "id_slot", "slot_id"];
+  const keys = ["item_ref", "id_topup", "id_polen_product", "product_id", "function_key", "id_campaign", "campaign_id", "id_slot", "slot_id"];
   for (const k of keys) {
     if (meta[k] != null && String(meta[k]).trim()) return `${meta.type}:${String(meta[k]).trim()}`;
   }
@@ -209,6 +216,12 @@ async function recordOwnRevenueRefund(charge, opts = {}) {
       [sale.id_ledger]
     );
     const delta = cumulative - Number(done[0].refunded);
+    if (SELF_REFUND_TYPES.has(sale.flow_type)) {
+      // A carteira decide: devolução pedida por aqui já foi debitada e gravada
+      // (pula); estorno feito no painel do gateway debita o saldo e grava agora.
+      const AdsWalletService = require("../AdsWalletService");
+      return AdsWalletService.applyProviderRefund(c, { paymentId, cumulativeCents: cumulative });
+    }
     if (delta <= 0) return { skipped: "already_refunded" };
 
     return reverse(c, {

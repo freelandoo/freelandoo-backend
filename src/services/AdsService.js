@@ -91,6 +91,13 @@ async function creditBalance(db, id_user) {
   return r.rows[0].c;
 }
 
+// Gasto em R$: na carteira (mig 742) é o que foi debitado; no impulso antigo,
+// a estimativa pelo CPM (o pagamento foi adiantado).
+function spentOf(c) {
+  if (c.funding === "wallet") return Number(c.spent_cents) || 0;
+  return Math.min(c.budget_cents, Math.round((c.impressions * c.cpm_cents) / 1000));
+}
+
 function publicCampaign(c) {
   return {
     id_campaign: c.id_campaign,
@@ -111,7 +118,11 @@ function publicCampaign(c) {
     reach: c.reach,
     clicks_profile: c.clicks_profile,
     clicks_whatsapp: c.clicks_whatsapp,
-    spent_cents: Math.min(c.budget_cents, Math.round((c.impressions * c.cpm_cents) / 1000)),
+    spent_cents: spentOf(c),
+    funding: c.funding || "checkout",
+    state: c.status ? String(c.status).toUpperCase() : null,
+    paused_at: c.paused_at || null,
+    paused_reason: c.paused_reason || null,
     credited_back_cents: c.credited_back_cents,
     created_at: c.created_at,
     ended_at: c.ended_at,
@@ -122,6 +133,7 @@ function publicCampaign(c) {
 
 class AdsService {
   static TIERS = TIERS;
+  static OBJECTIVES = OBJECTIVES;
 
   static async config(user) {
     const s = await settings();
@@ -332,7 +344,9 @@ class AdsService {
         return null;
       }
       const delivered = Math.min(1, c.impressions / c.goal_impressions);
-      const leftover = Math.max(0, Math.round(c.budget_cents * (1 - delivered)));
+      // Campanha da carteira (mig 742) só debitou o que consumiu: o resto nunca
+      // saiu da carteira, então não vira crédito.
+      const leftover = c.funding === "wallet" ? 0 : Math.max(0, Math.round(c.budget_cents * (1 - delivered)));
       if (leftover > 0) {
         await client.query(
           `INSERT INTO public.tb_ads_credit (id_user, amount_cents, reason, id_campaign) VALUES ($1, $2, 'leftover', $3)
@@ -360,6 +374,12 @@ class AdsService {
     if (!UUID_RE.test(String(id_campaign || ""))) return { error: "Campanha inválida" };
     const c = (await pool.query(`SELECT * FROM public.tb_ads_campaign WHERE id_campaign = $1`, [id_campaign])).rows[0];
     if (!c || c.id_user !== user.id_user) return { error: "Campanha não encontrada", statusCode: 404 };
+    if (c.funding === "wallet") {
+      // Carteira em R$ (mig 742): retomar exige saldo; ativar sai do rascunho.
+      const r = await require("./AdsWalletService").act(user, id_campaign, action);
+      if (r.error) return r;
+      return AdsService.detail(user, id_campaign);
+    }
     if (action === "pause") {
       const r = await pool.query(`UPDATE public.tb_ads_campaign SET status = 'paused' WHERE id_campaign = $1 AND status = 'active' RETURNING id_campaign`, [id_campaign]);
       if (!r.rowCount) return { error: "Só dá para pausar campanha no ar", statusCode: 409 };
@@ -473,7 +493,7 @@ class AdsService {
     try {
       await client.query("BEGIN");
       const c = (
-        await client.query(`SELECT id_campaign, id_user, status, impressions, goal_impressions FROM public.tb_ads_campaign WHERE id_campaign = $1 FOR UPDATE`, [id])
+        await client.query(`SELECT id_campaign, id_user, status, impressions, goal_impressions, funding FROM public.tb_ads_campaign WHERE id_campaign = $1 FOR UPDATE`, [id])
       ).rows[0];
       if (!c || c.id_user === user.id_user) {
         await client.query("ROLLBACK");
@@ -510,6 +530,9 @@ class AdsService {
            ON CONFLICT (id_campaign, day) DO UPDATE SET impressions = tb_ads_daily.impressions + 1`,
           [id]
         );
+        // Carteira em R$ (mig 742): a impressão debita a carteira na mesma
+        // transação (FOR UPDATE); sem saldo a campanha pausa sozinha.
+        if (c.funding === "wallet") await require("./AdsWalletService").chargeImpressions(client, id);
         await client.query("COMMIT");
         if (c.impressions + 1 >= c.goal_impressions) AdsService.end(id, "completed", "goal").catch(() => {});
         return { ok: true, counted: true };
@@ -547,7 +570,7 @@ class AdsService {
       `SELECT c.*, rg.name AS region_name FROM public.tb_ads_campaign c
          LEFT JOIN public.tb_region rg ON rg.id_region = c.region_id
         WHERE c.id_user = $1 AND c.status <> 'expired'
-        ORDER BY (c.status IN ('active', 'paused')) DESC, c.created_at DESC LIMIT 100`,
+        ORDER BY (c.status IN ('active', 'paused', 'draft')) DESC, c.created_at DESC LIMIT 100`,
       [user.id_user]
     );
     const ids = [...new Set(r.rows.map((x) => x.id_portfolio_item))];
@@ -567,7 +590,7 @@ class AdsService {
         impressions: a.impressions + c.impressions,
         reach: a.reach + c.reach,
         clicks: a.clicks + c.clicks_profile + c.clicks_whatsapp,
-        spent_cents: a.spent_cents + Math.min(c.budget_cents, Math.round((c.impressions * c.cpm_cents) / 1000)),
+        spent_cents: a.spent_cents + spentOf(c),
         live: a.live + (c.status === "active" ? 1 : 0),
       }),
       { impressions: 0, reach: 0, clicks: 0, spent_cents: 0, live: 0 }

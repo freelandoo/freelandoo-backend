@@ -209,14 +209,19 @@ async function findPaymentByExternalReference(externalReference) {
  * Estorno TOTAL. O Mercado Pago aceita parcial por `amount`; a casa não usa
  * parcial — corpo vazio devolve o valor inteiro.
  */
-function refundPayment(id) {
+function refundPayment(id, { amountCents, idempotencyKey } = {}) {
+  // Sem valor = estorno TOTAL (o que todos os fluxos usavam). Com valor =
+  // estorno PARCIAL (a devolução do saldo não gasto da carteira de anúncios):
+  // cada parcial precisa da própria chave, senão a segunda devolução da mesma
+  // cobrança seria tratada como repetição da primeira.
+  const partial = Number.isSafeInteger(amountCents) && amountCents > 0;
   return call(
     "POST",
     `/v1/payments/${encodeURIComponent(id)}/refunds`,
-    {},
+    partial ? { amount: centsToReais(amountCents) } : {},
     // O estorno também é retry-able: sem chave, um timeout seguido de retry
     // devolveria o dinheiro duas vezes.
-    { idempotencyKey: `refund:${id}` }
+    { idempotencyKey: idempotencyKey || `refund:${id}${partial ? `:${amountCents}` : ""}` }
   );
 }
 

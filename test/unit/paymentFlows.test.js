@@ -63,6 +63,9 @@ const INVENTARIO_STRIPE = [
   // `BankAccessService.confirmStripeSession`, montado nos TRÊS pontos; a
   // renovação mensal entra por handleInvoicePaid.
   "bank_access",
+  // Carteira de anúncios em R$ (mig 742). Confirmador:
+  // `AdsWalletService.confirmTopupSession` (entrega) e `expireTopupBySession`.
+  "ads_wallet_topup",
 ];
 
 test("todo metadata.type do Stripe está declarado", () => {

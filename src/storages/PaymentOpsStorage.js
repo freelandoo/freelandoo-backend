@@ -40,6 +40,8 @@ const SOURCES = [
   { flow: "bau_doacao",     table: "public.tb_feed_bau_donation",     session_col: "session_id",                 pending: "status = 'pending_payment'" },
   // Freelandoo Ads — impulsionar post (mig 461).
   { flow: "ads_impulso",    table: "public.tb_ads_campaign",          session_col: "session_id",                 pending: "status = 'pending_payment'" },
+  // Carteira de anúncios em R$ — recarga por Pix (mig 742).
+  { flow: "ads_wallet_topup", table: "public.tb_ads_wallet_topup",    session_col: "session_id",                 pending: "status = 'PENDING'" },
 ];
 
 class PaymentOpsStorage {

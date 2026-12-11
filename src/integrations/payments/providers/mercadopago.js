@@ -153,6 +153,22 @@ function buildItems(req) {
  * gateway sem linha nenhuma aqui.
  */
 /**
+ * `pixOnly`: a preferência só oferece Pix (`bank_transfer`). Usado na recarga
+ * da carteira de anúncios (master D11: recarga por Pix). Cartão, boleto e
+ * saldo de conta ficam de fora.
+ */
+const NON_PIX_PAYMENT_TYPES = ["credit_card", "debit_card", "ticket", "atm", "prepaid_card"];
+function pixOnly(req) {
+  if (!req.pixOnly) return {};
+  return {
+    payment_methods: {
+      excluded_payment_types: NON_PIX_PAYMENT_TYPES.map((id) => ({ id })),
+      installments: 1,
+    },
+  };
+}
+
+/**
  * Cobrança com cupom Gold VENCE antes da reserva do cupom (3 h, GoldCouponService).
  * Sem prazo, um Pix/boleto pago depois de a reserva cair usava o mesmo cupom
  * numa segunda compra aberta nesse meio-tempo: dois descontos, um cupom.
@@ -235,6 +251,7 @@ async function createCheckout(req, { intentId, customerId } = {}) {
       },
       ...(canAutoReturn(successUrl) ? { auto_return: "approved" } : {}),
       ...couponExpiry(req),
+      ...pixOnly(req),
       ...(req.customerEmail ? { payer: { email: String(req.customerEmail).trim() } } : {}),
       ...(notificationUrl() ? { notification_url: notificationUrl() } : {}),
     },
@@ -257,11 +274,12 @@ async function createCheckout(req, { intentId, customerId } = {}) {
   };
 }
 
-function refund({ provider_ref, payment_intent_id }) {
+function refund({ provider_ref, payment_intent_id, amount_cents, idempotency_key }) {
   // No Mercado Pago o estorno é sobre o PAYMENT. `payment_intent_id` é o nome
   // que o contrato herdou do Stripe e carrega exatamente esse id.
+  // `amount_cents` (opcional) = estorno parcial; sem ele, total como sempre.
   const id = payment_intent_id || provider_ref;
-  return mp.refundPayment(id);
+  return mp.refundPayment(id, { amountCents: amount_cents, idempotencyKey: idempotency_key });
 }
 
 /**
@@ -401,6 +419,7 @@ module.exports = {
   canAutoReturn,
   notificationUrl,
   buildItems,
+  pixOnly,
   createCheckout,
   refund,
   cancelSubscription,

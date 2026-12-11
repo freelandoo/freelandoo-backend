@@ -235,7 +235,7 @@ async function resolveProviderByRef(ref) {
  * estorno para o gateway errado, que responderia "não encontrado", e o dinheiro
  * ficaria com a gente.
  */
-async function refund({ intent_id, provider_ref, payment_intent_id, provider }) {
+async function refund({ intent_id, provider_ref, payment_intent_id, provider, amount_cents, idempotency_key }) {
   let resolvedProvider = provider;
   let ref = provider_ref;
 
@@ -258,6 +258,8 @@ async function refund({ intent_id, provider_ref, payment_intent_id, provider }) 
   return impl.refund({
     provider_ref: ref || payment_intent_id,
     payment_intent_id,
+    // Opcionais: estorno parcial (carteira de anúncios). Ausentes = total.
+    ...(amount_cents != null ? { amount_cents, idempotency_key } : {}),
   });
 }
 
