@@ -131,6 +131,10 @@ const server = app.listen(PORT, () => {
   // avisa quando uma contestação chega ao D-1 sem decisão. Sem esta varredura o dinheiro do vendedor fica travado.
   require("./src/services/payments/EscrowGuard").startSweeper();
 
+  // Habitualidade do vendedor pessoa física (Projeto B, B9): de hora em hora grava quem passou do limite do
+  // mês e, se o aviso estiver ligado no painel fiscal, avisa o vendedor uma vez.
+  require("./src/services/finance/HabitualityService").startSweeper();
+
   // Catálogo de alimentos (TACO curada): seed idempotente fill-if-absent.
   // Falha não derruba o boot (fitness fica sem catálogo até o próximo deploy).
   const { seedTacoFoods } = require("./scripts/seed-taco");

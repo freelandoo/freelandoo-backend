@@ -4,6 +4,8 @@ const pool = require("../databases");
 const S = require("../services/tax/FiscalAdminService");
 const Nfse = require("../services/finance/NfseQueueService");
 const Monthly = require("../services/finance/FiscalMonthReportService");
+const Habituality = require("../services/finance/HabitualityService");
+const NotificationService = require("../services/NotificationService");
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function companyOf(req) {
@@ -13,7 +15,8 @@ function companyOf(req) {
 }
 
 function fail(res, err) {
-  if (err instanceof S.FiscalAdminError || err instanceof Nfse.NfseQueueError || err instanceof Monthly.FiscalReportError) {
+  if (err instanceof S.FiscalAdminError || err instanceof Nfse.NfseQueueError || err instanceof Monthly.FiscalReportError ||
+      err instanceof Habituality.HabitualityError) {
     return res.status(err.status).json({ error: err.code, message: err.message, ...err.extra });
   }
   throw err;
@@ -124,6 +127,44 @@ FiscalAdminController.monthExport = async function monthExport(req, res) {
     res.setHeader("Content-Disposition", `attachment; filename="${out.filename}"`);
     res.setHeader("Cache-Control", "no-store");
     return res.send(out.body);
+  } catch (err) {
+    return fail(res, err);
+  }
+};
+
+// ── Habitualidade do vendedor PF (B9) ───────────────────────────────────────
+
+const monthOf = (req) => (req.query.month ? String(req.query.month) : Habituality.currentMonth());
+const screenAlerts = (rep) => ({
+  ...rep,
+  flagged: rep.flagged.map(({ sellerDoc, ...f }) => ({ ...f, sellerDocMasked: Habituality.maskCpf(sellerDoc) })),
+});
+
+FiscalAdminController.habitualityMonth = async function habitualityMonth(req, res) {
+  try {
+    const rep = await Habituality.monthAlerts(pool, monthOf(req));
+    return res.json(screenAlerts(rep));
+  } catch (err) {
+    return fail(res, err);
+  }
+};
+
+FiscalAdminController.habitualityConfig = async function habitualityConfig(req, res) {
+  try {
+    const settings = await Habituality.updateSettings(pool, req.body || {}, { userId: req.user?.id_user || null });
+    return res.json({ settings });
+  } catch (err) {
+    return fail(res, err);
+  }
+};
+
+// Varre o mês agora (a mesma varredura de hora em hora). Avisa o vendedor só com o aviso ligado.
+FiscalAdminController.habitualityScan = async function habitualityScan(req, res) {
+  try {
+    const out = await Habituality.scan(pool, monthOf(req), {
+      notify: (x) => NotificationService.notifyFiscalHabituality(x),
+    });
+    return res.json(out);
   } catch (err) {
     return fail(res, err);
   }

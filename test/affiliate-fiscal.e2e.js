@@ -77,6 +77,7 @@ const CPF = "11144477735";
     await rawQuery(MIG744);
     await rawQuery(MIG744);
     console.log("  (mig 744 aplicada 2x dentro da transação)");
+    await require("./helpers/finHabituality").habitualityTables(rawQuery); // B9: o fechamento lê a habitualidade
     const { rows: fl } = await rawQuery("SELECT is_enabled FROM tb_feature_flag WHERE flag_key = 'afiliados_regra_fiscal'");
     check("chave nasce DESLIGADA", fl[0] && fl[0].is_enabled === false, fl);
 

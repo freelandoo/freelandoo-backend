@@ -1100,4 +1100,22 @@ class NotificationService {
   }
 }
 
+/**
+ * Alerta de habitualidade (Projeto B, B9 — master §11): o vendedor pessoa física passou do
+ * limite de vendas ou de valor no mês e pode precisar formalizar (MEI). Uma vez por mês
+ * (HabitualityService grava notified_at antes de chamar).
+ */
+NotificationService.notifyFiscalHabituality = async function notifyFiscalHabituality({ recipient_user_id, id_alert, month }) {
+  if (!recipient_user_id || !id_alert) return null;
+  return safeNotify({
+    id_recipient_user: recipient_user_id,
+    id_recipient_profile: null,
+    type: "fiscal_habituality_alert",
+    id_actor_user: null,
+    entity_type: "fiscal_habituality",
+    entity_id: null,
+    payload: { id_alert: Number(id_alert), month: typeof month === "string" ? month.slice(0, 7) : null },
+  });
+};
+
 module.exports = NotificationService;

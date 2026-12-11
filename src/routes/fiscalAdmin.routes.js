@@ -20,5 +20,9 @@ router.post("/nfse/:ym/exportadas", ...admin, asyncHandler(C.nfseMarkExported));
 // Painel mensal (B7): JSON e o ZIP para o contador.
 router.get("/mensal", ...admin, asyncHandler(C.monthReport));
 router.get("/mensal/export", ...admin, asyncHandler(C.monthExport));
+// Habitualidade do vendedor PF (B9, master §11): limites, lista do mês e varredura na hora.
+router.get("/habitualidade", ...admin, asyncHandler(C.habitualityMonth));
+router.put("/habitualidade", ...admin, asyncHandler(C.habitualityConfig));
+router.post("/habitualidade/varrer", ...admin, asyncHandler(C.habitualityScan));
 
 module.exports = router;

@@ -16,6 +16,7 @@
 const { FATOR_R_THRESHOLD, SIMPLES_CEILING } = require("../../utils/accountingTax");
 const { previous12Months } = require("../tax/TaxEngine");
 const Nfse = require("./NfseQueueService");
+const Habituality = require("./HabitualityService");
 const { buildZip, buildXlsx } = require("../../utils/xlsx");
 
 const TZ = "America/Sao_Paulo";
@@ -140,7 +141,9 @@ async function revenueByStream(db, p) {
             COALESCE(SUM(l.platform_gross_revenue_cents) FILTER (WHERE l.entry_kind = 'SALE'), 0)::bigint AS sale_base,
             COALESCE(SUM(l.platform_gross_revenue_cents) FILTER (WHERE l.entry_kind <> 'SALE'), 0)::bigint AS returns_base,
             COALESCE(SUM(l.platform_gross_revenue_cents), 0)::bigint AS net_base,
-            COALESCE(SUM(l.tax_provision_cents), 0)::bigint AS tax
+            COALESCE(SUM(l.tax_provision_cents), 0)::bigint AS tax,
+            COALESCE(SUM(l.cbs_amount_cents), 0)::bigint AS cbs,
+            COALESCE(SUM(l.ibs_amount_cents), 0)::bigint AS ibs
        FROM public.tb_fin_ledger l
        LEFT JOIN public.tb_tax_stream s ON s.revenue_stream = l.revenue_stream
       WHERE l.occurred_at >= $1 AND l.occurred_at < $2
@@ -163,7 +166,41 @@ async function revenueByStream(db, p) {
     returnsBaseCents: n(r.returns_base),
     netBaseCents: n(r.net_base),
     taxProvisionCents: n(r.tax),
+    cbsCents: n(r.cbs),
+    ibsCents: n(r.ibs),
   }));
+}
+
+/**
+ * Reforma 2027 (D18): CBS e IBS. Enquanto o perfil do mês for Simples Nacional, a empresa
+ * recolhe pelo DAS e as colunas do livro ficam zeradas; o relatório mostra o total (0) e o
+ * regime. Linha com CBS/IBS ≠ 0 dentro do Simples vira aviso (alguém destacou sem decisão).
+ */
+async function reformOfMonth(db, p, totals) {
+  const { rows } = await db.query(
+    `SELECT regime FROM public.tb_tax_profile
+      WHERE valid_from <= ($1::timestamptz AT TIME ZONE '${TZ}')::date
+        AND (valid_to IS NULL OR valid_to >= ($1::timestamptz AT TIME ZONE '${TZ}')::date)
+      ORDER BY valid_from DESC LIMIT 1`,
+    [p.from]
+  );
+  const regime = rows[0] ? rows[0].regime : null;
+  const inDas = regime === "SIMPLES_NACIONAL";
+  const { rows: nz } = await db.query(
+    `SELECT COUNT(*)::int AS n FROM public.tb_fin_ledger
+      WHERE occurred_at >= $1 AND occurred_at < $2
+        AND (cbs_amount_cents <> 0 OR ibs_amount_cents <> 0 OR cbs_rate <> 0 OR ibs_rate <> 0)`,
+    [p.from, p.to]
+  );
+  const nonZeroLines = nz[0].n;
+  return {
+    regime,
+    inDas,
+    cbsCents: totals.cbsCents,
+    ibsCents: totals.ibsCents,
+    nonZeroLines,
+    warning: inDas && nonZeroLines > 0 ? "cbs_ibs_in_das" : null,
+  };
 }
 
 /** Soma por uma chave (anexo aplicado ou item LC 116). */
@@ -382,7 +419,7 @@ async function dasOfMonth(db, p, companyId, provisionCents) {
  * @param {string} month AAAA-MM
  * @param {{ companyId?:string|null }} [opts]
  */
-async function monthReport(db, month, { companyId = null } = {}) {
+async function monthReport(db, month, { companyId = null, includeDocs = false } = {}) {
   const p = Nfse.parseMonth(month);
   const streams = await revenueByStream(db, p);
   const totals = streams.reduce(
@@ -392,17 +429,21 @@ async function monthReport(db, month, { companyId = null } = {}) {
       returnsBaseCents: a.returnsBaseCents + s.returnsBaseCents,
       netBaseCents: a.netBaseCents + s.netBaseCents,
       taxProvisionCents: a.taxProvisionCents + s.taxProvisionCents,
+      cbsCents: a.cbsCents + s.cbsCents,
+      ibsCents: a.ibsCents + s.ibsCents,
       sales: a.sales + s.sales,
     }),
-    { saleGrossCents: 0, saleBaseCents: 0, returnsBaseCents: 0, netBaseCents: 0, taxProvisionCents: 0, sales: 0 }
+    { saleGrossCents: 0, saleBaseCents: 0, returnsBaseCents: 0, netBaseCents: 0, taxProvisionCents: 0, cbsCents: 0, ibsCents: 0, sales: 0 }
   );
-  const [thirdParty, fees, returns, simples, nfse, affiliates] = await Promise.all([
+  const [thirdParty, fees, returns, simples, nfse, affiliates, reform, habituality] = await Promise.all([
     thirdParties(db, p),
     gatewayFees(db, p),
     returnsOfMonth(db, p),
     simplesIndicators(db, p.ym),
     Nfse.listMonth(db, month),
     affiliateCommissions(db, p),
+    reformOfMonth(db, p, totals),
+    Habituality.monthAlerts(db, p.label),
   ]);
   const das = await dasOfMonth(db, p, companyId, totals.taxProvisionCents);
   return {
@@ -425,6 +466,22 @@ async function monthReport(db, month, { companyId = null } = {}) {
       total: nfse.items.length,
     },
     affiliates,
+    reform,
+    habituality: {
+      settings: habituality.settings,
+      personSellers: habituality.personSellers,
+      near: habituality.near,
+      flagged: habituality.flagged.map((f) => ({
+        sellerDocMasked: Habituality.maskCpf(f.sellerDoc),
+        ...(includeDocs ? { sellerDoc: f.sellerDoc } : {}), // CPF inteiro só no ZIP do contador
+        sellerUserId: f.sellerUserId,
+        sellerName: f.sellerName,
+        sales: f.sales,
+        grossCents: f.grossCents,
+        reasons: f.reasons,
+        notifiedAt: f.notifiedAt,
+      })),
+    },
   };
 }
 
@@ -450,6 +507,10 @@ const LEDGER_COLUMNS = [
   ["base", "Receita da plataforma (R$)", true],
   ["rate", "Alíquota (%)", true],
   ["tax", "Imposto reservado (R$)", true],
+  ["cbsRate", "CBS (%)", true],
+  ["cbs", "CBS (R$)", true],
+  ["ibsRate", "IBS (%)", true],
+  ["ibs", "IBS (R$)", true],
   ["fee", "Tarifa do gateway (R$)", true],
   ["feePayer", "Tarifa paga por"],
   ["takerName", "Tomador"],
@@ -483,6 +544,10 @@ async function ledgerLines(db, p) {
     base: reais(r.platform_gross_revenue_cents),
     rate: pct(Number(r.tax_rate_applied)),
     tax: reais(r.tax_provision_cents),
+    cbsRate: pct(Number(r.cbs_rate)),
+    cbs: reais(r.cbs_amount_cents),
+    ibsRate: pct(Number(r.ibs_rate)),
+    ibs: reais(r.ibs_amount_cents),
     fee: reais(r.gateway_fee_cents),
     feePayer: r.gateway_fee_payer || "",
     takerName: r.taker_name || "",
@@ -529,6 +594,14 @@ function summaryRows(rep) {
   } else {
     add("Imposto", "DAS pago (R$)", "", "escolha a empresa no painel de contabilidade");
   }
+  const F = rep.reform;
+  if (F) {
+    const why = F.inDas ? "zerado: a empresa recolhe pelo DAS (Simples Nacional)" : `regime ${F.regime || "?"}: destacar conforme o contador`;
+    add("Reforma 2027 (CBS/IBS)", "Regime do mês", F.regime || "sem perfil", F.inDas ? "Simples Nacional (DAS)" : "");
+    add("Reforma 2027 (CBS/IBS)", "CBS (R$)", reais(F.cbsCents), why);
+    add("Reforma 2027 (CBS/IBS)", "IBS (R$)", reais(F.ibsCents), why);
+    if (F.warning) add("Reforma 2027 (CBS/IBS)", "Linhas com CBS/IBS no DAS", F.nonZeroLines, "conferir: no Simples estas colunas ficam zeradas");
+  }
   add("Terceiros", "Total pelo split (Asaas e MP Split, R$)", reais(rep.thirdParty.splitTotalCents), "não é receita da plataforma");
   for (const r of rep.thirdParty.byRail) add("Terceiros", r.label, reais(r.totalCents));
   add("Tarifas", "Total apurado (R$)", reais(rep.fees.totalCents), `${rep.fees.measured} apuradas, ${rep.fees.unmeasured} não apuradas`);
@@ -552,11 +625,22 @@ function summaryRows(rep) {
       A.pixLegacyBatches ? `${A.pixLegacyBatches} lote(s) — conferir com o contador (pessoa física pede RPA)` : "");
     add("Afiliados (despesa)", "Comissão paga em Gold (não é dinheiro)", A.goldAmount, `${A.goldBatches} lote(s), equivale a ${reais(A.goldCommissionCents)}`);
   }
+  const H = rep.habituality;
+  if (H) {
+    const lim = `limites: ${H.settings.maxSalesMonth} vendas ou ${reais(H.settings.maxAmountCents)} no mês${H.settings.needsAccountant ? " (provisórios: confirmar com o contador)" : ""}`;
+    add("Habitualidade (vendedor PF)", "Vendedores pessoa física no mês", H.personSellers, lim);
+    add("Habitualidade (vendedor PF)", "Acima do limite", H.flagged.length, H.settings.notifySeller ? "aviso ao vendedor ligado" : "aviso ao vendedor desligado");
+    add("Habitualidade (vendedor PF)", "Perto do limite (80%)", H.near);
+    for (const f of H.flagged) {
+      add("Habitualidade (vendedor PF)", `${f.sellerDoc || f.sellerDocMasked}${f.sellerName ? " · " + f.sellerName : ""}`,
+        reais(f.grossCents), `${f.sales} venda(s); passou de ${f.reasons.map((r) => (r === "sales" ? "vendas" : "valor")).join(" e ")}`);
+    }
+  }
   return out;
 }
 
 async function exportZip(db, month, opts = {}) {
-  const rep = await monthReport(db, month, opts);
+  const rep = await monthReport(db, month, { ...opts, includeDocs: true });
   const p = Nfse.parseMonth(month);
   const lines = await ledgerLines(db, p);
   const ledgerRows = [LEDGER_COLUMNS.map((c) => c[1]), ...lines.map((l) => LEDGER_COLUMNS.map(([k]) => l[k]))];
@@ -571,8 +655,10 @@ async function exportZip(db, month, opts = {}) {
     `Fechamento fiscal ${m} — Freelandoo`,
     "",
     `resumo-${m}.csv/.xlsx  receita por categoria, anexo e item LC 116; imposto reservado × DAS pago;`,
-    "                       terceiros pelo split; tarifas; devoluções; RBT12, Fator R e teto do Simples; fila de NFS-e.",
-    `livro-${m}.csv/.xlsx   todas as linhas do livro fiscal do mês (estorno = linha negativa que aponta a venda).`,
+    "                       terceiros pelo split; tarifas; devoluções; RBT12, Fator R e teto do Simples; fila de NFS-e;",
+    "                       Reforma 2027 (CBS/IBS, zerados enquanto a empresa recolhe pelo DAS); habitualidade de vendedor PF.",
+    `livro-${m}.csv/.xlsx   todas as linhas do livro fiscal do mês (estorno = linha negativa que aponta a venda),`,
+    "                       com as colunas CBS e IBS (alíquota e valor).",
     `nfse-${m}.csv/.xlsx    notas a emitir (mesmo arquivo da aba Notas).`,
     "",
     "Valores em reais. CSV com ponto e vírgula e vírgula decimal. Horário de Brasília.",

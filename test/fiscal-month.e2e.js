@@ -84,6 +84,7 @@ function check(label, cond, extra) {
       await rawQuery(MIG743);
       console.log("  (mig 743 aplicada dentro da transação)");
     }
+    await require("./helpers/finHabituality").habitualityTables(rawQuery); // B9: o fechamento lê a habitualidade
 
     // Desvio do pool do app para a transação.
     pool.query = guarded;
