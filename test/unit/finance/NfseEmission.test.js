@@ -10,7 +10,7 @@ const Sign = require("../../../src/services/finance/nfse/xmlSign");
 const { SefinClient, SefinError, gzipB64, unGzipB64, parseNfseXml, envName, baseUrlFor } = require("../../../src/services/finance/nfse/SefinClient");
 const { makeTestCert } = require("../../helpers/nfseTestCert");
 
-const ISSUER = { cnpj: "12345678000195", im: "123", municipio_ibge: "3550308", op_simp_nac: "3", reg_ap_trib_sn: "1", reg_esp_trib: "0" };
+const ISSUER = { cnpj: "12345678000195", im: "123", municipio_ibge: "3550308", op_simp_nac: "3", reg_ap_trib_sn: "1", reg_esp_trib: "0", tot_trib_sn_pct: 15.5 };
 const BASE = {
   env: "homologacao",
   issuer: ISSUER,
@@ -63,7 +63,7 @@ test("DPS: campos na ordem do XSD, valores formatados, escape e homologação", 
   assert.match(xml, /<CPF>52998224725<\/CPF><xNome>Fulana &amp; &lt;Cia&gt;<\/xNome>/);
   assert.match(xml, /<vServ>19.90<\/vServ>/);
   assert.match(xml, /<regTrib><opSimpNac>3<\/opSimpNac><regApTribSN>1<\/regApTribSN><regEspTrib>0<\/regEspTrib><\/regTrib>/);
-  assert.match(xml, /<totTrib><indTotTrib>0<\/indTotTrib><\/totTrib>/);
+  assert.match(xml, /<totTrib><pTotTribSN>15.50<\/pTotTribSN><\/totTrib>/);
   assert.ok(!/<pAliq>/.test(xml), "sem pAliq quando a alíquota não está configurada");
   assert.ok(!/<prest>.*<xNome>/.test(xml.split("<toma>")[0]), "prestador emitente não repete o nome");
 });
@@ -176,4 +176,18 @@ test("ambiente e URL por variável; produção só quando pedida", () => {
   assert.strictEqual(baseUrlFor("producao", {}), "https://sefin.nfse.gov.br/SefinNacional");
   assert.strictEqual(baseUrlFor("producao", { NFSE_API_BASE_URL: "https://x/y/" }), "https://x/y");
   assert.throws(() => new SefinClient({}), /certificado/);
+});
+
+test("DPS 1.02: ME/EPP sem pTotTribSN é recusada aqui (a Sefin dá E0712 para indTotTrib); não optante usa indTotTrib", () => {
+  assert.throws(() => Dps.buildDps({ ...BASE, issuer: { ...ISSUER, tot_trib_sn_pct: null } }), (e) => e.code === "missing_tot_trib_sn");
+  const { xml } = Dps.buildDps({ ...BASE, issuer: { ...ISSUER, op_simp_nac: "1", tot_trib_sn_pct: null } });
+  assert.match(xml, /<totTrib><indTotTrib>0<\/indTotTrib><\/totTrib>/);
+});
+
+test("cancelamento aceita a chave alfanumérica do leiaute 1.02", () => {
+  const key = "35503082266276281000118000000000000126120090036Y81";
+  const evt = Dps.buildCancelEvent({ env: "homologacao", cnpj: "66276281000118", accessKey: key, reasonCode: "1", reasonText: "Nota de teste em homologacao.", now: new Date("2026-12-11T15:00:00Z") });
+  assert.strictEqual(evt.id, `PRE${key}101101`);
+  assert.match(evt.xml, new RegExp(`<chNFSe>${key}</chNFSe>`));
+  assert.throws(() => Dps.buildCancelEvent({ env: "homologacao", cnpj: "66276281000118", accessKey: key.slice(1), reasonText: "Nota de teste em homologacao." }));
 });

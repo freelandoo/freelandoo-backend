@@ -74,7 +74,7 @@ function tagValue(xml, tag) {
 /** Lê o essencial do XML da NFS-e devolvida: número, chave, data de processamento. */
 function parseNfseXml(xml) {
   if (!xml) return {};
-  const idAttr = /<(?:[A-Za-z0-9]+:)?infNFSe[^>]*\sId="NFS([0-9]{50})"/.exec(xml);
+  const idAttr = /<(?:[A-Za-z0-9]+:)?infNFSe[^>]*\sId="NFS([0-9A-Za-z]{50})"/.exec(xml);
   return {
     number: tagValue(xml, "nNFSe"),
     accessKey: idAttr ? idAttr[1] : null,

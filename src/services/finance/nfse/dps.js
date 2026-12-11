@@ -155,7 +155,12 @@ function buildDps(p) {
 
   const tribMun = el("tribISSQN", "1") + el("tpRetISSQN", "1") +
     (issuer.iss_aliquota_pct != null && issuer.iss_aliquota_pct !== "" ? el("pAliq", pct(issuer.iss_aliquota_pct)) : "");
-  const totTrib = issuer.tot_trib_sn_pct != null && issuer.tot_trib_sn_pct !== "" && opSimpNac !== "1"
+  const hasTotTribSN = issuer.tot_trib_sn_pct != null && issuer.tot_trib_sn_pct !== "";
+  // ME/EPP não pode mandar indTotTrib (Sefin E0712): precisa do % do Simples na nota (pTotTribSN).
+  if (opSimpNac === "3" && !hasTotTribSN) {
+    throw new DpsError("missing_tot_trib_sn", "ME/EPP precisa da alíquota do Simples na nota (pTotTribSN)");
+  }
+  const totTrib = hasTotTribSN && opSimpNac !== "1"
     ? el("pTotTribSN", pct(issuer.tot_trib_sn_pct))
     : el("indTotTrib", "0");
   const valores = group("vServPrest", el("vServ", money(p.valueCents))) +
@@ -192,8 +197,9 @@ const CANCEL_REASONS = new Set(["1", "2", "9"]);
  * Pedido de registro de evento de cancelamento (e101101). Id = "PRE" + chave (50) + tipo do evento (6).
  */
 function buildCancelEvent({ env, cnpj, accessKey, reasonCode = "9", reasonText, now }) {
-  const key = digits(accessKey);
-  if (!/^[0-9]{50}$/.test(key)) throw new DpsError("invalid_access_key", "chave de acesso da NFS-e inválida");
+  // Leiaute 1.02: a chave pode ter letra (ex.: "...0036Y81"), não só dígitos.
+  const key = String(accessKey || "").trim();
+  if (!/^[0-9A-Za-z]{50}$/.test(key)) throw new DpsError("invalid_access_key", "chave de acesso da NFS-e inválida");
   if (digits(cnpj).length !== 14) throw new DpsError("invalid_issuer_cnpj", "CNPJ do prestador inválido");
   const code = String(reasonCode);
   if (!CANCEL_REASONS.has(code)) throw new DpsError("invalid_reason", "motivo de cancelamento inválido");

@@ -190,6 +190,9 @@ async function readiness(db, { env = process.env } = {}) {
   if (digits(issuer.cnpj).length !== 14) blocking.push({ code: "issuer_cnpj", label: "CNPJ do prestador" });
   if (!/^[0-9]{7}$/.test(digits(issuer.municipio_ibge))) blocking.push({ code: "issuer_municipio", label: "Município (código IBGE, 7 dígitos) — confirmar com o contador" });
   if (!issuer.im) warnings.push({ code: "issuer_im", label: "Inscrição municipal vazia (alguns municípios exigem)" });
+  if (String(issuer.op_simp_nac || "3") === "3" && (issuer.tot_trib_sn_pct == null || issuer.tot_trib_sn_pct === "")) {
+    blocking.push({ code: "issuer_tot_trib_sn", label: "ME/EPP: alíquota do Simples na nota (a Sefin recusa sem ela, E0712) — confirmar com o contador" });
+  }
   if (issuer.needs_accountant) warnings.push({ code: "issuer_provisional", label: "Dados do prestador ainda não confirmados pelo contador" });
   if (!cert.configured) blocking.push({ code: "cert_missing", label: "Certificado A1 (NFSE_CERT_PFX_BASE64 + NFSE_CERT_PASSWORD)" });
   else if (!cert.ok) blocking.push({ code: "cert_invalid", label: `Certificado: ${cert.error}` });
