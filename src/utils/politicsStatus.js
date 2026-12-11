@@ -113,6 +113,7 @@ function crossDerive(obs) {
   per("eco.pib", "pop", "eco.pib_pc");
   per("eco.pib", "eco.pessoal_ocupado", "eco.pib_trabalhador");
   per("eco.empregos", "pop", "eco.emprego_formal", 100);
+  per("sau.leitos_n", "pop", "sau.disponibilidade", 1000);
   out.push(...vitalRates(obs));
   return out;
 }

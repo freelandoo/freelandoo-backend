@@ -85,7 +85,7 @@ const SOURCES = Object.freeze({
     url: "https://datasus.saude.gov.br",
     frequency: "anual",
     status: "pending",
-    note: "Internações (SIH), atenção básica (e-Gestor) e leitos (CNES). Mortalidade infantil e homicídios já vêm do SIM/SINASC (datasus_sim).",
+    note: "Internações (SIH) e atenção básica (e-Gestor). Mortalidade infantil e homicídios vêm do SIM/SINASC (datasus_sim) e leitos do CNES (datasus_cnes).",
   },
   datasus_sim: {
     name: "DATASUS — SIM (óbitos) e SINASC (nascidos vivos)",
@@ -93,6 +93,13 @@ const SOURCES = Object.freeze({
     frequency: "anual (dado fechado sai cerca de 18 meses depois do ano)",
     status: "active",
     note: "Arquivos oficiais fechados por município de residência (ftp.datasus.gov.br, DOBR/DNBR). Ano preliminar fica de fora.",
+  },
+  datasus_cnes: {
+    name: "DATASUS — CNES (leitos)",
+    url: "https://cnes.datasus.gov.br",
+    frequency: "mensal",
+    status: "active",
+    note: "Leitos de internação existentes (SUS e não SUS) por município do estabelecimento, última competência importada.",
   },
   mds: {
     name: "Ministério do Desenvolvimento Social",
@@ -240,8 +247,12 @@ const INDICATORS = Object.freeze([
   I("sau.atencao_basica", "saude", "Cobertura da atenção básica", "pct", "datasus", {
     direction: "higher", rule: { green: 80, yellow: 60 },
   }),
-  I("sau.disponibilidade", "saude", "Disponibilidade de atendimento (leitos por mil hab.)", "index", "datasus", {
-    direction: "higher", rule: { green: 2.5, yellow: 1.5 },
+  I("sau.disponibilidade", "saude", "Disponibilidade de atendimento (leitos por mil hab.)", "index", "datasus_cnes", {
+    direction: "higher", rule: { green: 2.5, yellow: 1.5 }, derived: true,
+    method: "Leitos de internação existentes no CNES (cirúrgicos, clínicos, obstétricos, pediátricos e outras especialidades; sem UTI e hospital-dia), SUS e não SUS, ÷ população × 1.000. Conta onde o hospital está: cidade sem hospital tem 0 e usa o da cidade vizinha.",
+  }),
+  I("sau.leitos_n", "saude", "Leitos de internação", "count", "datasus_cnes", {
+    method: "CNES, leitos existentes por município do estabelecimento.",
   }),
   I("sau.internacoes_evitaveis", "saude", "Internações evitáveis (ICSAP)", "pct", "datasus", {
     direction: "lower", rule: { green: 20, yellow: 30 },

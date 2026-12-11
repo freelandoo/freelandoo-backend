@@ -392,3 +392,12 @@ test("INEP: abandono = fundamental, rede pública, localização total", () => {
   ];
   assert.deepEqual(INEP.parseAbandono(rows).map((o) => [o.cod, o.key, o.year, o.value]), [[3550308, "edu.evasao", 2024, 0.7]]);
 });
+
+test("CNES: leitos de internação (sem UTI e hospital-dia) e taxa por mil", () => {
+  const CNES = require("../../src/integrations/politics/cnes");
+  assert.deepEqual([...CNES.INTERNACAO].sort(), ["1", "2", "4", "5", "6"]);
+  const rows = CNES.toObservations(2026, "2610", new Map([["355030", 500]]), [3550308, 1100015]);
+  assert.deepEqual(rows.map((r) => r.value), [500, 0]);
+  const d = crossDerive([{ key: "pop", year: 2026, value: 200000 }, { key: "sau.leitos_n", year: 2026, value: 500 }]);
+  assert.equal(get(d, "sau.disponibilidade"), 2.5);
+});
