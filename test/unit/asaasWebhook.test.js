@@ -183,10 +183,17 @@ test("vencido chegando DEPOIS de pago não cancela pedido entregue", async () =>
 });
 
 test("pago depois de expirado: nada entregue, motivo próprio", async () => {
-  const h = harness({ intent: { ...INTENT, status: "expired" } });
+  const h = harness({ intent: { ...INTENT, status: "expired", payload: { type: "profile_product_order", order: "9" } } });
   const { lines } = await quiet(() => h.service.dispatch(ev("PAYMENT_RECEIVED")));
   assert.deepStrictEqual(lines.result, { ignored: true, reason: "paid_after_settled" });
   assert.ok(!h.log.some((l) => l[0] === "fulfill"));
+});
+
+test("venda de personagem paga depois de expirada: o fluxo decide (entrega ou estorna)", async () => {
+  const h = harness({ intent: { ...INTENT, status: "expired" } });
+  const { lines } = await quiet(() => h.service.dispatch(ev("PAYMENT_RECEIVED")));
+  assert.strictEqual(lines.result.late, true);
+  assert.ok(h.log.some((l) => l[0] === "fulfill"));
 });
 
 test("split nunca libera nada; CONFIRMED e eventos sem leitura são ignorados", async () => {

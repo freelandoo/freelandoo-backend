@@ -37,6 +37,7 @@ const ERRORS = {
   price: ["Preço fora da faixa (R$ 5,00 a R$ 2.000,00)", 400],
   listing: ["Anúncio não encontrado", 404],
   closed: ["Esse anúncio já foi vendido ou cancelado", 409],
+  reserved: ["Alguém está pagando este personagem agora; espere a reserva de 30 minutos acabar", 409],
 };
 const fail = (code) => {
   const [error, statusCode] = ERRORS[code] || ["Não foi possível", 400];
@@ -174,6 +175,7 @@ class MeuMundoCharSaleService {
       const l = (await c.query(`SELECT * FROM tb_mm_market_listing WHERE id_listing = $1 AND id_seller = $2 FOR UPDATE`, [rawId, idUser])).rows[0];
       if (!l || l.currency !== "brl") return fail("listing");
       if (l.status !== "open") return fail("closed");
+      if (l.reserved_until && new Date(l.reserved_until).getTime() > Date.now()) return fail("reserved");
       await c.query(
         `UPDATE tb_mm_market_listing SET price = $2, price_cents = $2, fee = $3, version = version + 1 WHERE id_listing = $1`,
         [rawId, cents, R.platformFee(cents)]
@@ -192,6 +194,7 @@ class MeuMundoCharSaleService {
       const l = (await c.query(`SELECT * FROM tb_mm_market_listing WHERE id_listing = $1 AND id_seller = $2 FOR UPDATE`, [rawId, idUser])).rows[0];
       if (!l || l.currency !== "brl") return fail("listing");
       if (l.status !== "open") return fail("closed");
+      if (l.reserved_until && new Date(l.reserved_until).getTime() > Date.now()) return fail("reserved");
       await c.query(`UPDATE tb_mm_market_listing SET status = 'canceled', closed_at = NOW(), version = version + 1 WHERE id_listing = $1`, [rawId]);
       await LS.insertEvents(c, l.id_character, [{ at: ctx.now, kind: "char_sale_canceled", data: { listing: rawId } }]);
       return { result: { op: "char_sale_cancel", listing: rawId, character: l.id_character } };

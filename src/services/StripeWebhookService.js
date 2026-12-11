@@ -943,6 +943,9 @@ async function fulfillCheckoutSession(session) {
   } else if (meta.type === "vaquinha_sponsorship") {
     const VaquinhaService = require("./VaquinhaService");
     result = await VaquinhaService.confirmSponsorshipSession(session);
+  } else if (meta.type === "mm_char_sale") {
+    const CharSaleCheckout = require("./MeuMundoCharSaleCheckoutService");
+    result = await CharSaleCheckout.confirmStripeSession(session);
   } else {
     // Subscription/ativação — devolve undefined (gera comissão por outro caminho).
     result = await handleCheckoutCompleted(pool, session);
@@ -1148,6 +1151,11 @@ async function expireCheckoutSession(session, reason) {
       case "atendimento_ia": {
         const ex = await AtendimentoIaService.expireBySession(session.id);
         if (ex) log.info("expire.atendimento_ia", { session_id: session.id, reason });
+        break;
+      }
+      case "mm_char_sale": {
+        const ex = await require("./MeuMundoCharSaleCheckoutService").expireSession(session);
+        if (ex && ex.ok) log.info("expire.mm_char_sale", { session_id: session.id, reason });
         break;
       }
       default: {

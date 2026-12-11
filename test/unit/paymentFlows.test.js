@@ -66,6 +66,9 @@ const INVENTARIO_STRIPE = [
   // Carteira de anúncios em R$ (mig 742). Confirmador:
   // `AdsWalletService.confirmTopupSession` (entrega) e `expireTopupBySession`.
   "ads_wallet_topup",
+  // Venda de personagens do Meu Mundo por R$ (Projeto A, A6). Confirmador:
+  // `MeuMundoCharSaleCheckoutService.confirmStripeSession` (entrega) e `expireSession`.
+  "mm_char_sale",
 ];
 
 test("todo metadata.type do Stripe está declarado", () => {

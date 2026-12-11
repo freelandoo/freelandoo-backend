@@ -251,9 +251,17 @@ function createAsaasWebhookService(overrides = {}) {
     if (kind === EVENT_KIND.CHECKOUT_PAID) {
       if (intent.status === "paid") return { ignored: true, reason: "already_settled" };
       if (!notYetPaid) {
+        // Venda de personagem (A6) paga depois de a cobrança vencer: o handler do fluxo decide — entrega se o
+        // anúncio ainda é deste pedido, senão ESTORNA na hora.
+        if (intent.status === "expired" && intent.payload && intent.payload.type === "mm_char_sale") {
+          const late = await confirmer().fulfillCheckoutSession(buildSessionLike(intent, payment));
+          await deps.intents.setStatus(deps.pool, intent.id_payment_intent, "paid");
+          if (!(late && late.error)) await stampEscrow(String(payment.id));
+          return { ok: true, kind, late: true };
+        }
         // ⚠️ Dinheiro na subconta do vendedor e pedido já expirado/cancelado:
-        // nada é entregue. O estorno automático entra com o primeiro fluxo (A6);
-        // até lá, erro alto para o admin devolver à mão.
+        // nada é entregue. O estorno automático do fluxo entra com cada fluxo
+        // (A6: venda de personagem, acima); até lá, erro alto para o admin devolver à mão.
         log.error("payment.after_settled", { intent_id: intent.id_payment_intent, intent_status: intent.status });
         return { ignored: true, reason: "paid_after_settled" };
       }

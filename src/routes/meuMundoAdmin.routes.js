@@ -162,6 +162,8 @@ router.get("/char-sale/mine", ...admin, asyncHandler(MeuMundoController.charSale
 router.post("/char-sale/list", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.charSaleList));
 router.post("/char-sale/:id/price", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.charSalePrice));
 router.post("/char-sale/:id/cancel", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.charSaleCancel));
+router.post("/char-sale/:id/buy", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.charSaleBuy));
+router.get("/char-sale/orders/:id", ...admin, asyncHandler(MeuMundoController.charSaleOrder));
 // gacha-v1: convites (o convidado registra o cupom na 1ª entrada; quem convidou escolhe o prêmio)
 router.post("/invite/claim", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.inviteClaim));
 router.get("/invite", ...admin, asyncHandler(MeuMundoController.inviteGet));
