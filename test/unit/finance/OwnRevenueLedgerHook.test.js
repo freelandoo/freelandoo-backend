@@ -29,21 +29,23 @@ function mpSession(over = {}) {
   };
 }
 
-test("lista fechada: os 15 fluxos de receita própria e nenhum intermediado", () => {
-  assert.equal(OWN_REVENUE_TYPES.length, 15);
+test("lista fechada: os 16 fluxos de receita própria e nenhum intermediado", () => {
+  assert.equal(OWN_REVENUE_TYPES.length, 16);
   for (const t of ["polen_purchase", "function_purchase", "premium", "verified_badge", "xp_boost", "manifestation",
     "atendimento_ia", "bank_access", "space_slot", "clan_slot", "community_slot", "condo_listing_slot",
-    "casa_hologram", "ads_impulso", "ads_wallet_topup"]) assert.ok(isOwnRevenue(t), t);
+    "casa_hologram", "casa_participant_order", "ads_impulso", "ads_wallet_topup"]) assert.ok(isOwnRevenue(t), t);
   for (const t of ["profile_product_order", "store_cart", "booking_deposit", "course_purchase", "community_delivery",
     "vaquinha_sponsorship", "feed_bau", "academy_fee", "mm_char_sale", undefined]) assert.equal(isOwnRevenue(t), false, t);
   assert.throws(() => { OWN_REVENUE_TYPES.push("x"); });
 });
 
-test("a lista bate com o seed das migs 740/742: todo fluxo próprio está no trilho mp, fora de INTERMEDIATION", () => {
+test("a lista bate com o seed das migs 740/742/713: todo fluxo próprio está no trilho mp, fora de INTERMEDIATION", () => {
   const dir = path.join(__dirname, "../../../src/databases/migrations");
-  const sql = ["740_payment_route_tax_ledger.sql", "742_ads_wallet.sql"].map((f) => fs.readFileSync(path.join(dir, f), "utf8")).join("\n");
+  // Ordem de aplicação (a 713 corrige a Casa Views): vale a ÚLTIMA linha semeada de cada fluxo.
+  const sql = ["740_payment_route_tax_ledger.sql", "742_ads_wallet.sql", "713_casa_views_own_sale.sql"].map((f) => fs.readFileSync(path.join(dir, f), "utf8")).join("\n");
   for (const t of OWN_REVENUE_TYPES) {
-    const m = sql.match(new RegExp(`\\('${t}',\\s*'([a-z_]+)',\\s*'([A-Z_]+)'`));
+    const all = [...sql.matchAll(new RegExp(`\\('${t}',\\s*'([a-z_]+)',\\s*'([A-Z_]+)'`, "g"))];
+    const m = all[all.length - 1];
     assert.ok(m, `rota de ${t} semeada`);
     assert.equal(m[1], "mp", t);
     assert.notEqual(m[2], "INTERMEDIATION", t);

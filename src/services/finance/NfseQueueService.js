@@ -14,6 +14,8 @@
 
 const SELLER_TAKER_STREAMS = new Set(["INTERMEDIATION", "DELIVERY_FEE", "CHARACTER_MARKETPLACE_FEE"]);
 const STATUSES = ["PENDING", "EXPORTED", "ISSUED", "CANCELED", "ERROR"];
+// Venda de mercadoria (mig 713) sai em NF-e, não em NFS-e: não entra nesta fila.
+const NO_NFSE_STREAMS = new Set(["GOODS_SALE"]);
 
 function digits(v) {
   if (v == null) return null;
@@ -41,6 +43,7 @@ async function resolveTaker(client, entry) {
 async function enqueueSale(client, entry) {
   if (!entry || entry.entry_kind !== "SALE") return null;
   if (!(Number(entry.platform_gross_revenue_cents) > 0)) return null;
+  if (NO_NFSE_STREAMS.has(entry.revenue_stream)) return null;
   const t = await resolveTaker(client, entry);
   const { rows } = await client.query(
     `INSERT INTO public.tb_fin_nfse_queue (id_ledger, taker_doc, taker_name, taker_doc_source, error)

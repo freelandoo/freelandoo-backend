@@ -36,6 +36,9 @@ const OWN_REVENUE_TYPES = Object.freeze([
   "community_slot",
   "condo_listing_slot",
   "casa_hologram",
+  // Conveniência da Casa Views (mig 713): a casa vende a mercadoria e fica com
+  // 100%; o participante só recebe o produto. Categoria GOODS_SALE (sem NFS-e).
+  "casa_participant_order",
   "ads_impulso",
   // Recarga da carteira de anúncios (mig 742): a receita é reconhecida NA
   // RECARGA (master D11). O consumo depois é só movimento da carteira.
