@@ -145,7 +145,7 @@ class CommunityDeliveryStorage {
    * cobrança nasce quando o ENTREGADOR aceita, e quem paga é quem PEDIU. Sem
    * guardar, o link existiria só na resposta do clique de outra pessoa.
    */
-  static async attachCharge(conn, id_delivery, { provider, session_id, provider_ref, checkout_url, processor_fee_cents, processor_fee_source, courier_cents, platform_fee_cents = 0 }) {
+  static async attachCharge(conn, id_delivery, { provider, session_id, provider_ref, checkout_url, processor_fee_cents, processor_fee_source, courier_cents, platform_fee_cents = 0, charge_rail = null }) {
     const r = await conn.query(
       `UPDATE public.tb_community_delivery_request
           SET payment_provider = $2,
@@ -157,6 +157,7 @@ class CommunityDeliveryStorage {
               processor_fee_source = $7,
               courier_cents = $8,
               platform_fee_cents = $9,
+              charge_rail = $10,
               updated_at = NOW()
         WHERE id_delivery = $1
         RETURNING *`,
@@ -170,6 +171,7 @@ class CommunityDeliveryStorage {
         processor_fee_source,
         courier_cents,
         Math.max(0, Math.round(Number(platform_fee_cents) || 0)),
+        charge_rail === "mp_split" ? "mp_split" : null,
       ]
     );
     return r.rows[0] || null;
@@ -297,6 +299,7 @@ class CommunityDeliveryStorage {
               processor_fee_source = 'none',
               courier_cents = 0,
               platform_fee_cents = 0,
+              charge_rail = NULL,
               expires_at = $3,
               cancel_reason = 'courier',
               updated_at = NOW()
@@ -429,8 +432,11 @@ class CommunityDeliveryStorage {
       `INSERT INTO public.tb_community_delivery_payout
          (id_delivery, id_community, id_courier, kind, charge_cents,
           processor_fee_cents, net_cents, platform_fee_cents,
-          status, available_at, approved_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'aprovado', NOW(), NOW())
+          status, available_at, approved_at, paid_out_at, paid_out_note)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,
+               CASE WHEN $9::boolean THEN 'pago' ELSE 'aprovado' END, NOW(), NOW(),
+               CASE WHEN $9::boolean THEN NOW() END,
+               CASE WHEN $9::boolean THEN 'Recebido direto na conta conectada (Split 1:1)' END)
        ON CONFLICT (id_delivery) DO NOTHING
        RETURNING *`,
       [
@@ -442,6 +448,7 @@ class CommunityDeliveryStorage {
         data.processor_fee_cents,
         data.net_cents,
         Math.max(0, Math.round(Number(data.platform_fee_cents) || 0)),
+        !!data.direct,
       ]
     );
     return r.rows[0] || null;
@@ -450,6 +457,21 @@ class CommunityDeliveryStorage {
   static async getPayoutByDelivery(conn, id_delivery) {
     const r = await conn.query(
       `SELECT * FROM public.tb_community_delivery_payout WHERE id_delivery = $1 LIMIT 1`,
+      [id_delivery]
+    );
+    return r.rows[0] || null;
+  }
+
+  /**
+   * Split 1:1: o repasse foi direto na conta de quem entrega; no estorno o gateway
+   * tira de lá. Vira 'revertido' (nunca 'devido': ninguém daqui deve nada).
+   */
+  static async revertDirectPayout(conn, id_delivery) {
+    const r = await conn.query(
+      `UPDATE public.tb_community_delivery_payout
+          SET status = 'revertido', reverted_at = NOW(), updated_at = NOW()
+        WHERE id_delivery = $1 AND status IN ('aguardando', 'aprovado', 'pago')
+        RETURNING *`,
       [id_delivery]
     );
     return r.rows[0] || null;

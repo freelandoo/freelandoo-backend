@@ -58,6 +58,12 @@ const {
 } = require("../utils/deliveryPricing");
 const { getListingSettings } = require("../utils/listingOrder");
 const { createLogger, runWithLogs } = require("../utils/logger");
+// Split 1:1 (B10, mig 746): carregados só quando o trilho é lido.
+const MpSplit = () => require("./payments/MpSplitService");
+const routeFor = (...a) => require("./payments/PaymentRouter").routeFor(...a);
+const LedgerService = () => require("./finance/LedgerService");
+const SPLIT_FLOW = "community_delivery";
+const splitSession = (paymentId) => `mpsplit:${paymentId}`;
 const realtime = require("../realtime/socket");
 
 const log = createLogger("CommunityDeliveryService");
@@ -199,7 +205,19 @@ class CommunityDeliveryService {
           byDelivery.get(k).push(pr);
         }
 
+        // Split 1:1 (B10): a tela pede a conta de recebimento conectada antes do aceite.
+        const splitOn = await this._splitOn();
+        const conn = splitOn
+          ? await MpSplit().getConnection(user.id_user).catch(() => null)
+          : null;
+
         return {
+          split: {
+            required: splitOn,
+            available: !!(conn && conn.available),
+            connected: !!(conn && conn.connected),
+            needs_reauth: !!(conn && conn.needsReauth),
+          },
           // As faixas de peso com o LÍQUIDO do piso, pela mesma regra dos tipos.
           bands: bands.map((b) => ({
             ...b,
@@ -349,6 +367,15 @@ class CommunityDeliveryService {
    * `user` é QUEM ENTREGA (quem aceitou ou quem fez a proposta escolhida).
    */
   static async _lockAndCharge(ctx, delivery, user, { price_cents = null, id_proposal = null } = {}) {
+    // ⚠️ SPLIT 1:1 (B10): a corrida paga é cobrada NO NOME de quem entrega, então
+    // sem conta de recebimento conectada não há em nome de quem cobrar. Confere
+    // ANTES de travar (senão o chamado ficaria preso no nome de quem não pode
+    // receber). Chamado já pago (add-on da vitrine) não cobra de novo: passa.
+    const split = delivery.payment_status !== "paid" && !delivery.id_listing_order && (await this._splitOn());
+    if (split) {
+      const needConn = await this._splitNeedsConnection(user.id_user, { other: !!id_proposal });
+      if (needConn) return needConn;
+    }
     const locked = await CommunityDeliveryStorage.accept(pool, delivery.id_delivery, user.id_user, {
       accepted_at: new Date(),
       price_cents: price_cents ?? null,
@@ -407,6 +434,10 @@ class CommunityDeliveryService {
         ""
       );
       const back = `${frontend}/comunidades/${ctx.community.id_profile}/delivery`;
+
+      if (split) {
+        return await this._chargeSplit(ctx, locked, user, { estimate, platformFee });
+      }
 
       const session = await PaymentGateway.createCheckout({
         amount_cents: Number(locked.price_cents),
@@ -598,6 +629,8 @@ class CommunityDeliveryService {
         if (!delivery.negotiable) {
           return { error: "Este chamado não aceita contraproposta.", statusCode: 400 };
         }
+        const needConn = await this._splitNeedsConnection(user.id_user);
+        if (needConn) return needConn;
         if (
           delivery.status !== "open" ||
           delivery.id_courier ||
@@ -910,9 +943,25 @@ class CommunityDeliveryService {
         // Estorna ANTES de soltar a linha: soltando primeiro, os campos de
         // pagamento já teriam sido zerados e não haveria por onde achar a
         // cobrança para devolver.
+        const isSplit = delivery.charge_rail === "mp_split";
+        if (isSplit && !prepaid && delivery.provider_ref && delivery.payment_status === "pending") {
+          // Pix ainda não pago: cancela, senão quem pediu pagaria depois uma corrida que voltou à fila.
+          const charge = await MpSplit().findCharge(delivery.provider_ref).catch(() => null);
+          if (charge) {
+            await MpSplit()
+              .cancelCharge(charge)
+              .catch((err) => log.warn("release.split_cancel.fail", { id_delivery: delivery.id_delivery, message: err?.message }));
+          }
+        }
         if (!prepaid && delivery.provider_ref && delivery.payment_status === "paid") {
           try {
-            await PaymentGateway.refund({ provider_ref: delivery.provider_ref });
+            if (isSplit) {
+              const charge = await MpSplit().findCharge(delivery.provider_ref);
+              if (!charge) throw new Error("split_charge_not_found");
+              await MpSplit().refundCharge(charge);
+            } else {
+              await PaymentGateway.refund({ provider_ref: delivery.provider_ref });
+            }
           } catch (err) {
             // Falha de estorno não pode prender a corrida: ela é registrada e
             // sai no radar de pendências, e o chamado segue para outra pessoa.
@@ -942,7 +991,9 @@ class CommunityDeliveryService {
         if (!row) return { error: "Esta corrida não está mais com você.", statusCode: 409 };
 
         // Se já havia repasse (entregou e depois desistiu), ele é revertido.
-        await CommunityDeliveryStorage.revertPayout(pool, params.id_delivery);
+        // No Split o dinheiro sai da conta de quem entrega no estorno: não fica "devido".
+        if (isSplit) await CommunityDeliveryStorage.revertDirectPayout(pool, params.id_delivery);
+        else await CommunityDeliveryStorage.revertPayout(pool, params.id_delivery);
 
         // O FREIO: três em sete dias travam aceitar por 24h.
         await CommunityDeliveryStorage.addStrike(pool, {
@@ -1231,7 +1282,11 @@ class CommunityDeliveryService {
       return null;
     }
     const net = Math.max(0, Number(delivery.courier_cents) || 0);
+    // Split 1:1: o dinheiro já caiu na conta de quem entrega, direto do pagamento.
+    // O repasse nasce PAGO (histórico), nunca como saldo sacável aqui — senão a
+    // corrida seria paga duas vezes.
     return CommunityDeliveryStorage.createPayout(pool, {
+      direct: delivery.charge_rail === "mp_split",
       id_delivery: delivery.id_delivery,
       id_community: delivery.id_community,
       id_courier: delivery.id_courier,
@@ -1241,6 +1296,207 @@ class CommunityDeliveryService {
       platform_fee_cents: Number(delivery.platform_fee_cents) || 0,
       net_cents: net,
     });
+  }
+
+  /* ------------------------- Split 1:1 (B10, mig 746) ------------------------- */
+
+  /** O trilho da corrida é o Split? Quem liga é a rota no painel fiscal. Erro de leitura = trilho antigo. */
+  static async _splitOn() {
+    try {
+      const route = await routeFor(SPLIT_FLOW);
+      return route.rail === "mp_split";
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * `null` = pode receber. Senão, a resposta de erro (409) com `code` para a tela
+   * mostrar o botão de conectar. `other` = quem recebe é outra pessoa (aceite de proposta).
+   */
+  static async _splitNeedsConnection(id_user, { other = false } = {}) {
+    if (!(await this._splitOn())) return null;
+    const seller = await MpSplit().getSellerToken(id_user).catch(() => null);
+    if (seller) return null;
+    return {
+      error: other
+        ? "Quem fez esta proposta ainda não conectou a conta de recebimento."
+        : "Conecte sua conta de recebimento para aceitar corridas pagas.",
+      statusCode: 409,
+      code: other ? "proposer_not_connected" : "courier_not_connected",
+    };
+  }
+
+  /**
+   * A cobrança Pix NO NOME de quem entrega, com os 3% da Freelandoo separados
+   * pelo gateway (`application_fee`). O chamado já está travado: falha aqui cai
+   * no `catch` do `_lockAndCharge`, que devolve o chamado para a fila.
+   */
+  static async _chargeSplit(ctx, locked, user, { estimate, platformFee }) {
+    const payer = (
+      await pool.query("SELECT email FROM public.tb_user WHERE id_user = $1", [locked.id_requester])
+    ).rows[0];
+    const notify = require("../integrations/payments/providers/mercadopago").notificationUrl();
+    const charge = await MpSplit().createCharge({
+      flowType: SPLIT_FLOW,
+      sourceId: String(locked.id_delivery),
+      sellerUserId: locked.id_courier || user.id_user,
+      payerUserId: locked.id_requester,
+      payerEmail: payer?.email || null,
+      amountCents: Number(locked.price_cents),
+      applicationFeeCents: platformFee,
+      description: `Entrega — ${ctx.community.display_name}`,
+      notificationUrl: notify,
+      // Uma cobrança por aceite: o mesmo chamado aceito de novo é outra tentativa.
+      idempotencyKey: `delivery-${locked.id_delivery}-${new Date(locked.accepted_at || Date.now()).getTime()}`,
+    });
+
+    const charged = await CommunityDeliveryStorage.attachCharge(pool, locked.id_delivery, {
+      provider: "mercadopago",
+      session_id: splitSession(charge.paymentId),
+      provider_ref: charge.paymentId,
+      checkout_url: charge.ticketUrl,
+      processor_fee_cents: estimate.cents,
+      processor_fee_source: estimate.source,
+      platform_fee_cents: platformFee,
+      courier_cents: courierNet({
+        chargeAmountCents: locked.price_cents,
+        processorFeeCents: estimate.cents,
+        platformFeeCents: platformFee,
+      }),
+      charge_rail: "mp_split",
+    });
+
+    this._notifyAccepted(ctx.community, charged, user).catch(() => {});
+    push([charged.id_requester, charged.id_courier], {
+      id_delivery: charged.id_delivery,
+      status: charged.status,
+    });
+    return { delivery: charged, checkout_url: charge.ticketUrl, session_id: charged.session_id, split: true };
+  }
+
+  /**
+   * Aviso de pagamento de uma cobrança dividida (o webhook do gateway chama).
+   * `charge` = linha de tb_mp_split_charge; `payment`/`fees` lidos com o token de quem recebe.
+   *
+   * ⚠️ IDEMPOTENTE: markPaid só vira de 'pending'; o livro é idempotente por (tipo, fluxo, origem).
+   */
+  static async handleSplitPayment(charge, payment, fees) {
+    const status = String(payment?.status || "").toLowerCase();
+    const paymentId = String(charge.payment_id);
+    await MpSplit().setChargeStatus(paymentId, status || "unknown");
+    const row = await CommunityDeliveryStorage.getBySession(pool, splitSession(paymentId));
+
+    if (status === "approved") {
+      // A2: valor pago reconferido.
+      const paid = Math.round(Number(payment.transaction_amount) * 100);
+      if (paid !== Number(charge.amount_cents)) {
+        log.error("split.amount_mismatch", { payment_id: paymentId, expected: charge.amount_cents, paid });
+        return { ignored: true, reason: "amount_mismatch" };
+      }
+      if (!row) {
+        // A corrida voltou à fila antes do pagamento (o cancelamento do Pix não pegou):
+        // o dinheiro volta para quem pagou, ninguém entrega por ele.
+        log.warn("split.paid_orphan_refund", { payment_id: paymentId, id_delivery: charge.source_id });
+        await MpSplit().refundCharge(charge);
+        return { handled: true, orphanRefunded: true };
+      }
+      let delivery = await CommunityDeliveryStorage.markPaid(pool, splitSession(paymentId), paymentId);
+      if (!delivery) delivery = row; // reentrega: segue para o livro (idempotente)
+      if (Number.isFinite(fees.gatewayFeeCents)) {
+        delivery =
+          (await CommunityDeliveryStorage.applyProcessorFee(pool, delivery.id_delivery, Math.max(0, fees.gatewayFeeCents))) ||
+          delivery;
+      }
+      await this._splitLedgerSale(charge, payment, fees, delivery);
+      push([delivery.id_requester, delivery.id_courier], { id_delivery: delivery.id_delivery, status: delivery.status });
+      return { handled: true, delivery };
+    }
+
+    if (status === "refunded" || status === "charged_back") {
+      await this._splitLedgerRefund(charge, status);
+      if (row && row.payment_status !== "refunded") {
+        await CommunityDeliveryStorage.revertDirectPayout(pool, row.id_delivery);
+        await pool.query(
+          `UPDATE public.tb_community_delivery_request
+              SET payment_status = 'refunded',
+                  status = CASE WHEN status IN ('canceled','expired') THEN status ELSE 'canceled' END,
+                  canceled_at = COALESCE(canceled_at, NOW()),
+                  cancel_reason = COALESCE(cancel_reason, 'admin'),
+                  updated_at = NOW()
+            WHERE id_delivery = $1 AND provider_ref = $2`,
+          [row.id_delivery, paymentId]
+        );
+      }
+      return { handled: true, refunded: true };
+    }
+
+    if (status === "cancelled" || status === "rejected" || status === "expired") {
+      // Pix vencido sem pagamento: o chamado volta para a fila (sem strike).
+      if (row && row.payment_status === "pending") await this.expireBySession(splitSession(paymentId));
+      return { handled: true, expired: true };
+    }
+    return { ignored: true, reason: `status_${status}` };
+  }
+
+  /** SALE no livro: bruto = corrida, terceiro = corrida − taxa; tomador da nossa nota = quem entrega. */
+  static async _splitLedgerSale(charge, payment, fees, delivery) {
+    const appFee = Number.isFinite(fees.applicationFeeCents)
+      ? fees.applicationFeeCents
+      : Number(charge.application_fee_cents);
+    const gross = Number(charge.amount_cents);
+    const seller = (
+      await pool.query("SELECT doc_number FROM public.tb_seller_account WHERE id_user = $1", [charge.id_seller])
+    ).rows[0];
+    await this._inTx((client) =>
+      LedgerService().record(client, {
+        entryKind: "SALE",
+        flowType: SPLIT_FLOW,
+        sourceId: String(charge.payment_id),
+        rail: "mp_split",
+        providerPaymentId: String(charge.payment_id),
+        occurredAt: payment.date_approved || new Date(),
+        grossCents: gross,
+        thirdPartyCents: Math.max(0, gross - appFee),
+        // A tarifa do gateway sai de quem recebe, não da plataforma.
+        gatewayFeeCents: Number.isFinite(fees.gatewayFeeCents) ? fees.gatewayFeeCents : null,
+        gatewayFeePayer: "seller",
+        sellerDoc: seller?.doc_number || null,
+        buyerUserId: delivery?.id_requester || charge.payer_user_id || null,
+        itemRef: `delivery:${charge.source_id}`,
+      })
+    );
+  }
+
+  static async _splitLedgerRefund(charge, status) {
+    await this._inTx(async (client) => {
+      try {
+        await LedgerService().reverse(client, {
+          entryKind: status === "charged_back" ? "CHARGEBACK" : "REFUND",
+          flowType: SPLIT_FLOW,
+          sourceId: String(charge.payment_id),
+        });
+      } catch (err) {
+        // Estorno antes do SALE existir (pagamento nunca confirmado aqui): nada a reverter.
+        if (err?.code !== "LEDGER_ORIGINAL_NOT_FOUND") throw err;
+        log.warn("split.refund_without_sale", { payment_id: charge.payment_id });
+      }
+    });
+  }
+
+  static async _inTx(fn) {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const out = await fn(client);
+      await client.query("COMMIT");
+      return out;
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
   /** Até quando esta pessoa está impedida de aceitar. `null` = liberada. */

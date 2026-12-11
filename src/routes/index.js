@@ -127,6 +127,7 @@ const siteTextRoutes = require("./siteText.routes");
 const siteTextAdminRoutes = require("./siteTextAdmin.routes");
 const earningsRoutes = require("./earnings.routes");
 const recebimentosRoutes = require("./recebimentos.routes");
+const mpConnectRoutes = require("./mpConnect.routes");
 const escrowAdminRoutes = require("./escrowAdmin.routes");
 const meiRoutes = require("./mei.routes");
 const bookingReminderRoutes = require("./bookingReminder.routes");
@@ -370,6 +371,7 @@ module.exports = (app) => {
   app.use("/admin/site-texts", siteTextAdminRoutes);
   app.use("/", earningsRoutes);
   app.use("/recebimentos", recebimentosRoutes);
+  app.use("/payments/mp", mpConnectRoutes);
   app.use("/admin/garantias", escrowAdminRoutes);
   app.use("/", meiRoutes);
   app.use("/", bookingReminderRoutes);

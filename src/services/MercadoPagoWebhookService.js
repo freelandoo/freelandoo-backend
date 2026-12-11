@@ -117,9 +117,23 @@ async function findIntentForPayment(payment) {
  * `attachProviderRef` não serve aqui: ele só grava enquanto o campo é NULL, de
  * propósito (protege contra retry na criação). Este caminho SOBRESCREVE.
  */
+/**
+ * O pagamento é de uma ASSINATURA (preapproval)? Aí o `provider_ref` da intenção
+ * é o id do preapproval, e é por ele que a mensalidade (`authorized_payment`) e o
+ * cancelamento (`preapproval`) acham a linha. Re-carimbar com o id do pagamento
+ * deixaria os dois sem intenção (achado da B2b, corrigido na B10).
+ */
+function isSubscriptionPayment(intent, payment) {
+  if (payment && String(payment.operation_type || "").toLowerCase() === "recurring_payment") return true;
+  if (payment && payment.metadata && payment.metadata.preapproval_id) return true;
+  // id de preapproval: 32 hexadecimais (preferência tem hífen; pagamento é número).
+  return !!(intent && /^[0-9a-f]{32}$/i.test(String(intent.provider_ref || "")));
+}
+
 async function restampProviderRef(intent, payment) {
   const paymentId = payment && payment.id ? String(payment.id) : null;
   if (!paymentId || intent.provider_ref === paymentId) return;
+  if (isSubscriptionPayment(intent, payment)) return;
   try {
     await PaymentIntentStorage.setProviderRef(pool, intent.id_payment_intent, paymentId);
   } catch (err) {
@@ -452,6 +466,24 @@ async function handleAuthorizedPaymentTopic(event, dataId) {
   return { ok: true, kind: EVENT_KIND.SUBSCRIPTION_PAID, recurring: true };
 }
 
+/**
+ * Split 1:1 (B10, mig 746): pagamento criado NO NOME de uma conta conectada.
+ * É lido com o token DELA (o pagamento não é da conta da plataforma) e vai para
+ * o fluxo dono. `null` = não é cobrança dividida; segue o caminho de sempre.
+ */
+async function handleSplitPaymentTopic(dataId) {
+  const MpSplit = require("./payments/MpSplitService");
+  const charge = await MpSplit.findCharge(dataId);
+  if (!charge) return null;
+  const { payment, fees } = await MpSplit.fetchPayment(charge);
+  if (charge.flow_type === "community_delivery") {
+    const CommunityDeliveryService = require("./CommunityDeliveryService");
+    return CommunityDeliveryService.handleSplitPayment(charge, payment, fees);
+  }
+  log.warn("split.unknown_flow", { payment_id: dataId, flow_type: charge.flow_type });
+  return { ignored: true, reason: "split_unknown_flow" };
+}
+
 async function dispatchEvent(event) {
   const type = String((event && (event.type || event.topic)) || "").toLowerCase();
   const dataId = event && event.data && event.data.id ? String(event.data.id) : null;
@@ -461,7 +493,11 @@ async function dispatchEvent(event) {
     return { ignored: true, reason: "no_data_id" };
   }
 
-  if (type === "payment") return handlePaymentTopic(event, dataId);
+  if (type === "payment") {
+    const split = await handleSplitPaymentTopic(dataId);
+    if (split) return split;
+    return handlePaymentTopic(event, dataId);
+  }
   if (type === "subscription_preapproval" || type === "preapproval") {
     return handlePreapprovalTopic(event, dataId);
   }
@@ -537,4 +573,6 @@ module.exports = {
   amountMismatch,
   dispatchEvent,
   processEvent,
+  handleSplitPaymentTopic,
+  isSubscriptionPayment,
 };

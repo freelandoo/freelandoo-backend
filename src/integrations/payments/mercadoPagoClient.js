@@ -114,8 +114,12 @@ function errorMessage(data, status) {
  * 231), que existe antes da chamada e é único por tentativa de compra — gerar
  * um UUID novo a cada request deixaria a proteção inerte.
  */
-async function call(method, path, body, { idempotencyKey } = {}) {
-  const cfg = config();
+async function call(method, path, body, { idempotencyKey, accessToken } = {}) {
+  // `accessToken` = token OAuth de uma conta CONECTADA (Split 1:1, B10). Sem ele, o token da plataforma.
+  const base = config();
+  const cfg = accessToken
+    ? { accessToken, url: String(process.env.MERCADOPAGO_API_URL || BASE_URL).replace(/\/+$/, "") }
+    : base;
   if (!cfg) throw new MercadoPagoError("Mercado Pago não configurado neste ambiente", 503);
 
   const controller = new AbortController();
@@ -334,7 +338,90 @@ function verifyWebhookSignature({ xSignature, xRequestId, dataId, secret }) {
   return { ok: true };
 }
 
+// ─────────────── Split 1:1 (B10): OAuth da conta conectada ─────────────────
+
+/**
+ * Credenciais da APLICAÇÃO (não da conta). `null` = OAuth não configurado neste ambiente.
+ * O redirect tem que ser IGUAL ao cadastrado no painel da aplicação, letra por letra.
+ */
+function oauthConfig() {
+  const clientId = String(process.env.MERCADOPAGO_CLIENT_ID || "").trim();
+  const clientSecret = String(process.env.MERCADOPAGO_CLIENT_SECRET || "").trim();
+  if (!clientId || !clientSecret) return null;
+  return {
+    clientId,
+    clientSecret,
+    redirectUri: String(
+      process.env.MERCADOPAGO_OAUTH_REDIRECT_URI ||
+        "https://www.freelandoo.com.br/api/payments/mp/oauth/callback"
+    ).trim(),
+    authUrl: String(process.env.MERCADOPAGO_AUTH_URL || "https://auth.mercadopago.com.br/authorization").trim(),
+  };
+}
+
+/**
+ * POST /oauth/token (form-urlencoded). Serve à troca do `code` e à renovação.
+ * ⚠️ A resposta traz os dois tokens: nunca vai a log; o erro devolve só a mensagem.
+ */
+async function oauthToken(form) {
+  const cfg = oauthConfig();
+  if (!cfg) throw new MercadoPagoError("OAuth do Mercado Pago não configurado neste ambiente", 503);
+  const body = new URLSearchParams({ client_id: cfg.clientId, client_secret: cfg.clientSecret, ...form });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  try {
+    const url = String(process.env.MERCADOPAGO_API_URL || BASE_URL).replace(/\/+$/, "");
+    const r = await fetch(`${url}/oauth/token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", accept: "application/json" },
+      body: body.toString(),
+      signal: controller.signal,
+      cache: "no-store",
+    });
+    let data = {};
+    try {
+      data = (await r.json()) || {};
+    } catch {
+      data = {};
+    }
+    if (r.status >= 400) {
+      log.warn("oauth.fail", { grant: form.grant_type, status: r.status });
+      throw new MercadoPagoError(errorMessage(data, r.status), r.status, null);
+    }
+    return data;
+  } catch (e) {
+    if (e instanceof MercadoPagoError) throw e;
+    throw new MercadoPagoError("Mercado Pago indisponível. Tente de novo em instantes.", 502);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Pagamento criado NO NOME da conta conectada (Payments API + application_fee). */
+function createPaymentAs(accessToken, payload, { idempotencyKey } = {}) {
+  return call("POST", "/v1/payments", payload, { idempotencyKey, accessToken });
+}
+function getPaymentAs(accessToken, id) {
+  return call("GET", `/v1/payments/${encodeURIComponent(String(id))}`, undefined, { accessToken });
+}
+function refundPaymentAs(accessToken, id, { idempotencyKey } = {}) {
+  return call("POST", `/v1/payments/${encodeURIComponent(String(id))}/refunds`, {}, { idempotencyKey, accessToken });
+}
+function cancelPaymentAs(accessToken, id) {
+  return call("PUT", `/v1/payments/${encodeURIComponent(String(id))}`, { status: "cancelled" }, { accessToken });
+}
+function getMeAs(accessToken) {
+  return call("GET", "/users/me", undefined, { accessToken });
+}
+
 module.exports = {
+  oauthConfig,
+  oauthToken,
+  createPaymentAs,
+  getPaymentAs,
+  refundPaymentAs,
+  cancelPaymentAs,
+  getMeAs,
   MercadoPagoError,
   BASE_URL,
   config,
