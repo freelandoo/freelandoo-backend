@@ -611,7 +611,21 @@ class ProfileProductService {
       }
       const media = await ProfileProductMediaStorage.listByProduct(pool, Number(id_profile_product));
       const pricing = await pricingFor(product);
-      return { product: { ...publicProduct(product), media, pricing } };
+      // A9: no trilho de custódia, vendedor sem conta de recebimento (ou preço fora da faixa) = sem "Comprar";
+      // o anúncio continua de pé e a página manda falar com o vendedor.
+      let checkout = null;
+      if (pricing) {
+        try {
+          checkout = await require("./payments/StoreEscrowService").publicCheckout({
+            flow: "profile_product_order",
+            sellerUserId: profile.id_user,
+            amountCents: pricing.display_price_cents,
+          });
+        } catch (err) {
+          log.warn("getPublicById.checkout_state_fail", { id_profile_product, message: err && err.message });
+        }
+      }
+      return { product: { ...publicProduct(product), media, pricing, checkout } };
     });
   }
 

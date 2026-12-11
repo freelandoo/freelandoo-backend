@@ -35,7 +35,10 @@ function sendServiceResult(res, result, successStatus = 200) {
         : statusFromServiceError(result.error);
     log.warn("response.error", { error: result.error, status });
     // Não exponha statusCode no body — só `error` (e mantém shape antigo).
-    return res.status(status).json({ error: result.error });
+    // `code` (texto curto, opcional) deixa a tela reagir sem comparar a mensagem (ex.: pedir o CPF do Pix).
+    const body = { error: result.error };
+    if (typeof result.code === "string" && /^[a-z_]{2,40}$/.test(result.code)) body.code = result.code;
+    return res.status(status).json(body);
   }
   log.debug("response.success", { status: successStatus });
   return res.status(successStatus).json(result);

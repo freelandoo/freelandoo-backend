@@ -42,10 +42,12 @@ const PaymentGateway = require("../integrations/payments");
 const { providerOf } = require("../integrations/payments/contract");
 const { isFullRefund } = require("../utils/refunds");
 const { createLogger, runWithLogs } = require("../utils/logger");
+const StoreEscrow = require("./payments/StoreEscrowService");
 
 const log = createLogger("StoreCartService");
 
 const HOLDBACK_DAYS = 8;
+const FLOW = "store_cart";
 const MAX_LINES = 20;
 const MAX_QTY = 99;
 
@@ -233,6 +235,34 @@ class StoreCartService {
           : frontend;
         const returnBase = (await safeReturnUrl(body.return_url, community?.id_profile)) || fallback;
 
+        // A9: rota do carrinho no trilho de custódia = Pix na subconta do vendedor, em garantia. O Pix exige o
+        // CPF/CNPJ de quem paga (o carrinho aceita convidado: vem do formulário; logado, cai no da conta).
+        const escrow = await StoreEscrow.checkoutState({
+          flow: FLOW,
+          sellerUserId: seller.id_user,
+          amountCents: total_cents,
+        });
+        let buyerDoc = null;
+        if (escrow.rail === StoreEscrow.RAIL) {
+          if (!escrow.available) return StoreEscrow.unavailableError(escrow);
+          buyerDoc = StoreEscrow.cleanDocument(body.buyer?.document);
+          if (!buyerDoc && user?.id_user) {
+            const u = await pool.query(`SELECT * FROM public.tb_user WHERE id_user = $1`, [user.id_user]);
+            buyerDoc = StoreEscrow.cleanDocument(u.rows[0]?.cpf);
+          }
+          if (!buyerDoc) return StoreEscrow.buyerDocumentError();
+        }
+        const platform_fee_cents = lines.reduce(
+          (s, l) =>
+            s +
+            Math.max(
+              0,
+              l.pricing.display_price_cents - (Number(l.product.price_amount) || 0) - (l.pricing.processor_fee_cents || 0)
+            ) *
+              l.quantity,
+          0
+        );
+
         // ── (1) o carrinho e os filhos, ANTES da rede ────────────────────────
         // Mesma ordem do PaymentGateway: invertido, uma falha no meio deixaria
         // a cobrança de pé no Mercado Pago sem linha nenhuma aqui.
@@ -253,6 +283,12 @@ class StoreCartService {
             id_community: community?.id_profile || null,
             return_url: returnBase,
           });
+          if (escrow.rail === StoreEscrow.RAIL) {
+            await client.query(
+              `UPDATE public.tb_store_cart SET payment_rail = $2, buyer_document = $3 WHERE id_cart = $1`,
+              [cart.id_cart, StoreEscrow.RAIL, buyerDoc]
+            );
+          }
           for (const l of lines) {
             await StoreCartStorage.createOrder(client, {
               id_buyer_user: user?.id_user || null,
@@ -280,6 +316,9 @@ class StoreCartService {
         }
 
         // ── (2) a cobrança ────────────────────────────────────────────────────
+        if (escrow.rail === StoreEscrow.RAIL) {
+          return StoreCartService._chargeEscrow({ user, cart, seller: escrow.seller, b, buyerDoc, total_cents, platform_fee_cents });
+        }
         try {
           const session = await PaymentGateway.createCheckout({
             flow: "store_cart",
@@ -322,6 +361,53 @@ class StoreCartService {
   }
 
   /**
+   * A9 — a cobrança do carrinho no trilho de custódia: intenção (antes da rede) → Pix na subconta do vendedor
+   * com split da comissão → grava no carrinho. Falhou = carrinho cancelado.
+   */
+  static async _chargeEscrow({ user, cart, seller, b, buyerDoc, total_cents, platform_fee_cents }) {
+    const intent = await StoreEscrow.createIntent(pool, {
+      flow: FLOW,
+      idUser: user?.id_user || null,
+      amountCents: total_cents,
+      payload: { id_cart: cart.id_cart, ...(user?.id_user ? { user_id: user.id_user } : {}) },
+    });
+    let created;
+    try {
+      created = await StoreEscrow.charge({
+        intentId: intent.id_payment_intent,
+        seller,
+        amountCents: total_cents,
+        platformFeeCents: platform_fee_cents,
+        customer: { name: b.buyer.name, email: b.buyer.email, cpfCnpj: buyerDoc },
+        description: `Pedido ${String(cart.id_cart).slice(0, 8)} — ${cart.items_count} ${cart.items_count === 1 ? "item" : "itens"} (retirada)`,
+      });
+    } catch (err) {
+      log.error("cart.escrow_charge_fail", { id_cart: cart.id_cart, code: (err && (err.code || err.statusCode)) || null });
+      await StoreCartStorage.markCanceled(pool, cart.id_cart);
+      if (err && err.code === "invalid_document") return StoreEscrow.buyerDocumentError();
+      return { error: "Não foi possível gerar o Pix. Tente de novo.", statusCode: 502 };
+    }
+    const charged = await StoreCartStorage.attachCharge(pool, cart.id_cart, {
+      provider: "asaas",
+      session_id: intent.id_payment_intent,
+      provider_ref: created.id,
+      checkout_url: created.payUrl,
+    });
+    await pool.query(`UPDATE public.tb_store_cart SET pix_payload = $2 WHERE id_cart = $1`, [
+      cart.id_cart,
+      created.pix ? created.pix.payload : null,
+    ]);
+    return {
+      id_cart: cart.id_cart,
+      checkout_url: created.payUrl,
+      total_cents,
+      pix: created.pix,
+      rail: StoreEscrow.RAIL,
+      cart: charged ? { id_cart: charged.id_cart, status: charged.status } : null,
+    };
+  }
+
+  /**
    * O webhook confirmou o pagamento. Idempotente: reentrega devolve `already`.
    *
    * Ordem: trava o carrinho → baixa o estoque de TODOS os itens (tudo ou
@@ -337,8 +423,12 @@ class StoreCartService {
     const payment_intent_id =
       typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id || null;
 
+    // Trilho do carrinho (A9): lido sem trava só para decidir a apuração da tarifa; a decisão vale na trava.
+    const peek = await StoreCartStorage.getById(pool, id_cart);
+    const escrowPeek = peek?.payment_rail === StoreEscrow.RAIL;
+
     let fee = null;
-    if (payment_intent_id) {
+    if (payment_intent_id && !escrowPeek) {
       try {
         const f = await PaymentGateway.getChargeFee(payment_intent_id);
         // `null` é "não deu para apurar" — a estimativa fica de pé. Tratar
@@ -358,8 +448,19 @@ class StoreCartService {
         log.warn("confirm.cart_not_found", { id_cart });
         return { error: "cart_not_found" };
       }
+      const escrow = cart.payment_rail === StoreEscrow.RAIL;
       if (cart.status !== "pending") {
         await client.query("COMMIT");
+        // Custódia: Pix pago de um carrinho já cancelado (venceu, esgotou) = nada entregue, devolve na hora.
+        if (escrow && cart.status === "canceled" && payment_intent_id) {
+          await StoreEscrow.refundPayment({
+            sellerUserId: cart.id_seller_user,
+            paymentId: payment_intent_id,
+            description: "Pedido cancelado: pagamento devolvido",
+            why: "cart_canceled",
+          });
+          return { error: "refunded_late", id_cart };
+        }
         return { already: true, cart };
       }
 
@@ -375,6 +476,15 @@ class StoreCartService {
             charge_id: fee?.charge_id || null,
           });
           log.warn("confirm.out_of_stock_canceled", { id_cart, id_order: o.id_order });
+          if (escrow) {
+            await StoreEscrow.refundPayment({
+              sellerUserId: cart.id_seller_user,
+              paymentId: payment_intent_id,
+              description: "Produto esgotado: pagamento devolvido",
+              why: "out_of_stock",
+            });
+            return { error: "out_of_stock", canceled: true };
+          }
           try {
             if (payment_intent_id) await PaymentGateway.refund({ payment_intent_id });
             else log.error("confirm.refund_no_ref", { id_cart });
@@ -400,6 +510,9 @@ class StoreCartService {
           );
           if (settled) paid = settled;
         }
+        paidOrders.push(paid);
+        // Custódia (A9): a garantia é do carrinho inteiro (uma cobrança), gravada abaixo. Sem saldo com holdback.
+        if (escrow) continue;
         // O vendedor recebe o `seller_amount_cents` cravado no checkout; a
         // diferença entre tarifa estimada e real é da plataforma (mesma regra
         // da Loja avulsa).
@@ -414,7 +527,24 @@ class StoreCartService {
           status: "aguardando",
           available_at,
         });
-        paidOrders.push(paid);
+      }
+
+      if (escrow) {
+        const gross = Number(cart.total_cents) || 0;
+        const thirdParty = paidOrders.reduce(
+          (s, o) => s + (Number(o.seller_amount_cents) || 0) + (Number(o.processor_fee_cents) || 0),
+          0
+        );
+        await StoreEscrow.recordSale(client, {
+          flow: FLOW,
+          sourceId: id_cart,
+          sellerUserId: cart.id_seller_user,
+          buyerUserId: cart.id_buyer_user || null,
+          paymentId: payment_intent_id,
+          grossCents: gross,
+          platformFeeCents: Math.max(0, gross - thirdParty),
+          itemRef: `store_cart:${id_cart}`,
+        });
       }
 
       const paidCart = await StoreCartStorage.markPaid(client, id_cart, {
@@ -496,20 +626,26 @@ class StoreCartService {
     }
     if (cart.status === "refunded") return { handled: true, duplicate: true };
 
+    const escrow = cart.payment_rail === StoreEscrow.RAIL;
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
       const orders = await StoreCartStorage.listOrders(client, cart.id_cart);
+      let wasPaid = false;
       for (const o of orders) {
         if (o.status === "paid" || o.status === "shipped" || o.status === "delivered") {
+          wasPaid = true;
           await client.query(
             `UPDATE public.tb_profile_product
                 SET stock_quantity = stock_quantity + $2, updated_at = NOW()
               WHERE id_profile_product = $1`,
             [o.id_profile_product, o.quantity]
           );
-          await SellerBalanceStorage.revertByOrder(client, o.id_order);
+          if (!escrow) await SellerBalanceStorage.revertByOrder(client, o.id_order);
         }
+      }
+      if (escrow && wasPaid) {
+        await StoreEscrow.reverseSale(client, { flow: FLOW, sourceId: cart.id_cart, refundCents: Number(cart.total_cents) || 0 });
       }
       await StoreCartStorage.markRefunded(client, cart.id_cart);
       await client.query("COMMIT");
