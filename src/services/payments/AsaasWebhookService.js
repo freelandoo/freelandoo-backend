@@ -87,9 +87,10 @@ const LATE_PAID_FLOWS = new Set([
   "community_listing_order",
   "course_purchase",
   "academy_fee",
+  "feed_bau",
 ]);
 /** A12: estes só quando a intenção nasceu no trilho de custódia (o confirmador deles tem os dois caminhos). */
-const LATE_PAID_RAIL_ONLY = new Set(["course_purchase", "academy_fee"]);
+const LATE_PAID_RAIL_ONLY = new Set(["course_purchase", "academy_fee", "feed_bau"]);
 
 function isLatePaidFlow(payload) {
   if (!payload || !LATE_PAID_FLOWS.has(payload.type)) return false;
@@ -290,6 +291,7 @@ function createAsaasWebhookService(overrides = {}) {
         // A11: Vitrine — confirma se o anúncio ainda está no ar, senão devolve.
         // A12: Cursos entregam (não há estoque) se a pessoa ainda não tem o curso; Academia vale se a mensalidade
         // não foi paga por outro pedido — senão devolvem.
+        // A14a: Baú — quem recebe foi sorteado na doação; vale (cai no feed dela) ou devolve se ela não pode mais.
         if (intent.status === "expired" && isLatePaidFlow(intent.payload)) {
           const late = await confirmer().fulfillCheckoutSession(buildSessionLike(intent, payment));
           await deps.intents.setStatus(deps.pool, intent.id_payment_intent, "paid");
@@ -377,6 +379,7 @@ module.exports = {
   buildSessionLike,
   buildChargeLike,
   amountMismatch,
+  isLatePaidFlow,
   createAsaasWebhookService,
   processEvent: (body) => defaultService.processEvent(body),
 };
