@@ -130,9 +130,68 @@ class CommunityListingService {
         // que sair da mesma tabela que a cobrança lê, nunca de um literal do
         // front.
         const settings = await CommunityListingStorage.getEffectiveSettings(pool, communityIdOf(params));
-        return { listings, monthly_cents: settings.listing_monthly_cents };
+        const withCheckout = await CommunityListingService._withCheckout(listings);
+        return { listings: withCheckout, monthly_cents: settings.listing_monthly_cents };
       }
     );
+  }
+
+  /**
+   * A11: cada anúncio com preço diz se a compra passa pela plataforma
+   * (`checkout.available`). No trilho de custódia, abaixo do mínimo da rota
+   * (D10) ou vendedor sem conta de recebimento = "a combinar" pelo contato.
+   * Do vendedor só sai o sim/não. Rota lida uma vez; conta de cada vendedor,
+   * uma vez por vendedor. Falha aqui não derruba a vitrine: o checkout é que
+   * decide de verdade.
+   */
+  static async _withCheckout(listings) {
+    const priced = (listings || []).filter((l) => Number(l.price_cents) > 0);
+    if (!priced.length) return listings;
+    try {
+      const StoreEscrow = require("./payments/StoreEscrowService");
+      const route = await StoreEscrow.routeOf("community_listing_order");
+      if (!route || route.rail !== StoreEscrow.RAIL) {
+        return listings.map((l) =>
+          Number(l.price_cents) > 0 ? { ...l, checkout: { available: true, rail: "legacy" } } : l
+        );
+      }
+      const bySeller = new Map();
+      const out = [];
+      for (const l of listings) {
+        if (!(Number(l.price_cents) > 0)) {
+          out.push(l);
+          continue;
+        }
+        const key = `${l.id_user}:${l.price_cents}`;
+        if (!bySeller.has(key)) {
+          bySeller.set(
+            key,
+            await StoreEscrow.checkoutState({
+              flow: "community_listing_order",
+              sellerUserId: l.id_user,
+              amountCents: Number(l.price_cents),
+              route,
+            })
+          );
+        }
+        const st = bySeller.get(key);
+        out.push({
+          ...l,
+          checkout: st.available
+            ? { available: true, rail: StoreEscrow.RAIL }
+            : {
+                available: false,
+                rail: StoreEscrow.RAIL,
+                reason: st.reason,
+                ...(st.minCents != null ? { min_cents: st.minCents } : {}),
+              },
+        });
+      }
+      return out;
+    } catch (err) {
+      log.warn("list.checkout_state_fail", { message: err?.message });
+      return listings;
+    }
   }
 
   //

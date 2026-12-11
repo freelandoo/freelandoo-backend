@@ -59,12 +59,33 @@ const {
 } = require("../utils/deliveryPricing");
 const { createLogger, runWithLogs } = require("../utils/logger");
 const realtime = require("../realtime/socket");
+const StoreEscrow = require("./payments/StoreEscrowService");
 
 const log = createLogger("CommunityListingOrderService");
 
 const FLAG = "vitrine_venda";
 const MAX_NOTE = 500;
 const DISPUTE_REASONS = ["not_received", "not_as_described", "other"];
+
+// ─── A11: TRILHO DE CUSTÓDIA ─────────────────────────────────────────────────
+// Rota de `community_listing_order` em `asaas_escrow` = Pix emitido pela
+// SUBCONTA de quem vende, com split da taxa da plataforma, e o dinheiro fica
+// em garantia (tb_escrow_hold) até o EscrowGuard liberar. Não há repasse com
+// holdback nesse trilho: o dinheiro não passa pela conta da empresa. A
+// contestação congela a GARANTIA (DisputeService), não um repasse.
+//
+// ⚠️ A ENTREGA "+R$3" FICA FORA DESSE PIX. Ela é dinheiro do entregador, que
+// nem existe na hora da compra; somá-la à cobrança do vendedor deixaria o
+// dinheiro de um terceiro na subconta errada. No trilho novo o chamado de
+// entrega abre SEM pagamento e o fluxo da entrega cobra no aceite.
+const FLOW = "community_listing_order";
+const PAID_STATES = ["paid", "delivered", "disputed", "completed"];
+/** O motivo vira o texto da contestação da garantia (o DisputeService pede ≥ 10 letras). */
+const DISPUTE_REASON_TEXT = {
+  not_received: "Não recebi o pedido",
+  not_as_described: "Não era o que foi anunciado",
+  other: "Outro problema com o pedido",
+};
 
 function communityIdOf(params) {
   return params?.id_profile || params?.id_community || null;
@@ -147,6 +168,24 @@ class CommunityListingOrderService {
           };
         }
 
+        // ── A11: o trilho de custódia ─────────────────────────────────────
+        // Abaixo do mínimo da rota (D10) ou vendedor sem conta de recebimento
+        // = "a combinar" entre vizinhos, pelo contato do anúncio.
+        let escrow = null;
+        const st = await StoreEscrow.checkoutState({
+          flow: FLOW,
+          sellerUserId: listing.id_user,
+          amountCents: price,
+        });
+        if (st.rail === StoreEscrow.RAIL) {
+          if (!st.available) return this._unavailableError(st);
+          const buyer = await this._buyerOf(user.id_user);
+          if (!buyer) return { error: "Conta não encontrada.", statusCode: 404 };
+          const doc = StoreEscrow.cleanDocument(body?.buyer_document) || StoreEscrow.cleanDocument(buyer.cpf);
+          if (!doc) return StoreEscrow.buyerDocumentError();
+          escrow = { seller: st.seller, document: doc, buyer };
+        }
+
         // ── o add-on "+R$3" ────────────────────────────────────────────────
         // O preço da entrega sai da MESMA tabela admin-editável do delivery
         // (mig 248). Um segundo lugar guardando esse número faria a vitrine
@@ -166,7 +205,8 @@ class CommunityListingOrderService {
             return { error: "Esta entrega não está disponível agora.", statusCode: 400 };
           }
           deliveryKind = type.kind;
-          deliveryCents = Number(type.price_cents) || 0;
+          // No trilho de custódia a entrega é cobrada à parte, no aceite.
+          deliveryCents = escrow ? 0 : Number(type.price_cents) || 0;
         }
 
         const [settings, governance] = await Promise.all([
@@ -214,6 +254,10 @@ class CommunityListingOrderService {
           courier_cents: money.courier_cents,
           note: clean(body?.note, MAX_NOTE),
         });
+
+        if (escrow) {
+          return this._chargeEscrow({ order, user, escrow, listing, community: ctx.community, money });
+        }
 
         try {
           const frontend = String(process.env.FRONTEND_URL || "https://freelandoo.com.br").replace(
@@ -280,9 +324,10 @@ class CommunityListingOrderService {
       // ⚠️ A URL DE PAGAMENTO SÓ VAI PARA QUEM COMPROU. Ela é uma sessão de
       // checkout no nome dele; no lado do vendedor, ela seria um link para
       // pagar a própria venda.
+      // A11: o CPF de quem paga não sai para ninguém (nem o Pix para quem vende).
       return {
-        bought,
-        sold: sold.map((o) => ({ ...o, checkout_url: undefined })),
+        bought: bought.map((o) => ({ ...o, buyer_document: undefined })),
+        sold: sold.map((o) => ({ ...o, checkout_url: undefined, pix_payload: undefined, buyer_document: undefined })),
         payouts,
         summary,
       };
@@ -322,7 +367,8 @@ class CommunityListingOrderService {
         }
         this._notify(row, "listing_order_paid", row.id_buyer, user.id_user).catch(() => {});
         push([row.id_buyer, row.id_seller], { id_order: row.id_order, status: row.status });
-        return { order: row };
+        // A11: o CPF de quem pagou não vai para quem vende.
+        return { order: { ...row, buyer_document: undefined, pix_payload: undefined } };
       }
     );
   }
@@ -391,12 +437,15 @@ class CommunityListingOrderService {
         // ⚠️ A JANELA DA DISPUTA É A DO HOLDBACK. Depois que o dinheiro foi
         // liberado, não há o que congelar — e prometer disputa fora da janela
         // seria um botão que aceita o clique e não faz nada.
-        const payout = await CommunityListingOrderStorage.getPayoutByOrder(pool, order.id_order);
-        if (payout && payout.status !== "aguardando") {
-          return {
-            error: "O prazo de contestação deste pedido já passou. Fale com o suporte.",
-            statusCode: 409,
-          };
+        const escrowRail = order.payment_rail === StoreEscrow.RAIL;
+        if (!escrowRail) {
+          const payout = await CommunityListingOrderStorage.getPayoutByOrder(pool, order.id_order);
+          if (payout && payout.status !== "aguardando") {
+            return {
+              error: "O prazo de contestação deste pedido já passou. Fale com o suporte.",
+              statusCode: 409,
+            };
+          }
         }
         // ⚠️ `completed` ESTÁ NA LISTA, e a ausência dele era um buraco de UM
         // DIA INTEIRO. A confirmação vence em 7 dias (o pedido conclui sozinho)
@@ -410,6 +459,12 @@ class CommunityListingOrderService {
         }
 
         const reason = DISPUTE_REASONS.includes(body?.reason) ? body.reason : "other";
+        if (escrowRail) {
+          // A11: quem manda na janela é a GARANTIA. Congelá-la primeiro: se o
+          // prazo dela passou, nada de linha de disputa que não segura nada.
+          const frozen = await this._freezeHold(user.id_user, order, reason, body?.detail);
+          if (frozen.error) return frozen;
+        }
         const dispute = await CommunityListingOrderStorage.openDispute(pool, {
           id_order: order.id_order,
           id_opener: user.id_user,
@@ -448,7 +503,7 @@ class CommunityListingOrderService {
       async () => {
         const verdict = body?.verdict === "refund" ? "refund" : "release";
         const r = await pool.query(
-          `SELECT d.*, o.provider_ref, o.id_order, o.id_buyer, o.id_seller
+          `SELECT d.*, o.provider_ref, o.id_order, o.id_buyer, o.id_seller, o.payment_rail
              FROM public.tb_community_listing_dispute d
              JOIN public.tb_community_listing_order o ON o.id_order = d.id_order
             WHERE d.id_dispute = $1 AND d.status = 'open'
@@ -458,7 +513,20 @@ class CommunityListingOrderService {
         const dispute = r.rows[0];
         if (!dispute) return { error: "Disputa não encontrada ou já decidida.", statusCode: 404 };
 
-        if (verdict === "refund") {
+        if (dispute.payment_rail === StoreEscrow.RAIL) {
+          // A11: a decisão vai para a GARANTIA, que executa no gateway
+          // (`finish` ou estorno pela subconta). O estorno volta pelo webhook,
+          // e é ele que marca o pedido devolvido e estorna no livro — marcar
+          // aqui faria o webhook achar o pedido já devolvido e pular o livro.
+          const out = await this._decideHold(admin?.id_user, dispute.id_order, verdict, body?.note);
+          if (out.error) return out;
+          if (verdict === "release") {
+            await CommunityListingOrderStorage.undispute(pool, dispute.id_order);
+            await CommunityListingOrderStorage.markCompleted(pool, dispute.id_order, {
+              completed_at: new Date(),
+            });
+          }
+        } else if (verdict === "refund") {
           if (dispute.provider_ref) {
             try {
               // ⚠️ O ESTORNO SAI DA INTENÇÃO (`provider_ref`), nunca do
@@ -515,6 +583,11 @@ class CommunityListingOrderService {
    * o dinheiro errado. Mesma ordem do `BookingService`.
    */
   static async confirmStripeSession(session) {
+    // A11: pedido nascido no trilho de custódia segue o caminho dele (garantia
+    // + livro; sem tarifa a apurar, sem repasse, entrega cobrada à parte).
+    const pre = await CommunityListingOrderStorage.getBySession(pool, session.id);
+    if (pre && pre.payment_rail === StoreEscrow.RAIL) return this._confirmEscrow(session);
+
     const paymentIntentId =
       typeof session.payment_intent === "string"
         ? session.payment_intent
@@ -625,6 +698,40 @@ class CommunityListingOrderService {
     }
     if (order.refunded_at) return { handled: true, duplicate: true };
 
+    if (order.payment_rail === StoreEscrow.RAIL) {
+      // A11: devolvido = pedido devolvido + estorno no livro (só se tinha sido
+      // pago: o Pix devolvido de um pedido que já estava cancelado não entrou
+      // no livro). A garantia o webhook do estorno fecha.
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const wasPaid = PAID_STATES.includes(order.status);
+        const done = await CommunityListingOrderStorage.markRefunded(client, order.id_order);
+        if (done && wasPaid) {
+          await StoreEscrow.reverseSale(client, {
+            flow: FLOW,
+            sourceId: order.id_order,
+            refundCents: Number(order.amount_cents) || 0,
+          });
+        }
+        await client.query(
+          `UPDATE public.tb_community_listing_dispute
+              SET status = 'refunded', decided_at = COALESCE(decided_at, NOW())
+            WHERE id_order = $1 AND status = 'open'`,
+          [order.id_order]
+        );
+        await client.query("COMMIT");
+      } catch (err) {
+        await client.query("ROLLBACK");
+        throw err;
+      } finally {
+        client.release();
+      }
+      log.info("listing_order.refunded", { id_order: order.id_order, rail: StoreEscrow.RAIL });
+      push([order.id_buyer, order.id_seller], { id_order: order.id_order, status: "refunded" });
+      return { handled: true };
+    }
+
     await CommunityListingOrderStorage.revertPayout(pool, order.id_order);
     await CommunityListingOrderStorage.markRefunded(pool, order.id_order);
     log.info("listing_order.refunded", { id_order: order.id_order });
@@ -713,6 +820,271 @@ class CommunityListingOrderService {
       id_delivery: delivery.id_delivery,
     });
     return delivery;
+  }
+
+  /* ------------------------ A11: trilho de custódia ------------------------ */
+
+  /** Fora do checkout = "a combinar" com o vizinho, pelo contato do anúncio. */
+  static _unavailableError(st) {
+    const err = StoreEscrow.unavailableError(st);
+    if (st.reason === "min") {
+      err.error = `Abaixo de R$ ${(st.minCents / 100).toFixed(2).replace(".", ",")} o pagamento não passa pela plataforma: combine com o vizinho pelo contato do anúncio.`;
+    } else if (st.reason === "seller_receiving") {
+      err.error = "Este vizinho ainda não configurou os recebimentos pela plataforma: combine pelo contato do anúncio.";
+    }
+    return err;
+  }
+
+  static async _buyerOf(id_user) {
+    const r = await pool.query(`SELECT * FROM public.tb_user WHERE id_user = $1 LIMIT 1`, [id_user]);
+    return r.rows[0] || null;
+  }
+
+  /**
+   * O Pix na subconta de quem vende. O pedido já existe; a intenção nasce
+   * antes da rede e vira a "sessão" do pedido. Falhou = pedido cancelado.
+   */
+  static async _chargeEscrow({ order, user, escrow, listing, community, money }) {
+    const intent = await StoreEscrow.createIntent(pool, {
+      flow: FLOW,
+      idUser: user.id_user,
+      amountCents: money.amount_cents,
+      payload: {
+        user_id: String(user.id_user),
+        id_community: String(community.id_profile),
+        id_order: String(order.id_order),
+      },
+    });
+    await pool.query(
+      `UPDATE public.tb_community_listing_order
+          SET payment_rail = $2, buyer_document = $3, payment_provider = 'asaas',
+              session_id = $4, updated_at = NOW()
+        WHERE id_order = $1`,
+      [order.id_order, StoreEscrow.RAIL, escrow.document, intent.id_payment_intent]
+    );
+
+    let created;
+    try {
+      created = await StoreEscrow.charge({
+        intentId: intent.id_payment_intent,
+        seller: escrow.seller,
+        amountCents: money.amount_cents,
+        platformFeeCents: money.platform_fee_cents,
+        customer: {
+          name: String(escrow.buyer.nome || "").trim() || "Comprador",
+          ...(escrow.buyer.email || user.email ? { email: escrow.buyer.email || user.email } : {}),
+          cpfCnpj: escrow.document,
+        },
+        description: `${listing.title} — ${community.display_name}`.slice(0, 200),
+      });
+    } catch (err) {
+      log.error("listing_order.escrow_charge_fail", {
+        id_order: order.id_order,
+        code: (err && (err.code || err.statusCode)) || null,
+      });
+      await CommunityListingOrderStorage.markCanceled(pool, intent.id_payment_intent).catch(() => {});
+      if (err && err.code === "invalid_document") return StoreEscrow.buyerDocumentError();
+      return { error: "Não foi possível gerar o Pix. Tente de novo.", statusCode: 502 };
+    }
+
+    const r = await pool.query(
+      `UPDATE public.tb_community_listing_order
+          SET provider_ref = $2, checkout_url = $3, pix_payload = $4, updated_at = NOW()
+        WHERE id_order = $1
+        RETURNING *`,
+      [order.id_order, created.id, created.payUrl, created.pix ? created.pix.payload : null]
+    );
+    return {
+      order: r.rows[0] || order,
+      checkout_url: created.payUrl,
+      session_id: intent.id_payment_intent,
+      pix: created.pix,
+      rail: StoreEscrow.RAIL,
+      // A entrega pedida é cobrada à parte, quando um vizinho aceitar.
+      delivery_separate: !!order.delivery_kind,
+    };
+  }
+
+  /**
+   * Pago no trilho de custódia. Na MESMA transação: pedido pago + garantia
+   * (tb_escrow_hold) + livro SALE (savepoint).
+   *
+   *   • já pago/devolvido → nada (reentrega do aviso);
+   *   • `pending` → pago;
+   *   • cancelado (o Pix vale o dia; o pedido sem pagamento cancela antes) →
+   *     pago se o anúncio AINDA está no ar; senão devolve o Pix pela subconta,
+   *     na hora (`refunded_late`).
+   */
+  static async _confirmEscrow(session) {
+    const paymentId =
+      typeof session.payment_intent === "string"
+        ? session.payment_intent
+        : session.payment_intent?.id || null;
+    const client = await pool.connect();
+    let order = null;
+    let refund = null;
+    try {
+      await client.query("BEGIN");
+      const { rows } = await client.query(
+        `SELECT * FROM public.tb_community_listing_order WHERE session_id = $1 FOR UPDATE`,
+        [session.id]
+      );
+      const o = rows[0];
+      if (!o) {
+        await client.query("COMMIT");
+        return { error: "Pedido não encontrado para esta sessão." };
+      }
+      if (o.status !== "pending" && o.status !== "canceled") {
+        await client.query("COMMIT");
+        return { already: true };
+      }
+      let canConfirm = o.status === "pending";
+      if (!canConfirm && !o.refunded_at) {
+        const listing = await CommunityListingStorage.getById(client, o.id_community, o.id_listing);
+        canConfirm = !!(listing && listing.is_live);
+      }
+      if (!canConfirm) {
+        await client.query(
+          `UPDATE public.tb_community_listing_order
+              SET status = 'refunded', refunded_at = COALESCE(refunded_at, NOW()),
+                  provider_ref = COALESCE($2, provider_ref), updated_at = NOW()
+            WHERE id_order = $1`,
+          [o.id_order, paymentId]
+        );
+        await client.query("COMMIT");
+        refund = o;
+      } else {
+        const up = await client.query(
+          `UPDATE public.tb_community_listing_order
+              SET status = 'paid', paid_at = NOW(), canceled_at = NULL,
+                  provider_ref = COALESCE($2, provider_ref), updated_at = NOW()
+            WHERE id_order = $1
+            RETURNING *`,
+          [o.id_order, paymentId]
+        );
+        order = up.rows[0];
+        await StoreEscrow.recordSale(client, {
+          flow: FLOW,
+          sourceId: order.id_order,
+          sellerUserId: order.id_seller,
+          buyerUserId: order.id_buyer,
+          paymentId,
+          grossCents: Number(order.amount_cents) || 0,
+          platformFeeCents: Number(order.platform_fee_cents) || 0,
+          itemRef: order.id_listing ? `community_listing:${order.id_listing}` : FLOW,
+        });
+        await client.query("COMMIT");
+      }
+    } catch (err) {
+      await client.query("ROLLBACK");
+      throw err;
+    } finally {
+      client.release();
+    }
+
+    if (refund) {
+      log.warn("listing_order.paid_late_refund", { id_order: refund.id_order, status: refund.status });
+      await StoreEscrow.refundPayment({
+        sellerUserId: refund.id_seller,
+        paymentId,
+        description: "Anúncio fora do ar: pagamento devolvido",
+        why: "listing_unavailable",
+      });
+      return { error: "refunded_late", id_order: refund.id_order };
+    }
+
+    if (order.delivery_kind && !order.id_delivery) {
+      try {
+        await this._openUnpaidDelivery(order);
+      } catch (err) {
+        log.error("listing_order.delivery.fail", { id_order: order.id_order, message: err?.message });
+      }
+    }
+    this._notify(order, "listing_order_new", order.id_seller, order.id_buyer).catch(() => {});
+    push([order.id_buyer, order.id_seller], { id_order: order.id_order, status: order.status });
+    return { order };
+  }
+
+  /**
+   * Trilho de custódia: o chamado de entrega nasce SEM pagamento e SEM
+   * `id_listing_order` — é um chamado comum, cobrado no aceite pelo fluxo da
+   * entrega (e estornado por ele se a corrida for solta). Com a marca de
+   * pré-pago, o aceite não cobraria e ninguém pagaria o entregador.
+   */
+  static async _openUnpaidDelivery(order) {
+    const type = await getDeliveryType(pool, order.delivery_kind);
+    if (!type) {
+      log.warn("listing_order.delivery.unavailable", { id_order: order.id_order, kind: order.delivery_kind });
+      return null;
+    }
+    const minutes = Number(type.expires_minutes) || 1440;
+    const delivery = await CommunityDeliveryStorage.create(pool, {
+      id_community: order.id_community,
+      id_requester: order.id_buyer,
+      kind: type.kind,
+      price_cents: Number(type.price_cents) || 0,
+      note: `${order.listing_title}`,
+      expires_at: new Date(Date.now() + minutes * 60 * 1000),
+    });
+    await CommunityListingOrderStorage.attachDelivery(pool, order.id_order, delivery.id_delivery);
+    log.info("listing_order.delivery_opened", {
+      id_order: order.id_order,
+      id_delivery: delivery.id_delivery,
+      prepaid: false,
+    });
+    return delivery;
+  }
+
+  static async _holdOf(id_order) {
+    const r = await pool.query(
+      `SELECT id_hold, status FROM public.tb_escrow_hold WHERE flow_type = $1 AND source_id = $2 LIMIT 1`,
+      [FLOW, String(id_order)]
+    );
+    return r.rows[0] || null;
+  }
+
+  /** Erro do DisputeService → resposta do fluxo; outro erro sobe. */
+  static _disputeErr(err) {
+    if (err && err.name === "DisputeError") {
+      return { error: err.message, statusCode: err.statusCode || 409, code: err.code };
+    }
+    throw err;
+  }
+
+  /** Comprador contesta: congela a garantia (o EscrowGuard não libera garantia DISPUTED). */
+  static async _freezeHold(id_user, order, reason, detail) {
+    const hold = await this._holdOf(order.id_order);
+    if (!hold) return { error: "Este pedido não pode ser contestado.", statusCode: 409 };
+    const DisputeService = require("./payments/DisputeService");
+    const extra = clean(detail, 900);
+    try {
+      await DisputeService.openDispute(id_user, hold.id_hold, {
+        reason: `${DISPUTE_REASON_TEXT[reason] || DISPUTE_REASON_TEXT.other}${extra ? `: ${extra}` : ""}`,
+      });
+    } catch (err) {
+      return this._disputeErr(err);
+    }
+    return { ok: true };
+  }
+
+  /** Admin decide: a garantia executa (`finish` ou estorno pela subconta). */
+  static async _decideHold(id_admin, id_order, verdict, note) {
+    const hold = await this._holdOf(id_order);
+    if (!hold) return { error: "Garantia deste pedido não encontrada.", statusCode: 409 };
+    const DisputeService = require("./payments/DisputeService");
+    try {
+      const out = await DisputeService.decide(id_admin, hold.id_hold, {
+        decision: verdict === "refund" ? "REFUND" : "RELEASE",
+        note: clean(note, 500),
+      });
+      if (out && out.error) {
+        // A decisão ficou gravada; a varredura do EscrowGuard executa de novo.
+        log.warn("listing_order.hold_exec_pending", { id_order, code: out.error });
+      }
+      return { ok: true };
+    } catch (err) {
+      return this._disputeErr(err);
+    }
   }
 
   static async _notify(order, type, recipient, actor) {

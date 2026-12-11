@@ -258,6 +258,7 @@ async function refundPayment({ sellerUserId, paymentId, description, why }) {
 module.exports = {
   RAIL,
   GATEWAY_FLOOR_CENTS,
+  routeOf,
   cleanDocument,
   rangeOf,
   checkoutState,

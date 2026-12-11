@@ -57,6 +57,7 @@
     "test:escrow-dispute": "node test/escrow-dispute.e2e.js",
     "test:store-escrow": "node test/store-escrow.e2e.js",
     "test:booking-escrow": "node test/booking-escrow.e2e.js",
+    "test:listing-order-escrow": "node test/listing-order-escrow.e2e.js",
     "test:fiscal-admin": "node test/fiscal-admin.e2e.js",
     "test:nfse-queue": "node test/nfse-queue.e2e.js",
     "test:fiscal-month": "node test/fiscal-month.e2e.js",
