@@ -50,6 +50,7 @@
     "test:booking-fee": "node test/booking-fee.e2e.js",
     "test:community-delivery": "node test/community-delivery.e2e.js",
     "test:payments": "node test/payment-provider-truth.e2e.js",
+    "test:fin-ledger": "node test/fin-ledger.e2e.js",
     "test:subscription-end": "node test/subscription-end.e2e.js",
     "test:atendimento-ai": "node test/atendimento-ai.e2e.js",
     "test:ai-context": "node test/ai-context.e2e.js",
