@@ -335,3 +335,60 @@ test("taxas: cidade grande usa o ano; pequena soma 3 anos e só com os 3", () =>
   const noBirths = big.map((o) => (o.key === "sau.nascidos_vivos" ? { ...o, value: 0 } : o));
   assert.equal(get(crossDerive(noBirths), "sau.mortalidade_infantil"), null);
 });
+
+// ─── INEP (planilhas .xlsx) ──────────────────────────────────────────────────
+const INEP = require("../../src/integrations/politics/inep");
+const { readXlsx } = require("../../src/integrations/politics/xlsx");
+
+/** Zip mínimo (deflate) com as partes dadas — para testar o leitor sem arquivo. */
+function tinyZip(files) {
+  const zlib = require("zlib");
+  const locals = [];
+  const centrals = [];
+  let off = 0;
+  for (const [name, text] of Object.entries(files)) {
+    const data = zlib.deflateRawSync(Buffer.from(text));
+    const nb = Buffer.from(name);
+    const lh = Buffer.alloc(30);
+    lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(8, 8); lh.writeUInt32LE(data.length, 18); lh.writeUInt16LE(nb.length, 26);
+    const ch = Buffer.alloc(46);
+    ch.writeUInt32LE(0x02014b50, 0); ch.writeUInt16LE(8, 10); ch.writeUInt32LE(data.length, 20); ch.writeUInt16LE(nb.length, 28); ch.writeUInt32LE(off, 42);
+    locals.push(lh, nb, data);
+    centrals.push(ch, nb);
+    off += 30 + nb.length + data.length;
+  }
+  const cd = Buffer.concat(centrals);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(Object.keys(files).length, 10); end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(off, 16);
+  return Buffer.concat([...locals, cd, end]);
+}
+
+test("xlsx: texto compartilhado, número, célula pulada e entidade", () => {
+  const buf = tinyZip({
+    "xl/sharedStrings.xml": `<sst><si><t>CO_MUNICIPIO</t></si><si><t>P&#250;blica &amp; cia</t></si></sst>`,
+    "xl/worksheets/sheet1.xml": `<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="C1" t="s"><v>1</v></c></row><row r="2"><c r="B2"><v>5.9</v></c></row></sheetData></worksheet>`,
+  });
+  assert.deepEqual(readXlsx(buf), [["CO_MUNICIPIO", null, "Pública & cia"], [null, 5.9]]);
+});
+
+test("INEP: IDEB pega a rede pública e o ano mais recente; '-' é sem dado", () => {
+  const rows = [
+    ["título"],
+    ["SG_UF", "CO_MUNICIPIO", "NO_MUNICIPIO", "REDE", "VL_OBSERVADO_2021", "VL_OBSERVADO_2023"],
+    ["SP", 3550308, "São Paulo", "Municipal", 5.5, 5.6],
+    ["SP", 3550308, "São Paulo", "Pública", 5.8, 5.9],
+    ["RO", 1100015, "Alta Floresta", "Pública", 5.1, "-"],
+  ];
+  assert.deepEqual(INEP.parseIdeb(rows, "ai").map((o) => [o.cod, o.key, o.year, o.value]), [[3550308, "edu.ideb_ai", 2023, 5.9]]);
+});
+
+test("INEP: abandono = fundamental, rede pública, localização total", () => {
+  const rows = [
+    ["NU_ANO_CENSO", "CO_MUNICIPIO", "NO_CATEGORIA", "NO_DEPENDENCIA", "3_CAT_FUN"],
+    [2024, 3550308, "Total", "Total", 0.6],
+    [2024, 3550308, "Urbana", "Pública", 0.8],
+    [2024, 3550308, "Total", "Pública", 0.7],
+    [2024, 1100015, "Total", "Pública", "--"],
+  ];
+  assert.deepEqual(INEP.parseAbandono(rows).map((o) => [o.cod, o.key, o.year, o.value]), [[3550308, "edu.evasao", 2024, 0.7]]);
+});

@@ -70,8 +70,15 @@ const SOURCES = Object.freeze({
     name: "INEP — IDEB e Censo Escolar",
     url: "https://www.gov.br/inep/pt-br/areas-de-atuacao/pesquisas-estatisticas-e-indicadores/ideb",
     frequency: "bienal (IDEB); anual (Censo Escolar)",
+    status: "active",
+    note: "Planilhas oficiais (sem API), importadas por script: IDEB por município (rede pública) e Taxas de Rendimento Escolar (abandono).",
+  },
+  inep_censo: {
+    name: "INEP — Censo Escolar (matrículas)",
+    url: "https://www.gov.br/inep/pt-br/areas-de-atuacao/pesquisas-estatisticas-e-indicadores/censo-escolar",
+    frequency: "anual",
     status: "pending",
-    note: "Publicado em planilhas, sem API. IDEB, evasão, creches e matrículas (investimento por aluno) dependem desta importação.",
+    note: "Matrículas em creche e da rede municipal (Sinopse Estatística). Creches e investimento por aluno dependem desta importação.",
   },
   datasus: {
     name: "DATASUS / Ministério da Saúde",
@@ -194,11 +201,11 @@ const INDICATORS = Object.freeze([
   // ─── Educação ──────────────────────────────────────────────────────────────
   I("edu.ideb_ai", "educacao", "IDEB — anos iniciais", "index", "inep_ideb", {
     direction: "higher", rule: { green: 6, yellow: 5 },
-    method: "Meta nacional do PNE para os anos iniciais = 6,0.",
+    method: "IDEB observado da rede pública (municipal + estadual + federal) da cidade. Meta nacional do PNE para os anos iniciais = 6,0.",
   }),
   I("edu.ideb_af", "educacao", "IDEB — anos finais", "index", "inep_ideb", {
     direction: "higher", rule: { green: 5.5, yellow: 4.5 },
-    method: "Meta nacional do PNE para os anos finais = 5,5.",
+    method: "IDEB observado da rede pública (municipal + estadual + federal) da cidade. Meta nacional do PNE para os anos finais = 5,5.",
   }),
   I("edu.alfabetizacao", "educacao", "Taxa de alfabetização (15 anos ou mais)", "pct", "ibge_sidra", {
     direction: "higher", rule: { green: 95, yellow: 90 },
@@ -206,16 +213,16 @@ const INDICATORS = Object.freeze([
   }),
   I("edu.evasao", "educacao", "Evasão escolar", "pct", "inep_ideb", {
     direction: "lower", rule: { green: 2, yellow: 5 },
-    method: "Taxa de abandono do Censo Escolar.",
+    method: "Taxa de abandono do ensino fundamental, rede pública, zona urbana e rural (INEP, Taxas de Rendimento Escolar).",
   }),
-  I("edu.creches", "educacao", "Cobertura de creches (0–3 anos)", "pct", "inep_ideb", {
+  I("edu.creches", "educacao", "Cobertura de creches (0–3 anos)", "pct", "inep_censo", {
     direction: "higher", rule: { green: 50, yellow: 35 },
     method: "Meta 1 do PNE: 50% das crianças de 0 a 3 anos.",
   }),
   I("edu.gasto", "educacao", "Gasto total em educação", "brl", "siconfi", {
     method: "DCA Anexo I-E, função 12, despesas liquidadas (exceto intraorçamentárias).",
   }),
-  I("edu.gasto_aluno", "educacao", "Investimento por aluno", "brl", "inep_ideb", {
+  I("edu.gasto_aluno", "educacao", "Investimento por aluno", "brl", "inep_censo", {
     method: "Gasto em educação ÷ matrículas da rede municipal (Censo Escolar).",
   }),
 
