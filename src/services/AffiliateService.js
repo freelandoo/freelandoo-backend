@@ -60,12 +60,16 @@ async function getMe(user) {
   }
 
   const aggregates = await AffiliateStorage.aggregatesForAffiliate(pool, affiliate.id_affiliate);
+  // B8: como o afiliado recebe (Pix com nota se tem CNPJ, Gold se não; Pix como antes com a regra desligada).
+  const { fiscalInfo } = require("./AffiliatePayoutService");
+  const fiscal = await fiscalInfo(affiliate);
 
   return {
     affiliate,
     aggregates,
     default_rule,
     coupons,
+    fiscal,
   };
 }
 

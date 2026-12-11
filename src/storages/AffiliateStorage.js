@@ -897,10 +897,12 @@ class AffiliateStorage {
     const { rows } = await conn.query(
       `
       UPDATE tb_affiliate_payout_batch
-      SET status = $2,
-          receipt_url = COALESCE($3, receipt_url),
-          paid_at = CASE WHEN $2 = 'PAID' THEN NOW() ELSE paid_at END,
-          paid_by = CASE WHEN $2 = 'PAID' THEN $4 ELSE paid_by END
+      SET status = $2::varchar,
+          receipt_url = COALESCE($3::varchar, receipt_url),
+          -- $2 com tipo explícito: sem o cast o Postgres deduz varchar no SET e text
+          -- na comparação e recusa a consulta ("inconsistent types deduced").
+          paid_at = CASE WHEN $2::varchar = 'PAID' THEN NOW() ELSE paid_at END,
+          paid_by = CASE WHEN $2::varchar = 'PAID' THEN $4::uuid ELSE paid_by END
       WHERE id_batch = $1
       RETURNING *
       `,

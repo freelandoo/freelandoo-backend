@@ -268,6 +268,46 @@ async function returnsOfMonth(db, p) {
 }
 
 /**
+ * B8: comissões de afiliado PAGAS no mês (despesa nossa, não receita). Separa Pix com
+ * NFS-e do afiliado (regra fiscal), Pix sem a regra (como antes) e Gold (não é
+ * dinheiro). Sem as colunas da mig 744 (banco antigo) devolve available=false.
+ */
+async function affiliateCommissions(db, p) {
+  try {
+    const { rows } = await db.query(
+      `SELECT b.payout_method, b.fiscal_rule,
+              COUNT(*)::int AS batches,
+              COUNT(*) FILTER (WHERE b.nfse_number IS NOT NULL)::int AS with_nfse,
+              COALESCE(SUM(b.total_cents), 0)::bigint AS cents,
+              COALESCE(SUM(b.gold_amount), 0)::bigint AS gold
+         FROM public.tb_affiliate_payout_batch b
+        WHERE b.status = 'PAID' AND b.paid_at >= $1 AND b.paid_at < $2
+        GROUP BY 1, 2 ORDER BY 1, 2`,
+      [p.from, p.to]
+    );
+    const pick = (fn) => rows.filter(fn);
+    const sum = (rs, k) => rs.reduce((a, r) => a + n(r[k]), 0);
+    const pixB8 = pick((r) => r.payout_method === "pix" && r.fiscal_rule === "b8");
+    const pixLegacy = pick((r) => r.payout_method === "pix" && r.fiscal_rule !== "b8");
+    const gold = pick((r) => r.payout_method === "gold");
+    return {
+      available: true,
+      pixWithNfseCents: sum(pixB8, "cents"),
+      pixWithNfseBatches: sum(pixB8, "batches"),
+      pixLegacyCents: sum(pixLegacy, "cents"),
+      pixLegacyBatches: sum(pixLegacy, "batches"),
+      pixLegacyWithNfse: sum(pixLegacy, "with_nfse"),
+      goldCommissionCents: sum(gold, "cents"),
+      goldAmount: sum(gold, "gold"),
+      goldBatches: sum(gold, "batches"),
+    };
+  } catch (err) {
+    if (err.code === "42P01" || err.code === "42703") return { available: false };
+    throw err;
+  }
+}
+
+/**
  * DAS do mês lido do painel de contabilidade. Empresa: a escolhida (?company=);
  * sem escolha, a única empresa do Simples ativa. Mais de uma → pede a escolha.
  */
@@ -356,12 +396,13 @@ async function monthReport(db, month, { companyId = null } = {}) {
     }),
     { saleGrossCents: 0, saleBaseCents: 0, returnsBaseCents: 0, netBaseCents: 0, taxProvisionCents: 0, sales: 0 }
   );
-  const [thirdParty, fees, returns, simples, nfse] = await Promise.all([
+  const [thirdParty, fees, returns, simples, nfse, affiliates] = await Promise.all([
     thirdParties(db, p),
     gatewayFees(db, p),
     returnsOfMonth(db, p),
     simplesIndicators(db, p.ym),
     Nfse.listMonth(db, month),
+    affiliateCommissions(db, p),
   ]);
   const das = await dasOfMonth(db, p, companyId, totals.taxProvisionCents);
   return {
@@ -383,6 +424,7 @@ async function monthReport(db, month, { companyId = null } = {}) {
       pendingBaseCents: nfse.pendingBaseCents,
       total: nfse.items.length,
     },
+    affiliates,
   };
 }
 
@@ -503,6 +545,13 @@ function summaryRows(rep) {
   const N = rep.nfse;
   for (const [st, c] of Object.entries(N.counts)) add("NFS-e", st, c);
   add("NFS-e", "Sem documento do tomador", N.missingDoc);
+  const A = rep.affiliates;
+  if (A && A.available) {
+    add("Afiliados (despesa)", "Comissão paga em R$ com NFS-e do afiliado (CNPJ)", reais(A.pixWithNfseCents), `${A.pixWithNfseBatches} lote(s)`);
+    add("Afiliados (despesa)", "Comissão paga em R$ fora da regra fiscal", reais(A.pixLegacyCents),
+      A.pixLegacyBatches ? `${A.pixLegacyBatches} lote(s) — conferir com o contador (pessoa física pede RPA)` : "");
+    add("Afiliados (despesa)", "Comissão paga em Gold (não é dinheiro)", A.goldAmount, `${A.goldBatches} lote(s), equivale a ${reais(A.goldCommissionCents)}`);
+  }
   return out;
 }
 

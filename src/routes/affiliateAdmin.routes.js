@@ -47,5 +47,7 @@ router.patch("/payouts/:id_batch/status", ...admin, asyncHandler(AffiliateAdminC
 // Painel admin afiliados — detalhes + atalho 1-clique
 router.get("/:id_affiliate/conversions", ...admin, asyncHandler(AffiliateAdminController.listAffiliateConversions));
 router.post("/:id_affiliate/pay-now", ...admin, asyncHandler(AffiliateAdminController.payConversionsNow));
+// B8: comissão em Gold para afiliado sem CNPJ (regra fiscal ligada).
+router.post("/:id_affiliate/pay-gold", ...admin, asyncHandler(AffiliateAdminController.payConversionsInGold));
 
 module.exports = router;

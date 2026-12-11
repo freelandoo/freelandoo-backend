@@ -7,7 +7,7 @@ function handleError(res, err) {
     err instanceof AffiliatePayoutService.ServiceError ||
     (err && typeof err.status === "number")
   ) {
-    return res.status(err.status || 400).json({ error: err.message });
+    return res.status(err.status || 400).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
   }
   throw err;
 }
@@ -175,6 +175,19 @@ class AffiliateAdminController {
   static async payConversionsNow(req, res) {
     try {
       const result = await AffiliatePayoutService.payConversionsNow(req.user, {
+        id_affiliate: req.params.id_affiliate,
+        conversion_ids: (req.body && req.body.conversion_ids) || [],
+        notes: req.body && req.body.notes,
+        nfse: req.body || {},
+      });
+      return res.status(201).json(result);
+    } catch (err) { return handleError(res, err); }
+  }
+
+  // B8: paga as comissões escolhidas em Gold (só com a regra fiscal ligada).
+  static async payConversionsInGold(req, res) {
+    try {
+      const result = await AffiliatePayoutService.payConversionsInGold(req.user, {
         id_affiliate: req.params.id_affiliate,
         conversion_ids: (req.body && req.body.conversion_ids) || [],
         notes: req.body && req.body.notes,
