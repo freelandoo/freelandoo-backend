@@ -17,6 +17,11 @@ class BookingPayoutService {
   static async createFromBooking(booking) {
     return runWithLogs(log, "createFromBooking", () => ({ id_booking: booking?.id }), async () => {
       if (!booking) return { error: "Booking ausente" };
+      // A10: sinal no trilho de custódia está na subconta do profissional, em
+      // garantia — não existe repasse nosso a criar.
+      if (booking.payment_rail === "asaas_escrow") {
+        return { skipped: true, reason: "escrow_rail" };
+      }
       // Clan: o líquido é rateado entre os anexados (tb_clan_payout via
       // BookingService.recordClanSplitForBooking), não vai pro payout único do dono.
       const profile = await ProfileStorage.getProfileById(pool, booking.id_profile);
@@ -151,11 +156,14 @@ class BookingPayoutService {
       : charge.payment_intent?.id || null;
     if (!payment_intent_id) return { ignored: true };
     const r = await pool.query(
-      `SELECT id FROM public.tb_profile_bookings WHERE stripe_payment_intent_id = $1 LIMIT 1`,
+      `SELECT id, payment_rail FROM public.tb_profile_bookings WHERE stripe_payment_intent_id = $1 LIMIT 1`,
       [payment_intent_id]
     );
     const id_booking = r.rows[0]?.id;
     if (!id_booking) return { ignored: true };
+    if (r.rows[0].payment_rail === "asaas_escrow") {
+      return BookingPayoutService._handleEscrowRefund(id_booking, charge);
+    }
     if (!isFullRefund(charge)) {
       log.warn("refund.partial_ignored", {
         id_booking,
@@ -183,6 +191,56 @@ class BookingPayoutService {
   }
 
   /**
+   * A10 — estorno de um sinal do trilho de custódia. Total: cancela a reserva,
+   * fecha a garantia e estorna no livro (uma vez só). Parcial: só registra.
+   * O sinal devolvido porque chegou tarde (`refunded_late`) já está marcado e
+   * nunca entrou no livro — aqui não faz nada.
+   */
+  static async _handleEscrowRefund(id_booking, charge) {
+    if (!isFullRefund(charge)) {
+      log.warn("escrow.refund.partial_ignored", { id_booking });
+      return { partial: true, id_booking };
+    }
+    const StoreEscrow = require("./payments/StoreEscrowService");
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const { rows } = await client.query(
+        `SELECT * FROM public.tb_profile_bookings WHERE id = $1 FOR UPDATE`,
+        [id_booking]
+      );
+      const b = rows[0];
+      if (!b || b.payment_status === "refunded") {
+        await client.query("COMMIT");
+        return { ok: true, id_booking, duplicate: true };
+      }
+      const wasPaid = b.payment_status === "paid";
+      await client.query(
+        `UPDATE public.tb_profile_bookings
+            SET status = CASE WHEN status IN ('canceled','expired') THEN status ELSE 'canceled' END,
+                payment_status = 'refunded', updated_at = NOW()
+          WHERE id = $1`,
+        [id_booking]
+      );
+      if (wasPaid) {
+        await StoreEscrow.reverseSale(client, {
+          flow: "booking_deposit",
+          sourceId: id_booking,
+          refundCents: Number(b.deposit_amount) || 0,
+        });
+      }
+      await client.query("COMMIT");
+      log.info("escrow.refund.applied", { id_booking, was_paid: wasPaid });
+      return { ok: true, id_booking };
+    } catch (err) {
+      await client.query("ROLLBACK");
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
    * Reconciliação: bookings confirmados/pagos que ficaram SEM linha de payout
    * (a criação no webhook falhou e só logou). Recria o payout + o split de clan.
    * Idempotente: createFromBooking tem UNIQUE em id_booking e o split é no-op
@@ -196,6 +254,7 @@ class BookingPayoutService {
            LEFT JOIN public.tb_booking_payout p ON p.id_booking = b.id
           WHERE b.status = 'confirmed'
             AND b.payment_status = 'paid'
+            AND b.payment_rail <> 'asaas_escrow'
             AND p.id_payout IS NULL
             AND b.created_at > NOW() - INTERVAL '30 days'
           ORDER BY b.created_at ASC

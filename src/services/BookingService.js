@@ -10,6 +10,7 @@ const PaymentGateway = require("../integrations/payments");
 const StoreGovernanceService = require("./StoreGovernanceService");
 const NotificationService = require("./NotificationService");
 const BookingAlertService = require("./BookingAlertService");
+const StoreEscrow = require("./payments/StoreEscrowService");
 const { createLogger } = require("../utils/logger");
 const {
   resolvePlatformFee,
@@ -18,6 +19,9 @@ const {
 } = require("../utils/bookingFee");
 
 const log = createLogger("BookingService");
+
+/** Fluxo do sinal em tb_payment_route (A10: trilho de custódia quando a rota dele vira `asaas_escrow`). */
+const FLOW = "booking_deposit";
 
 /**
  * ⚠️ A TAXA DA PLATAFORMA NÃO MORA MAIS AQUI (mig 244).
@@ -74,15 +78,17 @@ class BookingService {
 
     let client_name;
     let client_email;
+    let accountDocument = null;
     if (user?.id_user) {
       // req.user só tem id+email no token, então o nome vem do banco.
       const buyerRes = await pool.query(
-        `SELECT nome, email FROM public.tb_user WHERE id_user = $1 LIMIT 1`,
+        `SELECT * FROM public.tb_user WHERE id_user = $1 LIMIT 1`,
         [user.id_user]
       );
       const buyer = buyerRes.rows[0];
       if (!buyer) return { error: "Conta não encontrada" };
       client_name = String(buyer.nome || "").trim();
+      accountDocument = StoreEscrow.cleanDocument(buyer.cpf);
       client_email = String(buyer.email || user.email || "").trim();
       if (!client_name || !client_email) {
         return { error: "Conta sem nome/e-mail. Atualize seu perfil antes de agendar." };
@@ -227,6 +233,43 @@ class BookingService {
       ? await BookingAlertService.resolveOrigin(pool, id_community, profile.id_user)
       : null;
 
+    // ─── A10: TRILHO DE CUSTÓDIA ─────────────────────────────────────────────
+    // Rota do sinal em `asaas_escrow` = Pix emitido pela SUBCONTA do
+    // profissional, com split da taxa da plataforma (+ afiliado); o cliente
+    // paga o mesmo valor de sempre. O dinheiro fica em garantia até o
+    // EscrowGuard liberar — nunca passa pela conta da empresa, então não há
+    // repasse com holdback (tb_booking_payout) nesse trilho.
+    // ⚠️ PERFIL-CLAN FICA FORA: o líquido dele é rateado entre os anexados, e
+    // a subconta é de UMA pessoa. Até existir split para cada membro, clan só
+    // agenda pagando no local.
+    let escrow = null;
+    if (!onSite) {
+      const st = await StoreEscrow.checkoutState({
+        flow: FLOW,
+        sellerUserId: profile.id_user,
+        amountCents: charge_amount,
+      });
+      if (st.rail === StoreEscrow.RAIL) {
+        if (profile.is_clan) {
+          return {
+            error: "Este perfil ainda não recebe o sinal pela plataforma. Escolha pagar no local ou fale com quem atende.",
+            statusCode: 409,
+            code: "clan_receiving",
+          };
+        }
+        if (!st.available) {
+          const err = StoreEscrow.unavailableError(st);
+          if (st.reason === "seller_receiving") {
+            err.error = "Este profissional ainda não configurou os recebimentos pela plataforma. Escolha pagar no local ou fale com ele.";
+          }
+          return err;
+        }
+        const doc = StoreEscrow.cleanDocument(body && body.client_document) || accountDocument;
+        if (!doc) return StoreEscrow.buyerDocumentError();
+        escrow = { seller: st.seller, document: doc };
+      }
+    }
+
     // Agenda da conta (mig 190): as regras moram no perfil-conta e o conflito
     // é checado contra TODOS os perfis do dono. O booking em si continua
     // guardando o id_profile de ORIGEM (é assim que a tela sabe dizer por qual
@@ -327,7 +370,46 @@ class BookingService {
       // impedimento para o fluxo migrar. O que prendia era `custom_text`, que só
       // o Stripe tem; agora ele desce como parâmetro opcional e o Asaas aproveita
       // o mesmo texto como `description` da cobrança, em vez de perdê-lo.
-      const session = onSite ? null : await PaymentGateway.createCheckout({
+      const metadata = {
+        type: "booking_deposit",
+        profile_id: id_profile,
+        booking_date,
+        start_time,
+        client_name,
+        // E-mail é opcional (mig 315): ausente, o campo some do metadata.
+        ...(client_email ? { client_email } : {}),
+        // Cliente sem conta não tem id — o campo some do metadata em vez de
+        // ir como "undefined", que o gateway guardaria como string literal.
+        ...(user?.id_user ? { user_id: String(user.id_user) } : {}),
+        // Comissão de afiliado SÓ quando o serviço tem opt-in (gate real).
+        ...(affiliatesAllowed && coupon_code && affiliate_commission_cents > 0
+          ? {
+              coupon_code: String(coupon_code).trim().toUpperCase().slice(0, 40),
+              affiliate_commission_cents: String(affiliate_commission_cents),
+            }
+          : {}),
+        charge_amount: String(charge_amount),
+        platform_fee: String(platform_fee_cents),
+        professional_amount: String(professional_amount),
+        ...(service ? {
+          id_profile_service: String(service.id_profile_service),
+          service_name: service.name,
+          service_price_amount: String(service.price_amount),
+        } : {}),
+      };
+
+      // A10: no trilho de custódia a "sessão" é a INTENÇÃO, gravada antes da
+      // rede e na mesma transação da reserva; o Pix sai depois do COMMIT.
+      const intent = escrow
+        ? await StoreEscrow.createIntent(client, {
+            flow: FLOW,
+            idUser: user?.id_user || null,
+            amountCents: charge_amount,
+            payload: metadata,
+          })
+        : null;
+
+      const session = onSite || escrow ? null : await PaymentGateway.createCheckout({
         amount_cents: charge_amount,
         currency: "BRL",
         productName,
@@ -345,33 +427,7 @@ class BookingService {
             message: `Este pagamento é o sinal que confirma a sua reserva de ${dateLabel} às ${start_time}. Após a aprovação, o horário fica bloqueado pela duração do serviço.`,
           },
         },
-        metadata: {
-          type: "booking_deposit",
-          profile_id: id_profile,
-          booking_date,
-          start_time,
-          client_name,
-          // E-mail é opcional (mig 315): ausente, o campo some do metadata.
-          ...(client_email ? { client_email } : {}),
-          // Cliente sem conta não tem id — o campo some do metadata em vez de
-          // ir como "undefined", que o gateway guardaria como string literal.
-          ...(user?.id_user ? { user_id: String(user.id_user) } : {}),
-          // Comissão de afiliado SÓ quando o serviço tem opt-in (gate real).
-          ...(affiliatesAllowed && coupon_code && affiliate_commission_cents > 0
-            ? {
-                coupon_code: String(coupon_code).trim().toUpperCase().slice(0, 40),
-                affiliate_commission_cents: String(affiliate_commission_cents),
-              }
-            : {}),
-          charge_amount: String(charge_amount),
-          platform_fee: String(platform_fee_cents),
-          professional_amount: String(professional_amount),
-          ...(service ? {
-            id_profile_service: String(service.id_profile_service),
-            service_name: service.name,
-            service_price_amount: String(service.price_amount),
-          } : {}),
-        },
+        metadata,
       });
 
       // Criar booking
@@ -389,7 +445,7 @@ class BookingService {
         deposit_amount: charge_amount,
         platform_fee_amount: platform_fee_cents,
         professional_amount,
-        stripe_checkout_session_id: session ? session.id : null,
+        stripe_checkout_session_id: intent ? intent.id_payment_intent : session ? session.id : null,
         // ⚠️ No balcão a reserva nasce VALENDO. Ela não espera pagamento
         // nenhum, então não pode nascer `pending_payment`/`pending`: o sweeper
         // de pendentes expiraria o horário de quem escolheu pagar na cadeira.
@@ -405,7 +461,29 @@ class BookingService {
         id_origin_community: origin ? origin.id_community : null,
       });
 
+      if (escrow) {
+        await client.query(
+          `UPDATE public.tb_profile_bookings SET payment_rail = $2, client_document = $3 WHERE id = $1`,
+          [booking.id, StoreEscrow.RAIL, escrow.document]
+        );
+      }
+
       await client.query("COMMIT");
+
+      if (escrow) {
+        return BookingService._chargeEscrowDeposit({
+          booking,
+          intent,
+          seller: escrow.seller,
+          document: escrow.document,
+          client_name,
+          client_email,
+          productName,
+          charge_amount,
+          professional_amount,
+          processor_fee_cents: processorEstimate.cents,
+        });
+      }
 
       log.info("booking.created", {
         bookingId: booking.id,
@@ -505,6 +583,12 @@ class BookingService {
    * Webhook: confirma booking após pagamento do sinal.
    */
   static async confirmBookingFromWebhook(sessionId, paymentIntentId) {
+    // A10: reserva nascida no trilho de custódia segue o caminho dela (garantia
+    // + livro, sem tarifa a apurar, sem repasse, sem rateio de clan).
+    const pre = await BookingStorage.findByStripeSessionId(pool, sessionId);
+    if (pre && pre.payment_rail === StoreEscrow.RAIL) {
+      return BookingService._confirmEscrowBooking(sessionId, paymentIntentId);
+    }
     const booking = await BookingStorage.confirmBySessionId(pool, sessionId, paymentIntentId);
     if (!booking) {
       log.warn("webhook.booking.not_found", { sessionId });
@@ -594,6 +678,161 @@ class BookingService {
     } catch (err) {
       log.error("booking.payout_create.fail", { bookingId: confirmed.id, error: err.message });
     }
+    return confirmed;
+  }
+
+  /**
+   * A10 — o Pix do sinal na subconta do profissional (fora de transação; a
+   * reserva e a intenção já estão gravadas). Falhou = a reserva expira na hora
+   * e o horário volta a ficar livre.
+   */
+  static async _chargeEscrowDeposit(a) {
+    const { booking, intent } = a;
+    let created;
+    try {
+      created = await StoreEscrow.charge({
+        intentId: intent.id_payment_intent,
+        seller: a.seller,
+        amountCents: a.charge_amount,
+        platformFeeCents: BookingService._escrowPlatformFee(a.charge_amount, a.professional_amount, a.processor_fee_cents),
+        customer: {
+          name: a.client_name,
+          ...(a.client_email ? { email: a.client_email } : {}),
+          cpfCnpj: a.document,
+        },
+        description: String(a.productName || "Sinal de agendamento").slice(0, 200),
+      });
+    } catch (err) {
+      log.error("escrow.charge_fail", { bookingId: booking.id, code: (err && (err.code || err.statusCode)) || null });
+      await BookingStorage.expireBySessionId(pool, intent.id_payment_intent).catch(() => {});
+      if (err && err.code === "invalid_document") return StoreEscrow.buyerDocumentError();
+      return { error: "Não foi possível gerar o Pix. Tente de novo.", statusCode: 502 };
+    }
+    const { rows } = await pool.query(
+      `UPDATE public.tb_profile_bookings
+          SET pay_url = $2, pix_payload = $3, updated_at = NOW()
+        WHERE id = $1
+        RETURNING *`,
+      [booking.id, created.payUrl, created.pix ? created.pix.payload : null]
+    );
+    log.info("booking.created", { bookingId: booking.id, profileId: booking.id_profile, rail: StoreEscrow.RAIL });
+    return {
+      booking: rows[0] || booking,
+      checkout_url: created.payUrl,
+      session_id: intent.id_payment_intent,
+      pix: created.pix,
+      rail: StoreEscrow.RAIL,
+      payment_mode: "now",
+    };
+  }
+
+  /** Comissão que vai por split: tudo que não é do profissional nem a parte que cobria a tarifa do Pix. */
+  static _escrowPlatformFee(chargeCents, professionalCents, processorFeeCents) {
+    return Math.max(0, (Number(chargeCents) || 0) - (Number(professionalCents) || 0) - (Number(processorFeeCents) || 0));
+  }
+
+  /**
+   * A10 — confirmação do sinal pago no trilho de custódia. Na MESMA transação:
+   * reserva confirmada + garantia (tb_escrow_hold) + livro SALE (savepoint).
+   *
+   *   • já confirmada por este pagamento → nada (reentrega do aviso);
+   *   • `pending_payment` → confirma;
+   *   • expirada (o Pix vale o dia todo; a reserva sem pagamento expira antes)
+   *     → confirma se o horário AINDA está livre e não passou; senão devolve o
+   *     Pix pela subconta, na hora (`refunded_late`);
+   *   • cancelada/qualquer outro estado → devolve.
+   */
+  static async _confirmEscrowBooking(sessionId, paymentId) {
+    const client = await pool.connect();
+    let confirmed = null;
+    let refund = null;
+    try {
+      await client.query("BEGIN");
+      const { rows } = await client.query(
+        `SELECT * FROM public.tb_profile_bookings WHERE stripe_checkout_session_id = $1 FOR UPDATE`,
+        [sessionId]
+      );
+      const b = rows[0];
+      if (!b) {
+        await client.query("COMMIT");
+        return null;
+      }
+      if (b.payment_status === "paid" || b.payment_status === "refunded") {
+        // Já tratado (confirmado ou devolvido) — reentrega não faz nada.
+        await client.query("COMMIT");
+        return null;
+      }
+      let canConfirm = b.status === "pending_payment";
+      if (!canConfirm && b.status === "expired") {
+        const date = b.booking_date instanceof Date ? b.booking_date.toISOString().slice(0, 10) : String(b.booking_date).slice(0, 10);
+        const notPast = new Date(date + "T23:59:59Z") >= new Date();
+        const scope = await BookingAvailabilityStorage.resolveAgendaScope(client, b.id_profile);
+        const free = notPast && (await BookingStorage.lockAndCheckSlot(client, scope.profileIds, date, b.start_time, b.end_time));
+        canConfirm = !!free;
+      }
+      if (!canConfirm) {
+        await client.query(
+          `UPDATE public.tb_profile_bookings
+              SET payment_status = 'refunded', stripe_payment_intent_id = $2, updated_at = NOW()
+            WHERE id = $1`,
+          [b.id, paymentId]
+        );
+        await client.query("COMMIT");
+        refund = b;
+      } else {
+        const up = await client.query(
+          `UPDATE public.tb_profile_bookings
+              SET status = 'confirmed', payment_status = 'paid', stripe_payment_intent_id = $2,
+                  confirmed_at = NOW(), updated_at = NOW()
+            WHERE id = $1
+            RETURNING *`,
+          [b.id, paymentId]
+        );
+        confirmed = up.rows[0];
+        await StoreEscrow.recordSale(client, {
+          flow: FLOW,
+          sourceId: confirmed.id,
+          sellerUserId: confirmed.profile_owner_user_id,
+          buyerUserId: confirmed.id_client_user,
+          paymentId,
+          grossCents: Number(confirmed.deposit_amount) || 0,
+          platformFeeCents: BookingService._escrowPlatformFee(
+            confirmed.deposit_amount,
+            confirmed.professional_amount,
+            confirmed.processor_fee_cents
+          ),
+          itemRef: confirmed.id_profile_service ? `profile_service:${confirmed.id_profile_service}` : "booking_deposit",
+        });
+        await client.query("COMMIT");
+      }
+    } catch (err) {
+      await client.query("ROLLBACK");
+      throw err;
+    } finally {
+      client.release();
+    }
+
+    if (refund) {
+      log.warn("escrow.paid_late_refund", { bookingId: refund.id, status: refund.status });
+      await StoreEscrow.refundPayment({
+        sellerUserId: refund.profile_owner_user_id,
+        paymentId,
+        description: "Horário não está mais disponível: sinal devolvido",
+        why: "booking_unavailable",
+      });
+      return { error: "refunded_late", id_booking: refund.id };
+    }
+
+    log.info("booking.confirmed", { bookingId: confirmed.id, rail: StoreEscrow.RAIL });
+    NotificationService.notifyBookingReceived({
+      owner_user_id: confirmed.profile_owner_user_id,
+      id_profile: confirmed.id_profile,
+      id_booking: confirmed.id,
+      client_user_id: confirmed.id_client_user,
+      amount_cents: Number(confirmed.professional_amount) || null,
+      booking: confirmed,
+    }).catch(() => {});
+    BookingAlertService.notifyBookingConfirmed(confirmed).catch(() => {});
     return confirmed;
   }
 

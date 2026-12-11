@@ -76,7 +76,7 @@ function eventKey(body) {
 }
 
 /** Fluxos cujo handler sabe receber pagamento depois de a cobrança vencer (entrega ou estorna sozinho). */
-const LATE_PAID_FLOWS = new Set(["mm_char_sale", "profile_product_order", "store_cart"]);
+const LATE_PAID_FLOWS = new Set(["mm_char_sale", "profile_product_order", "store_cart", "booking_deposit"]);
 
 /** A "Checkout Session" que os confirmadores leem. `id` = o da INTENÇÃO. */
 function buildSessionLike(intent, payment) {
@@ -257,6 +257,7 @@ function createAsaasWebhookService(overrides = {}) {
         // Venda de personagem (A6) paga depois de a cobrança vencer: o handler do fluxo decide — entrega se o
         // anúncio ainda é deste pedido, senão ESTORNA na hora.
         // A9: Loja/carrinho também — o fluxo entrega se ainda der (estoque) ou devolve o Pix na hora.
+        // A10: sinal do agendamento — confirma se o horário ainda está livre, senão devolve.
         if (intent.status === "expired" && intent.payload && LATE_PAID_FLOWS.has(intent.payload.type)) {
           const late = await confirmer().fulfillCheckoutSession(buildSessionLike(intent, payment));
           await deps.intents.setStatus(deps.pool, intent.id_payment_intent, "paid");

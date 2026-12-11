@@ -183,7 +183,7 @@ test("vencido chegando DEPOIS de pago não cancela pedido entregue", async () =>
 });
 
 test("pago depois de expirado: nada entregue, motivo próprio", async () => {
-  const h = harness({ intent: { ...INTENT, status: "expired", payload: { type: "booking_deposit", order: "9" } } });
+  const h = harness({ intent: { ...INTENT, status: "expired", payload: { type: "polen_purchase", order: "9" } } });
   const { lines } = await quiet(() => h.service.dispatch(ev("PAYMENT_RECEIVED")));
   assert.deepStrictEqual(lines.result, { ignored: true, reason: "paid_after_settled" });
   assert.ok(!h.log.some((l) => l[0] === "fulfill"));
@@ -196,8 +196,8 @@ test("venda de personagem paga depois de expirada: o fluxo decide (entrega ou es
   assert.ok(h.log.some((l) => l[0] === "fulfill"));
 });
 
-test("Loja e carrinho pagos depois de expirados: o fluxo decide (entrega com estoque ou devolve)", async () => {
-  for (const type of ["profile_product_order", "store_cart"]) {
+test("Loja, carrinho e sinal do agendamento pagos depois de expirados: o fluxo decide (entrega com estoque ou devolve)", async () => {
+  for (const type of ["profile_product_order", "store_cart", "booking_deposit"]) {
     const h = harness({ intent: { ...INTENT, status: "expired", payload: { type, order: "9" } } });
     const { lines } = await quiet(() => h.service.dispatch(ev("PAYMENT_RECEIVED")));
     assert.strictEqual(lines.result.late, true, type);
