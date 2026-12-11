@@ -371,3 +371,63 @@ test("carteira da plataforma: sem ENV, busca uma vez na conta-mãe", async () =>
     asaas._internal.resetWalletCache();
   }
 });
+
+// ─────────────────────────────── Assinatura (A13) ───────────────────────────
+
+test("createSubscription: mensal por Pix NA SUBCONTA, reais com 2 casas, split fixo, sem chave no retorno", async () => {
+  const calls = fakeFetch(chargeRoutes([
+    ["POST /subscriptions", () => ({ json: { id: "sub_9", status: "ACTIVE", nextDueDate: "2026-12-11" } })],
+  ]));
+  const out = await asaas.createSubscription({
+    sellerApiKeyEnc: sealed(), amountCents: 2990, platformFeeCents: 299,
+    customer: BUYER, externalReference: "cms_5", nextDueDate: "2026-12-11", description: "Mensalidade",
+  });
+  const sub = calls.find((c) => c.method === "POST" && c.path === "/subscriptions");
+  assert.strictEqual(sub.body.billingType, "PIX");
+  assert.strictEqual(sub.body.cycle, "MONTHLY");
+  assert.strictEqual(sub.body.value, 29.9);
+  assert.strictEqual(sub.body.externalReference, "cms_5");
+  assert.deepStrictEqual(sub.body.split, [{ walletId: "wallet-plataforma-1", fixedValue: 2.99 }]);
+  for (const c of calls) assert.strictEqual(c.headers.access_token, SELLER_KEY);
+  assert.deepStrictEqual(out, { id: "sub_9", status: "ACTIVE", nextDueDate: "2026-12-11", provider: "asaas" });
+  assert.ok(!JSON.stringify(out).includes(SELLER_KEY));
+});
+
+test("createSubscription recusa antes da rede: sem referência, vencimento torto, comissão ≥ valor", async () => {
+  const calls = fakeFetch([]);
+  const base = { sellerApiKeyEnc: sealed(), customer: BUYER, externalReference: "cms_1", nextDueDate: "2026-12-11", amountCents: 1000 };
+  await assert.rejects(asaas.createSubscription({ ...base, externalReference: "" }), (e) => e.code === "missing_reference");
+  await assert.rejects(asaas.createSubscription({ ...base, nextDueDate: "11/12/2026" }), (e) => e.code === "invalid_due_date");
+  await assert.rejects(asaas.createSubscription({ ...base, platformFeeCents: 1000 }), (e) => e.code === "invalid_split");
+  await assert.rejects(asaas.createSubscription({ ...base, amountCents: null }), (e) => e.code === "invalid_amount");
+  assert.strictEqual(calls.length, 0);
+});
+
+test("listSubscriptionPayments: centavos, valor ausente = null; getPixQrCode sem payload = null", async () => {
+  fakeFetch([
+    ["GET /subscriptions/sub_9/payments\\?limit=20", () => ({ json: { data: [
+      { id: "pay_2", status: "PENDING", dueDate: "2027-01-11", value: 29.9, invoiceUrl: "https://i/2" },
+      { id: "pay_1", status: "RECEIVED", dueDate: "2026-12-11" },
+      { status: "X" },
+    ] } })],
+    ["GET /payments/pay_2/pixQrCode", () => ({ json: { payload: "000201", encodedImage: "img" } })],
+    ["GET /payments/pay_1/pixQrCode", () => ({ json: {} })],
+  ]);
+  const list = await asaas.listSubscriptionPayments("sub_9", { sellerApiKeyEnc: sealed() });
+  assert.strictEqual(list.length, 2);
+  assert.deepStrictEqual(list[0], { id: "pay_2", status: "PENDING", dueDate: "2027-01-11", amountCents: 2990, invoiceUrl: "https://i/2" });
+  assert.strictEqual(list[1].amountCents, null);
+  assert.deepStrictEqual(await asaas.getPixQrCode("pay_2", { sellerApiKeyEnc: sealed() }), { payload: "000201", encodedImage: "img", expirationDate: null });
+  assert.strictEqual(await asaas.getPixQrCode("pay_1", { sellerApiKeyEnc: sealed() }), null);
+});
+
+test("cancelSubscription: DELETE pela subconta; 404 = já apagada; outro erro sobe", async () => {
+  let calls = fakeFetch([["DELETE /subscriptions/sub_9", () => ({ json: { deleted: true, id: "sub_9" } })]]);
+  assert.deepStrictEqual(await asaas.cancelSubscription("sub_9", { sellerApiKeyEnc: sealed() }), { id: "sub_9", deleted: true, already: false });
+  assert.strictEqual(calls[0].headers.access_token, SELLER_KEY);
+  fakeFetch([["DELETE /subscriptions/sub_9", () => ({ status: 404, json: { errors: [{ code: "not_found", description: "x" }] } })]]);
+  assert.deepStrictEqual(await asaas.cancelSubscription("sub_9", { sellerApiKeyEnc: sealed() }), { id: "sub_9", deleted: true, already: true });
+  fakeFetch([["DELETE /subscriptions/sub_9", () => ({ status: 400, json: { errors: [{ code: "invalid", description: "x" }] } })]]);
+  await assert.rejects(asaas.cancelSubscription("sub_9", { sellerApiKeyEnc: sealed() }), (e) => e.statusCode === 400);
+  await assert.rejects(asaas.cancelSubscription("../x", { sellerApiKeyEnc: sealed() }), (e) => e.code === "invalid_id");
+});

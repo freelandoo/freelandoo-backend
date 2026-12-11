@@ -24,6 +24,9 @@
 //  PAYMENT_CONFIRMED                 → ignorado: só Pix na fase 1 (D8), e em Pix
 //                                      o que vale é o RECEIVED. Se cartão entrar
 //                                      um dia, a decisão volta para cá.
+//  cobrança de ASSINATURA            → `payment.subscription` preenchido: não há intenção por cobrança; quem
+//  (payment.subscription)              responde é o dono da assinatura (A13: comunidade paga,
+//                                      CommunityMembershipService). Não sendo dele, segue o caminho de sempre.
 //  ACCOUNT_STATUS_*                  → situação do cadastro da conta de recebimento
 //                                      (SellerOnboardingService; KYC, fatia A4).
 //  todo o resto                      → ignorado com motivo, 2xx (re-entrega
@@ -198,6 +201,7 @@ function defaultDeps() {
     rail: () => require("../../integrations/payments/index").escrowRail(),
     holds: holdsDefault,
     onboarding: () => require("./SellerOnboardingService"),
+    memberships: () => require("../CommunityMembershipService"),
   };
 }
 
@@ -251,6 +255,16 @@ function createAsaasWebhookService(overrides = {}) {
 
     if (kind === EVENT_KIND.IGNORED) return { ignored: true, reason: `event_${name || "unknown"}` };
     if (!payment || !payment.id) return { ignored: true, reason: "no_payment" };
+
+    // A13: mensalidade de comunidade (assinatura na subconta do líder). Cada mês é uma cobrança nova da assinatura,
+    // sem intenção própria: o serviço da comunidade acha a assinatura e grava o mês (garantia + livro).
+    if (payment.subscription) {
+      const sub = await deps.memberships().handleAsaasPaymentEvent(name, payment);
+      if (!(sub && sub.ignored && sub.reason === "not_community_membership")) {
+        if (kind === EVENT_KIND.CHECKOUT_PAID && sub && sub.ok && !sub.refunded_late) await stampEscrow(String(payment.id));
+        return { ...(sub || {}), kind, subscription: true };
+      }
+    }
 
     const intent = await findIntent(payment);
     if (!intent) {

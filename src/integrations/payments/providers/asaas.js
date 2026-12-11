@@ -403,27 +403,10 @@ async function ensureCustomer(customer, apiKey) {
 }
 
 /**
- * Cobrança Pix EMITIDA PELA SUBCONTA do vendedor, com split da comissão para a
- * carteira da plataforma.
- *
- * @param {Object} req
- * @param {string} req.sellerApiKeyEnc    Chave selada da subconta.
- * @param {number} req.amountCents        Total pago pelo comprador.
- * @param {number=} req.platformFeeCents  Comissão fixa (centavos). 0/ausente = sem split.
- * @param {number=} req.platformFeePercent Comissão percentual (0–100). Exclusiva com a fixa.
- * @param {Object} req.customer           { name, cpfCnpj, email }
- * @param {string} req.externalReference  Id do NOSSO pedido/intenção.
- * @param {string} req.dueDate            AAAA-MM-DD.
- * @param {string=} req.description
+ * Split da comissão para a carteira da plataforma: fixa (`platformFeeCents`) OU percentual
+ * (`platformFeePercent`), nunca as duas. Sem comissão = `undefined` (sem split).
  */
-async function createCharge(req) {
-  const r = req || {};
-  const value = centsToReais(r.amountCents);
-  if (!r.externalReference) throw new AsaasError("Cobrança sem referência do pedido.", 400, "missing_reference");
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(r.dueDate || ""))) {
-    throw new AsaasError("Vencimento inválido.", 400, "invalid_due_date");
-  }
-
+async function buildSplit(r) {
   const hasFixed = r.platformFeeCents !== undefined && r.platformFeeCents !== null && Number(r.platformFeeCents) !== 0;
   const hasPct = r.platformFeePercent !== undefined && r.platformFeePercent !== null && Number(r.platformFeePercent) !== 0;
   if (hasFixed && hasPct) throw new AsaasError("Comissão fixa OU percentual, não as duas.", 400, "invalid_split");
@@ -445,6 +428,33 @@ async function createCharge(req) {
       split = [{ walletId: wallet, percentualValue: Number(pct.toFixed(4)) }];
     }
   }
+
+  return split;
+}
+
+/**
+ * Cobrança Pix EMITIDA PELA SUBCONTA do vendedor, com split da comissão para a
+ * carteira da plataforma.
+ *
+ * @param {Object} req
+ * @param {string} req.sellerApiKeyEnc    Chave selada da subconta.
+ * @param {number} req.amountCents        Total pago pelo comprador.
+ * @param {number=} req.platformFeeCents  Comissão fixa (centavos). 0/ausente = sem split.
+ * @param {number=} req.platformFeePercent Comissão percentual (0–100). Exclusiva com a fixa.
+ * @param {Object} req.customer           { name, cpfCnpj, email }
+ * @param {string} req.externalReference  Id do NOSSO pedido/intenção.
+ * @param {string} req.dueDate            AAAA-MM-DD.
+ * @param {string=} req.description
+ */
+async function createCharge(req) {
+  const r = req || {};
+  const value = centsToReais(r.amountCents);
+  if (!r.externalReference) throw new AsaasError("Cobrança sem referência do pedido.", 400, "missing_reference");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(r.dueDate || ""))) {
+    throw new AsaasError("Vencimento inválido.", 400, "invalid_due_date");
+  }
+
+  const split = await buildSplit(r);
 
   const apiKey = openSellerKey(r.sellerApiKeyEnc);
   const customerId = await ensureCustomer(r.customer, apiKey);
@@ -482,6 +492,94 @@ async function createCharge(req) {
     pix,
     provider: NAME,
   };
+}
+
+// ─────────────────────────────── Assinatura ─────────────────────────────────
+//
+// Mensalidade (comunidade paga, A13): a ASSINATURA é da subconta de quem recebe (o líder). Cada mês o Asaas gera
+// uma cobrança Pix dela, com o mesmo split; essas cobranças chegam no webhook como PAYMENT_* comuns, com
+// `payment.subscription` preenchido.
+//
+// ⚠️ Os avisos SUBSCRIPTION_* do Asaas ficam numa aba separada do painel de webhooks (a armadilha da mig 237), e o
+// webhook já cadastrado nas subcontas não os assina. Nada aqui depende deles: o ciclo inteiro anda pelos
+// PAYMENT_* e pelo que a plataforma decide (cancelar = DELETE nosso).
+
+/**
+ * Cria a assinatura mensal por Pix NA SUBCONTA, com o split da comissão.
+ * @param {Object} req { sellerApiKeyEnc, amountCents, platformFeeCents?|platformFeePercent?, customer,
+ *                       externalReference, nextDueDate (AAAA-MM-DD), description? }
+ */
+async function createSubscription(req) {
+  const r = req || {};
+  const value = centsToReais(r.amountCents);
+  if (!r.externalReference) throw new AsaasError("Assinatura sem referência.", 400, "missing_reference");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(r.nextDueDate || ""))) {
+    throw new AsaasError("Vencimento inválido.", 400, "invalid_due_date");
+  }
+  const split = await buildSplit(r);
+  const apiKey = openSellerKey(r.sellerApiKeyEnc);
+  const customerId = await ensureCustomer(r.customer, apiKey);
+  const sub = await call(
+    "POST",
+    "/subscriptions",
+    {
+      customer: customerId,
+      billingType: "PIX",
+      cycle: "MONTHLY",
+      value,
+      nextDueDate: r.nextDueDate,
+      description: r.description ? String(r.description).slice(0, 500) : undefined,
+      externalReference: String(r.externalReference),
+      ...(split ? { split } : {}),
+    },
+    { apiKey }
+  );
+  if (!sub.id) throw new AsaasError("Assinatura não criada.", 502, "subscription_failed");
+  return { id: String(sub.id), status: sub.status || null, nextDueDate: sub.nextDueDate || null, provider: NAME };
+}
+
+/** Cobranças geradas pela assinatura (as mais recentes primeiro, como o Asaas devolve). */
+async function listSubscriptionPayments(subscriptionId, { sellerApiKeyEnc } = {}) {
+  const apiKey = openSellerKey(sellerApiKeyEnc);
+  const data = await call(
+    "GET",
+    `/subscriptions/${requireId(subscriptionId, "Assinatura")}/payments?limit=20`,
+    undefined,
+    { apiKey }
+  );
+  const list = Array.isArray(data.data) ? data.data : [];
+  return list
+    .filter((p) => p && p.id)
+    .map((p) => ({
+      id: String(p.id),
+      status: p.status ? String(p.status) : null,
+      dueDate: p.dueDate || null,
+      amountCents: reaisToCentsOrNull(p.value),
+      invoiceUrl: p.invoiceUrl || null,
+    }));
+}
+
+/** QR do Pix de uma cobrança da subconta (`null` se o Asaas não devolveu). */
+async function getPixQrCode(paymentId, { sellerApiKeyEnc } = {}) {
+  const apiKey = openSellerKey(sellerApiKeyEnc);
+  const q = await call("GET", `/payments/${requireId(paymentId, "Cobrança")}/pixQrCode`, undefined, { apiKey });
+  if (!q || !q.payload) return null;
+  return { payload: q.payload, encodedImage: q.encodedImage || null, expirationDate: q.expirationDate || null };
+}
+
+/**
+ * Encerra a assinatura NA HORA (o Asaas não tem "no fim do ciclo": quem guarda o mês pago é a plataforma). Leva
+ * junto as cobranças dela ainda não pagas; as pagas ficam. Já apagada (404) = `{ already: true }`.
+ */
+async function cancelSubscription(subscriptionId, { sellerApiKeyEnc } = {}) {
+  const apiKey = openSellerKey(sellerApiKeyEnc);
+  try {
+    const data = await call("DELETE", `/subscriptions/${requireId(subscriptionId, "Assinatura")}`, undefined, { apiKey });
+    return { id: String(subscriptionId), deleted: data.deleted !== false, already: false };
+  } catch (e) {
+    if (e instanceof AsaasError && e.statusCode === 404) return { id: String(subscriptionId), deleted: true, already: true };
+    throw e;
+  }
 }
 
 /** Carteira da plataforma (destino do split). ENV primeiro; senão, a da conta-mãe. */
@@ -597,6 +695,10 @@ module.exports = {
   registerSellerWebhook,
   SELLER_WEBHOOK_EVENTS,
   createCharge,
+  createSubscription,
+  listSubscriptionPayments,
+  getPixQrCode,
+  cancelSubscription,
   getEscrow,
   finishEscrow,
   refund,

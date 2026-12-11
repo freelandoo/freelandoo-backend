@@ -131,6 +131,11 @@ const server = app.listen(PORT, () => {
   // avisa quando uma contestação chega ao D-1 sem decisão. Sem esta varredura o dinheiro do vendedor fica travado.
   require("./src/services/payments/EscrowGuard").startSweeper();
 
+  // Comunidade paga no trilho de custódia (A13): tira quem cancelou quando o mês pago acaba, encerra quem não pagou
+  // o mês depois da carência e avisa quem tem Pix vencendo. O Asaas não tem "fim do ciclo": sem isto, quem cancelou
+  // ficaria para sempre e quem não paga nunca sairia.
+  require("./src/services/CommunityMembershipService").startEscrowSweeper();
+
   // Habitualidade do vendedor pessoa física (Projeto B, B9): de hora em hora grava quem passou do limite do
   // mês e, se o aviso estiver ligado no painel fiscal, avisa o vendedor uma vez.
   require("./src/services/finance/HabitualityService").startSweeper();

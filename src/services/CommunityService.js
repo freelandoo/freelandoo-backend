@@ -230,10 +230,32 @@ class CommunityService {
 
         let membership = null;
         let viewer_sub_status = null;
+        let viewer_sub = null;
         if (viewer?.id_user) {
           membership = await CommunityStorage.getMembership(pool, params.id_profile, viewer.id_user);
           const sub = await CommunityStorage.getLiveMemberSub(pool, params.id_profile, viewer.id_user);
           viewer_sub_status = sub ? sub.status : null;
+          // A13: no trilho de custódia a tela mostra "pago até" / "vale até" e o botão de pagar o mês.
+          const esc = await CommunityStorage.getViewerEscrowMemberSub(pool, params.id_profile, viewer.id_user);
+          if (esc) {
+            viewer_sub = {
+              rail: "asaas_escrow",
+              status: esc.status,
+              paid_until: esc.paid_until,
+              access_until: esc.status === "canceled" ? esc.access_until : null,
+            };
+          }
+        }
+        // A13: a porta paga está aberta pela plataforma? (só o sim/não e o porquê; nada do líder)
+        let membership_checkout = null;
+        if (community.privacy === "private" && Number(community.monthly_cents) > 0 && !membership) {
+          membership_checkout = await require("./payments/StoreEscrowService")
+            .publicCheckout({
+              flow: "community_membership",
+              sellerUserId: community.id_leader_user,
+              amountCents: Number(community.monthly_cents),
+            })
+            .catch(() => null);
         }
         const viewer_membership = membership ? membership.role : null;
         const isAdmin = viewer_membership === "leader" || viewer_membership === "vice";
@@ -264,6 +286,8 @@ class CommunityService {
               viewer_is_member: !!viewer_membership,
               viewer_role: viewer_membership,
               viewer_sub_status,
+              ...(viewer_sub ? { viewer_sub } : {}),
+              ...(membership_checkout ? { membership_checkout } : {}),
               viewer_is_admin: isAdmin,
               viewer_is_resident: !!resident?.confirmed,
               viewer_has_pending_claim: !!resident?.pending,
@@ -311,6 +335,8 @@ class CommunityService {
             viewer_is_member: !!viewer_membership,
             viewer_role: viewer_membership,
             viewer_sub_status,
+            ...(viewer_sub ? { viewer_sub } : {}),
+            ...(membership_checkout ? { membership_checkout } : {}),
             ...(community.kind === "neighborhood"
               ? {
                   viewer_is_resident: !!resident.confirmed,

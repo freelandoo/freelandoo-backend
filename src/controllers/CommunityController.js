@@ -42,8 +42,18 @@ class CommunityController {
   }
 
   static async createMembershipCheckout(req, res) {
-    const result = await CommunityMembershipService.createCheckout(req.user, req.params);
+    const result = await CommunityMembershipService.createCheckout(req.user, req.params, req.body || {});
     return sendServiceResult(res, result, 201);
+  }
+
+  static async getMembershipBill(req, res) {
+    const result = await CommunityMembershipService.getBill(req.user, req.params);
+    return sendServiceResult(res, result);
+  }
+
+  static async cancelMembership(req, res) {
+    const result = await CommunityMembershipService.cancelAtPeriodEnd(req.user, req.params);
+    return sendServiceResult(res, result);
   }
 
   static async getMembershipSummary(req, res) {

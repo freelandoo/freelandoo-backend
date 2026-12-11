@@ -336,3 +336,42 @@ test("comparação de token: igual passa, resto não", () => {
   assert.strictEqual(Controller._sameToken("", ""), false);
   assert.strictEqual(Controller._sameToken(undefined, "abc"), false);
 });
+
+// ─────────────── A13: cobrança de assinatura (comunidade paga) ───────────────
+
+test("cobrança de assinatura de comunidade: vai para a comunidade, carimba a garantia no pago, sem intenção", async () => {
+  const h = harness({ intent: null });
+  const seen = [];
+  h.deps.memberships = () => ({
+    async handleAsaasPaymentEvent(name, payment) {
+      seen.push([name, payment.id]);
+      return name === "PAYMENT_RECEIVED" ? { ok: true, renewal: true } : { ok: true, refunded: true };
+    },
+  });
+  const service = svc.createAsaasWebhookService(h.deps);
+  const out = await service.dispatch(ev("PAYMENT_RECEIVED", pay({ id: "pay_s1", subscription: "sub_1", externalReference: "cms_5" })));
+  assert.strictEqual(out.subscription, true);
+  assert.strictEqual(out.renewal, true);
+  assert.deepStrictEqual(seen, [["PAYMENT_RECEIVED", "pay_s1"]]);
+  assert.ok(h.log.some((l) => l[0] === "hold.stamp" && l[1] === "pay_s1"));
+  assert.ok(!h.log.some((l) => l[0] === "fulfill"), "não passa pelo confirmador");
+  const r = await service.dispatch(ev("PAYMENT_REFUNDED", pay({ id: "pay_s1", subscription: "sub_1" })));
+  assert.strictEqual(r.refunded, true);
+  assert.ok(!h.log.some((l) => l[0] === "dispatch"));
+});
+
+test("Pix de assinatura encerrada devolvido na hora: não carimba garantia", async () => {
+  const h = harness({ intent: null });
+  h.deps.memberships = () => ({ async handleAsaasPaymentEvent() { return { ok: true, refunded_late: true }; } });
+  const out = await svc.createAsaasWebhookService(h.deps).dispatch(ev("PAYMENT_RECEIVED", pay({ subscription: "sub_x" })));
+  assert.strictEqual(out.refunded_late, true);
+  assert.ok(!h.log.some((l) => l[0] === "getEscrow"));
+});
+
+test("assinatura que não é de comunidade segue o caminho de sempre (intenção)", async () => {
+  const h = harness({ intent: { ...INTENT } });
+  h.deps.memberships = () => ({ async handleAsaasPaymentEvent() { return { ignored: true, reason: "not_community_membership" }; } });
+  const out = await svc.createAsaasWebhookService(h.deps).dispatch(ev("PAYMENT_RECEIVED", pay({ subscription: "sub_outro" })));
+  assert.strictEqual(out.ok, true);
+  assert.ok(h.log.some((l) => l[0] === "fulfill"));
+});

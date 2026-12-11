@@ -1325,6 +1325,174 @@ class CommunityStorage {
     return r.rowCount ? r.rows[0] : null;
   }
 
+  // ─── Trilho de custódia (mig 710, A13): assinatura na subconta do líder ─────
+  static async setMemberSubEscrow(conn, id_sub, { asaas_subscription_id, seller_user_id, platform_fee_cents, monthly_cents }) {
+    await conn.query(
+      `UPDATE public.tb_community_member_sub
+          SET payment_rail = 'asaas_escrow',
+              asaas_subscription_id = $2,
+              seller_user_id = $3,
+              platform_fee_cents = $4,
+              monthly_cents = $5,
+              updated_at = NOW()
+        WHERE id_sub = $1`,
+      [id_sub, asaas_subscription_id, seller_user_id, platform_fee_cents, monthly_cents]
+    );
+  }
+
+  // Linha pendente do trilho novo reaproveitada pelo antigo (a rota voltou): esquece a assinatura de lá.
+  static async resetMemberSubToLegacy(conn, id_sub) {
+    await conn.query(
+      `UPDATE public.tb_community_member_sub
+          SET payment_rail = 'legacy', asaas_subscription_id = NULL, seller_user_id = NULL,
+              platform_fee_cents = NULL, updated_at = NOW()
+        WHERE id_sub = $1 AND status = 'pending'`,
+      [id_sub]
+    );
+  }
+
+  static async getMemberSubByAsaasSubscription(conn, asaas_subscription_id) {
+    const r = await conn.query(
+      `SELECT * FROM public.tb_community_member_sub WHERE asaas_subscription_id = $1 LIMIT 1`,
+      [asaas_subscription_id]
+    );
+    return r.rowCount ? r.rows[0] : null;
+  }
+
+  // Mês pago: ativa e estende o "pago até" (nunca encurta: reentrega fora de ordem não volta o relógio).
+  static async activateEscrowMemberSub(conn, id_sub, paid_until) {
+    await conn.query(
+      `UPDATE public.tb_community_member_sub
+          SET status = 'active',
+              activated_at = COALESCE(activated_at, NOW()),
+              paid_until = GREATEST(COALESCE(paid_until, $2), $2),
+              updated_at = NOW()
+        WHERE id_sub = $1`,
+      [id_sub, paid_until]
+    );
+  }
+
+  static async setMemberSubStatus(conn, id_sub, status, fromStatuses) {
+    const r = await conn.query(
+      `UPDATE public.tb_community_member_sub
+          SET status = $2, updated_at = NOW()
+        WHERE id_sub = $1 AND status = ANY($3::text[])
+        RETURNING id_sub`,
+      [id_sub, status, fromStatuses]
+    );
+    return r.rowCount > 0;
+  }
+
+  // Encerra no trilho novo. access_until = até quando o acesso já pago vale (NULL = acabou agora);
+  // ended = a varredura não precisa tirar ninguém depois.
+  static async endEscrowMemberSub(conn, id_sub, { status = "canceled", access_until = null, ended = false } = {}) {
+    await conn.query(
+      `UPDATE public.tb_community_member_sub
+          SET status = $2,
+              canceled_at = COALESCE(canceled_at, NOW()),
+              access_until = $3,
+              access_ended_at = CASE WHEN $4 THEN COALESCE(access_ended_at, NOW()) ELSE access_ended_at END,
+              updated_at = NOW()
+        WHERE id_sub = $1`,
+      [id_sub, status, access_until, !!ended]
+    );
+  }
+
+  static async markMemberSubAccessEnded(conn, id_sub) {
+    await conn.query(
+      `UPDATE public.tb_community_member_sub
+          SET access_ended_at = COALESCE(access_ended_at, NOW()), updated_at = NOW()
+        WHERE id_sub = $1`,
+      [id_sub]
+    );
+  }
+
+  static async setMemberSubReminded(conn, id_sub, due) {
+    await conn.query(
+      `UPDATE public.tb_community_member_sub SET reminded_due = $2::date, updated_at = NOW() WHERE id_sub = $1`,
+      [id_sub, due]
+    );
+  }
+
+  // Idempotente por cobrança do Asaas. Retorna a linha se inseriu AGORA.
+  static async insertEscrowMemberPayment(conn, p) {
+    const r = await conn.query(
+      `INSERT INTO public.tb_community_member_payment
+         (id_sub, id_community_profile, id_owner_user, gross_cents, platform_fee_cents, net_cents,
+          stripe_invoice_id, asaas_payment_id, payment_rail, available_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$7,'asaas_escrow',$8)
+       ON CONFLICT DO NOTHING
+       RETURNING *`,
+      [p.id_sub, p.id_community_profile, p.id_owner_user, p.gross_cents, p.platform_fee_cents,
+       p.net_cents, p.asaas_payment_id, p.available_at]
+    );
+    return r.rowCount ? r.rows[0] : null;
+  }
+
+  static async getMemberPaymentByAsaasId(conn, asaas_payment_id) {
+    const r = await conn.query(
+      `SELECT * FROM public.tb_community_member_payment WHERE asaas_payment_id = $1 LIMIT 1`,
+      [asaas_payment_id]
+    );
+    return r.rowCount ? r.rows[0] : null;
+  }
+
+  // Assinatura do trilho novo de quem olha (a viva, ou a cancelada cujo mês pago ainda vale).
+  static async getViewerEscrowMemberSub(conn, id_community, id_user) {
+    const r = await conn.query(
+      `SELECT id_sub, status, paid_until, access_until
+         FROM public.tb_community_member_sub
+        WHERE id_community_profile = $1 AND id_user = $2 AND payment_rail = 'asaas_escrow'
+          AND (status IN ('pending','active','past_due')
+               OR (status = 'canceled' AND access_until > NOW() AND access_ended_at IS NULL))
+        ORDER BY created_at DESC
+        LIMIT 1`,
+      [id_community, id_user]
+    );
+    return r.rowCount ? r.rows[0] : null;
+  }
+
+  // Varredura: canceladas no fim do ciclo cujo acesso venceu.
+  static async listEscrowAccessEnded(conn, now, limit = 100) {
+    const r = await conn.query(
+      `SELECT * FROM public.tb_community_member_sub
+        WHERE payment_rail = 'asaas_escrow' AND status = 'canceled'
+          AND access_until IS NOT NULL AND access_until <= $1 AND access_ended_at IS NULL
+        ORDER BY access_until
+        LIMIT $2`,
+      [now, limit]
+    );
+    return r.rows;
+  }
+
+  // Varredura: mês vencido e não pago depois da carência.
+  static async listEscrowLapsed(conn, cutoff, limit = 100) {
+    const r = await conn.query(
+      `SELECT * FROM public.tb_community_member_sub
+        WHERE payment_rail = 'asaas_escrow' AND status IN ('active','past_due')
+          AND paid_until IS NOT NULL AND paid_until < $1
+        ORDER BY paid_until
+        LIMIT $2`,
+      [cutoff, limit]
+    );
+    return r.rows;
+  }
+
+  // Varredura: vencimento chegando e o aviso deste mês ainda não foi.
+  static async listEscrowDueSoon(conn, now, until, limit = 200) {
+    const r = await conn.query(
+      `SELECT s.*, to_char(s.paid_until AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD') AS due_date
+         FROM public.tb_community_member_sub s
+        WHERE s.payment_rail = 'asaas_escrow' AND s.status IN ('active','past_due')
+          AND s.paid_until IS NOT NULL AND s.paid_until > $1 AND s.paid_until <= $2
+          AND s.reminded_due IS DISTINCT FROM (s.paid_until AT TIME ZONE 'America/Sao_Paulo')::date
+        ORDER BY s.paid_until
+        LIMIT $3`,
+      [now, until, limit]
+    );
+    return r.rows;
+  }
+
   // Resumo pro líder: assinantes ativos + acumulados por status de repasse.
   static async getMembershipSummary(conn, id_community) {
     const subs = await conn.query(
@@ -1335,13 +1503,22 @@ class CommunityStorage {
       [id_community]
     );
     const pays = await conn.query(
-      `SELECT COALESCE(SUM(net_cents) FILTER (WHERE status = 'aguardando'), 0)::bigint AS waiting_cents,
-              COALESCE(SUM(net_cents) FILTER (WHERE status = 'aprovado'),   0)::bigint AS available_cents,
-              COALESCE(SUM(net_cents) FILTER (WHERE status = 'pago'),       0)::bigint AS paid_cents,
-              COALESCE(SUM(net_cents) FILTER (WHERE status <> 'revertido'), 0)::bigint AS total_net_cents,
+      // Trilho de custódia (mig 710): o estado vem da garantia (HELD/DISPUTED = em liberação; RELEASED = liberado
+      // NA SUBCONTA do líder, que é onde o dinheiro já está). O legado segue pelo status do repasse.
+      `SELECT COALESCE(SUM(p.net_cents) FILTER (WHERE p.status <> 'revertido' AND (
+                (p.payment_rail = 'legacy' AND p.status = 'aguardando') OR
+                (p.payment_rail = 'asaas_escrow' AND COALESCE(h.status, 'HELD') IN ('HELD','DISPUTED')))), 0)::bigint AS waiting_cents,
+              COALESCE(SUM(p.net_cents) FILTER (WHERE p.status <> 'revertido' AND (
+                (p.payment_rail = 'legacy' AND p.status = 'aprovado') OR
+                (p.payment_rail = 'asaas_escrow' AND h.status = 'RELEASED'))), 0)::bigint AS available_cents,
+              COALESCE(SUM(p.net_cents) FILTER (WHERE p.payment_rail = 'legacy' AND p.status = 'pago'), 0)::bigint AS paid_cents,
+              COALESCE(SUM(p.net_cents) FILTER (WHERE p.status <> 'revertido'), 0)::bigint AS total_net_cents,
               COUNT(*)::int AS payments_count
-         FROM public.tb_community_member_payment
-        WHERE id_community_profile = $1`,
+         FROM public.tb_community_member_payment p
+         LEFT JOIN public.tb_escrow_hold h
+           ON p.payment_rail = 'asaas_escrow'
+          AND h.flow_type = 'community_membership' AND h.source_id = p.asaas_payment_id
+        WHERE p.id_community_profile = $1`,
       [id_community]
     );
     return { ...subs.rows[0], ...pays.rows[0] };

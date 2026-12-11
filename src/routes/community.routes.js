@@ -65,6 +65,19 @@ router.post(
   asyncHandler(CommunityController.createMembershipCheckout)
 );
 
+// Trilho de custódia (A13): o Pix do mês de quem é membro pagante e "cancelar no fim do ciclo". Sem
+// requireFeature de propósito: quem já paga precisa conseguir pagar e parar de pagar mesmo com a função fechada.
+router.get(
+  "/:id_profile/membership/bill",
+  authMiddleware,
+  asyncHandler(CommunityController.getMembershipBill)
+);
+router.post(
+  "/:id_profile/membership/cancel",
+  authMiddleware,
+  asyncHandler(CommunityController.cancelMembership)
+);
+
 // Resumo das mensalidades (só líder).
 router.get(
   "/:id_profile/membership/summary",

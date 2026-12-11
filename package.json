@@ -59,6 +59,7 @@
     "test:store-escrow": "node test/store-escrow.e2e.js",
     "test:booking-escrow": "node test/booking-escrow.e2e.js",
     "test:course-academy-escrow": "node test/course-academy-escrow.e2e.js",
+    "test:community-membership-escrow": "node test/community-membership-escrow.e2e.js",
     "test:listing-order-escrow": "node test/listing-order-escrow.e2e.js",
     "test:fiscal-admin": "node test/fiscal-admin.e2e.js",
     "test:nfse-queue": "node test/nfse-queue.e2e.js",

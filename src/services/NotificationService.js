@@ -1069,6 +1069,23 @@ class NotificationService {
    * Mensalidade da academia paga pela Freelandoo (mig 310): o dono fica
    * sabendo quem pagou, quanto entra e quando o repasse fica disponível.
    */
+  // Comunidade paga no trilho de custódia (A13): o Pix do mês não debita sozinho — avisa quem tem de pagar.
+  static async notifyCommunityMembershipDue({ recipient_user_id, id_community, due_date, amount_cents }) {
+    if (!recipient_user_id || !id_community) return null;
+    const due = due_date instanceof Date ? due_date.toISOString().slice(0, 10) : due_date ? String(due_date).slice(0, 10) : null;
+    return safeNotify({
+      id_recipient_user: recipient_user_id,
+      type: "community_membership_due",
+      entity_type: "community",
+      entity_id: id_community,
+      payload: {
+        id_community,
+        due_date: due,
+        amount_cents: Number.isFinite(Number(amount_cents)) ? Number(amount_cents) : null,
+      },
+    });
+  }
+
   static async notifyAcademyFee({
     recipient_user_id,
     actor_user_id,

@@ -62,6 +62,16 @@ function brDate(d) {
   }).format(d);
 }
 
+/** O cliente do trilho de custódia (o mesmo que `charge`/`refundPayment` usam; nos testes, o dublê). */
+function rail() {
+  return deps.rail();
+}
+
+/** Agora (relógio trocável nos testes). */
+function now() {
+  return deps.now();
+}
+
 /** A rota do fluxo; rota ausente/ilegível = trilho antigo (nunca quebra a Loja de hoje). */
 async function routeOf(flow, client) {
   try {
@@ -263,6 +273,9 @@ async function refundPayment({ sellerUserId, paymentId, description, why }) {
 module.exports = {
   RAIL,
   GATEWAY_FLOOR_CENTS,
+  rail,
+  now,
+  brDate,
   routeOf,
   cleanDocument,
   rangeOf,
