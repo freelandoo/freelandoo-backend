@@ -14,6 +14,7 @@ const pool = require("../src/databases");
 const { record, reverse } = require("../src/services/finance/LedgerService");
 const { resolveRate } = require("../src/services/tax/TaxEngine");
 const { routeFor, listRoutes } = require("../src/services/payments/PaymentRouter");
+const { recordOwnRevenueSale, recordOwnRevenueRefund } = require("../src/services/finance/OwnRevenueLedgerHook");
 
 let pass = 0;
 let fail = 0;
@@ -140,6 +141,51 @@ async function expectError(client, label, sql, params, re) {
     check("fila de NFS-e aceita troca de status", true);
     await expectError(client, "uma nota por linha do livro",
       "INSERT INTO tb_fin_nfse_queue (id_ledger) VALUES ($1)", [a.entry.id_ledger], /duplicate key|unique/i);
+
+    // B2: gancho central do confirmador ───────────────────────────────────
+    const tag = "b2-" + Date.now();
+    const sess = (over = {}) => ({
+      id: tag + "-sess", provider: "mercadopago", payment_intent: tag + "-pay", amount_total: 10000,
+      metadata: { type: "premium" }, client_reference_id: "1b4e28ba-2fa1-11d2-883f-0016d3cca427",
+      mercadopago_payment: { date_approved: "2026-12-10T12:00:00Z", payer: { identification: { number: "123.456.789-09" } } },
+      ...over,
+    });
+    const h1 = await recordOwnRevenueSale(sess(), { client, feeLookup: async () => ({ fee_cents: 499 }) });
+    check("B2: premium pago grava SALE com base 100% e tarifa real",
+      h1.created === true && Number(h1.entry.gross_amount_cents) === 10000 && Number(h1.entry.third_party_amount_cents) === 0
+      && Number(h1.entry.platform_gross_revenue_cents) === 10000 && Number(h1.entry.gateway_fee_cents) === 499
+      && h1.entry.revenue_stream === "SUBSCRIPTION" && h1.entry.rail === "mp" && h1.entry.taker_doc === "12345678909", h1.entry);
+    check("B2: imposto reservado > 0 na venda", Number(h1.entry.tax_provision_cents) > 0, h1.entry.tax_provision_cents);
+    const h1b = await recordOwnRevenueSale(sess(), { client, feeLookup: async () => ({ fee_cents: 499 }) });
+    check("B2: webhook repetido não grava de novo", h1b.created === false && Number(h1b.entry.id_ledger) === Number(h1.entry.id_ledger));
+
+    const hNull = await recordOwnRevenueSale(sess({ id: tag + "-s2", payment_intent: tag + "-p2", metadata: { type: "polen_purchase" } }),
+      { client, feeLookup: async () => { throw new Error("gateway fora"); } });
+    check("B2: tarifa não apurada fica NULL e o líquido também",
+      hNull.created === true && hNull.entry.gateway_fee_cents === null && hNull.entry.platform_net_revenue_cents === null, hNull.entry);
+
+    const hThird = await recordOwnRevenueSale(sess({ id: tag + "-s3", metadata: { type: "store_cart" } }), { client });
+    const { rows: thirdRows } = await client.query("SELECT count(*)::int n FROM tb_fin_ledger WHERE source_id = $1", [tag + "-s3"]);
+    check("B2: fluxo intermediado não entra pelo gancho", hThird.skipped === "not_own_revenue" && thirdRows[0].n === 0);
+
+    const b2r1 = await recordOwnRevenueRefund({ payment_intent: tag + "-pay", amount_refunded: 4000 }, { client });
+    check("B2: estorno parcial grava REFUND negativo com imposto negativo proporcional",
+      b2r1.created === true && b2r1.entry.entry_kind === "REFUND" && Number(b2r1.entry.gross_amount_cents) === -4000
+      && Number(b2r1.entry.tax_provision_cents) < 0
+      && Math.abs(Number(b2r1.entry.tax_provision_cents) + Math.round(Number(h1.entry.tax_provision_cents) * 0.4)) <= 1
+      && Number(b2r1.entry.reverses_id_ledger) === Number(h1.entry.id_ledger), b2r1.entry);
+    const b2r1b = await recordOwnRevenueRefund({ payment_intent: tag + "-pay", amount_refunded: 4000 }, { client });
+    check("B2: o mesmo estorno repetido não grava de novo", b2r1b.skipped === "already_refunded", b2r1b);
+    const b2r2 = await recordOwnRevenueRefund({ payment_intent: tag + "-pay", amount_refunded: 10000 }, { client });
+    check("B2: estorno acumulado grava só a diferença", b2r2.created === true && Number(b2r2.entry.gross_amount_cents) === -6000, b2r2.entry);
+    const { rows: net } = await client.query(
+      "SELECT SUM(gross_amount_cents)::bigint g, SUM(tax_provision_cents)::bigint t FROM tb_fin_ledger WHERE id_ledger = $1 OR reverses_id_ledger = $1",
+      [h1.entry.id_ledger]);
+    check("B2: venda estornada inteira zera base e imposto", Number(net[0].g) === 0 && Number(net[0].t) === 0, net[0]);
+    const b2r3 = await recordOwnRevenueRefund({ payment_intent: tag + "-pay", amount_refunded: 12000 }, { client });
+    check("B2: estorno acima do bruto não passa do total", b2r3.skipped === "already_refunded", b2r3);
+    const b2r4 = await recordOwnRevenueRefund({ payment_intent: tag + "-nao-existe", amount_refunded: 100 }, { client });
+    check("B2: estorno de venda fora do livro é pulado", b2r4.skipped === "sale_not_in_ledger", b2r4);
   } catch (err) {
     fail++;
     console.error("  FAIL exceção:", err.message);

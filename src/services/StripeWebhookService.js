@@ -31,6 +31,7 @@ const CasaProductStorage = require("../storages/CasaProductStorage");
 const { isFullRefund } = require("../utils/refunds");
 const { createLogger } = require("../utils/logger");
 const { isMeuMundoSale, MM_AFFILIATE_CONTEXT } = require("../utils/meuMundoAffiliate");
+const OwnRevenueLedgerHook = require("./finance/OwnRevenueLedgerHook");
 
 const log = createLogger("StripeWebhookService");
 
@@ -957,6 +958,17 @@ async function fulfillCheckoutSession(session) {
     return result;
   }
 
+  // Livro financeiro (B2): venda de RECEITA PRÓPRIA entra com base 100% e a
+  // tarifa real. Só a lista fechada OWN_REVENUE_TYPES; os intermediados gravam
+  // o livro no próprio serviço. Falhar aqui sobe: o evento fica failed e o
+  // reenvio (entrega idempotente) grava de novo.
+  try {
+    await OwnRevenueLedgerHook.recordOwnRevenueSale(session, { log });
+  } catch (err) {
+    log.error("ledger.sale_record_fail", { session_id: session.id, meta_type: meta.type || null, message: err.message });
+    throw err;
+  }
+
   // A7: cupom Gold usado nesta compra vira "usado" (idempotente).
   if (meta.gold_coupon_id) {
     await require("./GoldCouponService").redeem(meta.gold_coupon_id, session.id);
@@ -1204,6 +1216,14 @@ async function dispatchEvent(event) {
       break;
     case "charge.refunded": {
       const charge = event.data.object;
+      // Livro (B2): estorno de receita própria vira REFUND com imposto
+      // negativo, antes da cadeia de handlers (que para no primeiro que trata).
+      try {
+        await OwnRevenueLedgerHook.recordOwnRevenueRefund(charge);
+      } catch (err) {
+        log.error("ledger.refund_record_fail", { charge_id: charge.id, message: err.message });
+        throw err;
+      }
       // ⚠️ O CARRINHO VEM ANTES DA LOJA AVULSA (mig 271): os pedidos-filhos não
       // carregam a referência de pagamento, mas se algum dia carregarem, a
       // Loja avulsa trataria UM filho e deixaria os outros pagos.
