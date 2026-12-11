@@ -329,6 +329,10 @@ const one = async (c, sql, p = []) => (await c.query(sql, p)).rows[0];
     await setRail("academy_fee", "asaas_escrow");
     check("trilho novo: 'Pagar' com o dono com conta aprovada", (await AcademyFeeService.payEnabled(ac)) === true);
     check("trilho novo: dono sem conta = sem 'Pagar'", (await AcademyFeeService.payEnabled(acNoAcc)) === false);
+    const accInfo = await AcademyFeeService.getAccount({ id_user: gymOwner }, ac.id_academy);
+    check("conta da academia diz o trilho e a conta pronta", accInfo.escrow_rail === true && accInfo.receiving_ready === true, accInfo);
+    const accNo = await AcademyFeeService.getAccount({ id_user: gymOwnerNoAcc }, acNoAcc.id_academy);
+    check("dono sem conta: receiving_ready = false", accNo.escrow_rail === true && accNo.receiving_ready === false, accNo);
 
     const cheapA = await AcademyFeeService.pay(u2, member.id_member, "mcheap");
     check("mensalidade abaixo do mínimo = below_min", cheapA.code === "below_min", cheapA);

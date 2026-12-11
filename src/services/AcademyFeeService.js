@@ -130,11 +130,16 @@ class AcademyFeeService {
         AcademyFeeStorage.getAccount(pool, id_academy),
         AcademyFeeStorage.getSettings(pool),
       ]);
+      // A12: no trilho de custódia as mensalidades novas caem na conta de recebimento do dono (/recebimentos),
+      // não na chave Pix daqui (que continua valendo para os repasses antigos).
+      const escrow = !!(await escrowRoute());
       return {
         account: this._publicAccount(acc),
         pay_callback: owned.academy.pay_callback === true,
         platform_fee_cents: settings.platform_fee_cents,
         holdback_days: settings.holdback_days,
+        escrow_rail: escrow,
+        receiving_ready: escrow ? await StoreEscrow.sellerReady(owned.academy.id_owner_user) : null,
       };
     });
   }
