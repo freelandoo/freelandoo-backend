@@ -43,6 +43,13 @@ async function expectError(client, label, sql, params, re) {
       await client.query(sql);
       console.log("  (mig 740 aplicada dentro da transação)");
     }
+    const { rows: typ } = await client.query(
+      "SELECT data_type FROM information_schema.columns WHERE table_name='tb_fin_ledger' AND column_name='buyer_user_id'");
+    if (typ[0].data_type !== "uuid") {
+      const sql = fs.readFileSync(path.join(__dirname, "../src/databases/migrations/741_fin_ledger_user_uuid.sql"), "utf8");
+      await client.query(sql);
+      console.log("  (mig 741 aplicada dentro da transação)");
+    }
 
     // Rotas ─────────────────────────────────────────────────────────────────
     const routes = await listRoutes(client);
@@ -94,11 +101,13 @@ async function expectError(client, label, sql, params, re) {
     const src = `e2e-${Date.now()}`;
     const sale = {
       entryKind: "SALE", flowType: "ads_impulso", sourceId: src, rail: "mp", revenueStream: "ADS",
-      occurredAt: new Date("2026-12-10T15:00:00Z"), grossCents: 10000, gatewayFeeCents: null, buyerUserId: null,
+      occurredAt: new Date("2026-12-10T15:00:00Z"), grossCents: 10000, gatewayFeeCents: null,
+      buyerUserId: "6f1d2c3b-0000-4000-8000-000000000042",
     };
     const a = await record(client, sale);
     check("record grava a venda", a.created === true && Number(a.entry.gross_amount_cents) === 10000);
     check("alíquota gravada na linha", Number(a.entry.tax_rate_applied) === r3.rate && Number(a.entry.tax_provision_cents) === Math.round(10000 * r3.rate), a.entry);
+    check("comprador gravado como UUID", a.entry.buyer_user_id === "6f1d2c3b-0000-4000-8000-000000000042", a.entry.buyer_user_id);
     check("tarifa não apurada → líquido NULL", a.entry.gateway_fee_cents === null && a.entry.platform_net_revenue_cents === null);
     const b = await record(client, sale);
     check("record repetido não duplica", b.created === false && b.entry.id_ledger === a.entry.id_ledger);

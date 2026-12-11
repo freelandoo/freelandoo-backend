@@ -49,7 +49,7 @@ const SALE = {
   thirdPartyCents: 0,
   gatewayFeeCents: 99,
   gatewayFeePayer: "platform",
-  buyerUserId: 42,
+  buyerUserId: "6f1d2c3b-0000-4000-8000-000000000042",
 };
 
 test("record: grava a venda com alíquota resolvida (Anexo III, 1ª faixa = 6%)", async () => {

@@ -114,7 +114,7 @@ async function record(client, input) {
       breakdown.platformGross, rateInfo.rate, breakdown.tax, rateInfo.anexoApplied,
       breakdown.net, rateInfo.idTaxProfile,
       optText(i.takerDoc), optText(i.takerName), optText(i.sellerDoc),
-      i.buyerUserId == null ? null : Number(i.buyerUserId), optText(i.itemRef),
+      optText(i.buyerUserId), optText(i.itemRef),
       i.reversesIdLedger == null ? null : Number(i.reversesIdLedger),
     ]
   );
