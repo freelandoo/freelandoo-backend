@@ -296,6 +296,90 @@ async function configureEscrow(accountId, { daysToExpire } = {}) {
   return { enabled: data.enabled !== false, daysToExpire: Number.isInteger(data.daysToExpire) ? data.daysToExpire : days };
 }
 
+/**
+ * Situação do cadastro (KYC) da subconta, pela chave DELA.
+ * Cada parte vem como `APPROVED` | `AWAITING_APPROVAL` | `PENDING` | `REJECTED`
+ * (documentação também `NOT_SENT`); `general` é a que decide se recebe Pix.
+ */
+async function getAccountStatus({ sellerApiKeyEnc } = {}) {
+  const apiKey = openSellerKey(sellerApiKeyEnc);
+  const d = await call("GET", "/myAccount/status", undefined, { apiKey });
+  return {
+    id: d.id ? String(d.id) : null,
+    commercialInfo: d.commercialInfo || null,
+    bankAccountInfo: d.bankAccountInfo || null,
+    documentation: d.documentation || null,
+    general: d.general || null,
+  };
+}
+
+/**
+ * Documentos que o Asaas pede à subconta, com o LINK de envio (`onboardingUrl`)
+ * quando ele existe.
+ *
+ * ⚠️ Logo depois de criar a conta a lista pode vir vazia (o Asaas monta em
+ * segundos) e o link pode vir `null` — a tela mostra "aguarde" e consulta de novo.
+ * Só sai daqui tipo, título, situação e link: nada de dado do titular.
+ */
+async function listAccountDocuments({ sellerApiKeyEnc } = {}) {
+  const apiKey = openSellerKey(sellerApiKeyEnc);
+  const d = await call("GET", "/myAccount/documents", undefined, { apiKey });
+  const rows = Array.isArray(d.data) ? d.data : [];
+  return rows.map((x) => ({
+    type: x.type ? String(x.type) : null,
+    title: x.title ? String(x.title).slice(0, 200) : null,
+    status: x.status ? String(x.status) : null,
+    onboardingUrl: typeof x.onboardingUrl === "string" && /^https:\/\//.test(x.onboardingUrl) ? x.onboardingUrl : null,
+  }));
+}
+
+/** Eventos que a SUBCONTA precisa nos mandar: as cobranças dela e o cadastro. */
+const SELLER_WEBHOOK_EVENTS = Object.freeze([
+  "PAYMENT_RECEIVED",
+  "PAYMENT_REFUNDED",
+  "PAYMENT_PARTIALLY_REFUNDED",
+  "PAYMENT_OVERDUE",
+  "PAYMENT_DELETED",
+  "ACCOUNT_STATUS_GENERAL_APPROVAL_APPROVED",
+  "ACCOUNT_STATUS_GENERAL_APPROVAL_REJECTED",
+  "ACCOUNT_STATUS_GENERAL_APPROVAL_PENDING",
+  "ACCOUNT_STATUS_GENERAL_APPROVAL_AWAITING_APPROVAL",
+  "ACCOUNT_STATUS_DOCUMENT_APPROVED",
+  "ACCOUNT_STATUS_DOCUMENT_REJECTED",
+  "ACCOUNT_STATUS_DOCUMENT_PENDING",
+  "ACCOUNT_STATUS_DOCUMENT_AWAITING_APPROVAL",
+]);
+
+/**
+ * Cadastra o NOSSO webhook na subconta (pela chave dela).
+ *
+ * ⚠️ O webhook da conta-mãe NÃO recebe as cobranças da subconta: sem este
+ * cadastro a venda é paga e ninguém aqui fica sabendo. O token é o mesmo que o
+ * `/webhooks/asaas` confere; ele vai no corpo para o Asaas e nunca para o log.
+ */
+async function registerSellerWebhook({ sellerApiKeyEnc, url, authToken, email } = {}) {
+  const apiKey = openSellerKey(sellerApiKeyEnc);
+  if (!/^https:\/\//.test(String(url || ""))) throw new AsaasError("URL do aviso inválida.", 400, "invalid_webhook_url");
+  if (!authToken) throw new AsaasError("Aviso sem token.", 400, "missing_webhook_token");
+  const data = await call(
+    "POST",
+    "/webhooks",
+    {
+      name: "freelandoo-recebimentos",
+      url: String(url),
+      email: email || undefined,
+      enabled: true,
+      interrupted: false,
+      apiVersion: 3,
+      authToken: String(authToken),
+      sendType: "SEQUENTIALLY",
+      events: SELLER_WEBHOOK_EVENTS,
+    },
+    { apiKey }
+  );
+  return { id: data.id ? String(data.id) : null };
+}
+
 // ──────────────────────────────── Cobrança ──────────────────────────────────
 
 /** Cliente (o comprador) DENTRO da subconta: acha pelo documento ou cria. */
@@ -496,6 +580,10 @@ module.exports = {
   // capacidades do trilho de custódia (contract.SELLER_ESCROW_CAPABILITIES)
   createSellerAccount,
   configureEscrow,
+  getAccountStatus,
+  listAccountDocuments,
+  registerSellerWebhook,
+  SELLER_WEBHOOK_EVENTS,
   createCharge,
   getEscrow,
   finishEscrow,

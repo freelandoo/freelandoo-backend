@@ -24,7 +24,8 @@
 //  PAYMENT_CONFIRMED                 → ignorado: só Pix na fase 1 (D8), e em Pix
 //                                      o que vale é o RECEIVED. Se cartão entrar
 //                                      um dia, a decisão volta para cá.
-//  ACCOUNT_STATUS_*                  → ignorado nesta fatia (KYC é da A4).
+//  ACCOUNT_STATUS_*                  → situação do cadastro da conta de recebimento
+//                                      (SellerOnboardingService; KYC, fatia A4).
 //  todo o resto                      → ignorado com motivo, 2xx (re-entrega
 //                                      infinita de evento que não lemos travaria
 //                                      a fila dos que importam).
@@ -178,6 +179,7 @@ function defaultDeps() {
     confirmer: () => require("../StripeWebhookService"),
     rail: () => require("../../integrations/payments/index").escrowRail(),
     holds: holdsDefault,
+    onboarding: () => require("./SellerOnboardingService"),
   };
 }
 
@@ -225,6 +227,9 @@ function createAsaasWebhookService(overrides = {}) {
     const name = String((body && body.event) || "").toUpperCase();
     const payment = body && body.payment;
     const kind = kindOfEvent(name);
+
+    // Cadastro da conta de recebimento: não tem cobrança no corpo.
+    if (name.startsWith("ACCOUNT_STATUS_")) return deps.onboarding().applyAccountStatusEvent(body);
 
     if (kind === EVENT_KIND.IGNORED) return { ignored: true, reason: `event_${name || "unknown"}` };
     if (!payment || !payment.id) return { ignored: true, reason: "no_payment" };

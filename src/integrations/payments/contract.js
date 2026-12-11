@@ -151,6 +151,9 @@ function providerOf(obj) {
 const SELLER_ESCROW_CAPABILITIES = Object.freeze([
   "createSellerAccount",
   "configureEscrow",
+  "getAccountStatus",
+  "listAccountDocuments",
+  "registerSellerWebhook",
   "createCharge",
   "getEscrow",
   "finishEscrow",

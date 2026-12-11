@@ -75,7 +75,7 @@ function harness({ intent = null, sellerKey = "v1:sealed", escrow = { id: "esc_1
       },
     },
   };
-  return { service: svc.createAsaasWebhookService(deps), log, state, claimed };
+  return { service: svc.createAsaasWebhookService(deps), deps, log, state, claimed };
 }
 
 const INTENT = {
@@ -189,13 +189,32 @@ test("pago depois de expirado: nada entregue, motivo próprio", async () => {
   assert.ok(!h.log.some((l) => l[0] === "fulfill"));
 });
 
-test("split nunca libera nada; CONFIRMED e eventos de conta são ignorados", async () => {
-  for (const name of ["PAYMENT_SPLIT_DONE", "PAYMENT_SPLIT_CANCELLED", "PAYMENT_CONFIRMED", "ACCOUNT_STATUS_GENERAL_APPROVAL_APPROVED", "PAYMENT_CREATED"]) {
+test("split nunca libera nada; CONFIRMED e eventos sem leitura são ignorados", async () => {
+  for (const name of ["PAYMENT_SPLIT_DONE", "PAYMENT_SPLIT_CANCELLED", "PAYMENT_CONFIRMED", "PAYMENT_CREATED"]) {
     const h = harness({ intent: INTENT });
     const r = await h.service.dispatch(ev(name));
     assert.strictEqual(r.ignored, true, name);
     assert.strictEqual(h.log.length, 0, `${name} mexeu em algo`);
   }
+});
+
+test("ACCOUNT_STATUS_* vai ao cadastro da conta de recebimento, sem tocar em cobrança", async () => {
+  const h = harness({ intent: INTENT });
+  const seen = [];
+  const service = svc.createAsaasWebhookService({
+    ...h.deps,
+    onboarding: () => ({
+      async applyAccountStatusEvent(body) {
+        seen.push(body.event);
+        return { ok: true, status: "APPROVED" };
+      },
+    }),
+  });
+  const body = { id: "evt_acc", event: "ACCOUNT_STATUS_GENERAL_APPROVAL_APPROVED", accountStatus: { id: "acc_1", general: "APPROVED" } };
+  assert.deepStrictEqual(await service.dispatch(body), { ok: true, status: "APPROVED" });
+  assert.deepStrictEqual(seen, ["ACCOUNT_STATUS_GENERAL_APPROVAL_APPROVED"]);
+  assert.strictEqual(svc.eventKey(body), "asaas:ACCOUNT_STATUS_GENERAL_APPROVAL_APPROVED:evt:evt_acc");
+  assert.strictEqual(h.log.length, 0);
 });
 
 test("cobrança que não é nossa / de outro provedor: ignorada, 2xx", async () => {
