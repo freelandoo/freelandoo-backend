@@ -138,8 +138,10 @@ class MeuMundoCharSaleService {
             : null,
         });
       }
+      // A8: a faixa que o Pix aceita (a rota pode ter mínimo maior que o do jogo) — a aba não deixa anunciar fora dela
+      const pay = await require("./MeuMundoCharSaleMarketService").payRange();
       return {
-        rules: R.publicRules(),
+        rules: { ...R.publicRules(), payMinCents: pay.payMinCents, payMaxCents: pay.payMaxCents },
         seller: { block: R.sellerBlock({ open: openN, ...seller }), age18: seller.age != null && seller.age >= R.DESIGN.MIN_AGE, cpf: seller.cpf, verified: seller.verified },
         characters: list,
       };

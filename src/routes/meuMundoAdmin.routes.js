@@ -163,7 +163,11 @@ router.post("/char-sale/list", ...admin, rateLimit.mmItems, asyncHandler(MeuMund
 router.post("/char-sale/:id/price", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.charSalePrice));
 router.post("/char-sale/:id/cancel", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.charSaleCancel));
 router.post("/char-sale/:id/buy", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.charSaleBuy));
+router.get("/char-sale/open", ...admin, asyncHandler(MeuMundoController.charSaleOpen));
+router.get("/char-sale/orders", ...admin, asyncHandler(MeuMundoController.charSaleOrders));
 router.get("/char-sale/orders/:id", ...admin, asyncHandler(MeuMundoController.charSaleOrder));
+router.get("/char-sale/admin", ...ferramenta, asyncHandler(MeuMundoController.charSaleAdmin));
+router.post("/char-sale/orders/:id/chargeback", ...ferramenta, rateLimit.mmItems, asyncHandler(MeuMundoController.charSaleChargeback));
 // A7 (D13): fila de revisão de preço fora da curva (a tela é da A8)
 router.get("/char-sale/review", ...ferramenta, asyncHandler(MeuMundoController.charSaleReviewQueue));
 router.post("/char-sale/:id/review", ...ferramenta, rateLimit.mmItems, asyncHandler(MeuMundoController.charSaleReviewDecide));

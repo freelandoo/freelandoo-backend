@@ -399,6 +399,12 @@ const charSaleBuy = async (req, res) => reply(res, await charSaleCheckout().buy(
 const charSaleReviewQueue = async (req, res) => reply(res, await charSale().reviewQueue());
 const charSaleReviewDecide = async (req, res) => reply(res, await charSale().reviewDecide(req.user.id_user, req.params.id, req.body || {}));
 const charSaleOrder = async (req, res) => reply(res, await charSaleCheckout().getOrder(req.user.id_user, req.params.id));
+// A8 — vitrine do comprador, minhas compras e vendas, painel do admin e decisão do estorno tardio
+const charSaleMarket = () => require("../services/MeuMundoCharSaleMarketService");
+const charSaleOpen = async (req, res) => reply(res, await charSaleMarket().open(req.user.id_user));
+const charSaleOrders = async (req, res) => reply(res, await charSaleMarket().orders(req.user.id_user));
+const charSaleAdmin = async (req, res) => reply(res, await charSaleMarket().adminOverview());
+const charSaleChargeback = async (req, res) => reply(res, await charSaleMarket().chargebackDecide(req.user.id_user, req.params.id, req.body || {}));
 async function gachaHistory(req, res) {
   return reply(res, await gacha().history(req.user.id_user, req.query || {}));
 }
@@ -634,6 +640,7 @@ module.exports = {
   resetMyProgress,
   marketBrowse, marketMine, marketDetail, marketList, marketCancel, marketBuy,
   charSaleMine, charSaleList, charSalePrice, charSaleCancel, charSaleBuy, charSaleOrder, charSaleReviewQueue, charSaleReviewDecide,
+  charSaleOpen, charSaleOrders, charSaleAdmin, charSaleChargeback,
   gachaGet, gachaPull, gachaRecover, gachaHistory, gachaCollection, gachaTickets, characterSummon, characterFragmentsBuy, inviteClaim, inviteGet, inviteReward,
   clanGet,
   clanChoose,
