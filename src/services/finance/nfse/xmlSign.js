@@ -174,6 +174,7 @@ function signXml(xml, { tag, id }, cert, { alg } = {}) {
  * Recalcula o digest do elemento referenciado e verifica o SignatureValue com o certificado do KeyInfo.
  */
 function verifySignedXml(signed) {
+  signed = String(signed).replace(/^﻿?<\?xml[^>]*\?>\s*/, ""); // a declaração não entra na assinatura
   const root = /^<([A-Za-z]+) xmlns="([^"]+)"[^>]*>/.exec(signed);
   if (!root) return { ok: false, reason: "root" };
   const ns = root[2];

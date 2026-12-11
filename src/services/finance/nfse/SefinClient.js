@@ -44,8 +44,15 @@ function baseUrlFor(name, env = process.env) {
   return (env.NFSE_API_BASE_URL || BASE_URLS[name]).replace(/\/+$/, "");
 }
 
+// A Sefin recusa sem a declaração de codificação (E1229 "Xml não está utilizando codificação UTF-8").
+const XML_DECL = '<?xml version="1.0" encoding="UTF-8"?>';
+function withXmlDecl(xml) {
+  const s = String(xml).replace(/^﻿/, "");
+  return /^<\?xml\s/.test(s) ? s : XML_DECL + s;
+}
+
 function gzipB64(xml) {
-  return zlib.gzipSync(Buffer.from(xml, "utf8")).toString("base64");
+  return zlib.gzipSync(Buffer.from(withXmlDecl(xml), "utf8")).toString("base64");
 }
 
 function unGzipB64(b64) {

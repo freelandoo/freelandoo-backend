@@ -141,12 +141,13 @@ test("cliente: GZip+Base64 no envio, chave e número lidos da resposta", async (
   const out = await client.emit("<DPS/>");
   assert.strictEqual(seen[0].method, "POST");
   assert.strictEqual(seen[0].path, "/nfse");
-  assert.strictEqual(zlib.gunzipSync(Buffer.from(seen[0].body.dpsXmlGZipB64, "base64")).toString(), "<DPS/>");
+  assert.strictEqual(zlib.gunzipSync(Buffer.from(seen[0].body.dpsXmlGZipB64, "base64")).toString(), '<?xml version="1.0" encoding="UTF-8"?><DPS/>');
   assert.strictEqual(out.accessKey, "2".repeat(50));
   assert.strictEqual(out.number, "15");
   assert.strictEqual(out.processedAt, "2026-12-11T12:00:00-03:00");
   assert.deepStrictEqual(parseNfseXml(nfseXml).accessKey, "2".repeat(50));
-  assert.strictEqual(unGzipB64(gzipB64("ç")), "ç");
+  assert.strictEqual(unGzipB64(gzipB64("ç")), '<?xml version="1.0" encoding="UTF-8"?>ç');
+  assert.strictEqual(unGzipB64(gzipB64('<?xml version="1.0"?><a/>')), '<?xml version="1.0"?><a/>');
 });
 
 test("cliente: 4xx = recusa com a lista de erros; 5xx/rede = transitório; 404 em /dps = null", async () => {
