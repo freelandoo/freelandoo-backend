@@ -31,6 +31,9 @@ const ERRORS = {
   notCapsule: ["Esse personagem não está na cápsula", 409],
   final: ["Ele já morreu: a Nívea o guardou só para a mistura", 409],
   listed: ["Esse personagem já está anunciado no Mercado", 409],
+  // A7 (11/12/2026): personagem comprado em R$ durante a garantia / estornado depois dela
+  warranty: ["Personagem comprado em garantia: ele não pode ser descongelado, misturado nem vendido até a garantia acabar", 409],
+  lockedDispute: ["Esse personagem está travado por uma contestação de pagamento; a equipe vai decidir", 409],
   last: ["Você não pode vender o seu último personagem", 409],
   openMax: ["Você já tem o máximo de anúncios abertos", 409],
   price: ["Preço fora da faixa do Mercado", 400],
@@ -226,6 +229,9 @@ class MeuMundoMarketService {
       const others = await othersOf(c, idUser, id, { id: ctx.row.id_character, s });
       const code = M.canList({ status: row.status, final: Life.isFinal(st), mine: true, listed: !!(await openListing(c, id)), others, open: await openCount(c, idUser) });
       if (code) return fail(code);
+      // A7: comprado em R$ na garantia (ou travado por estorno tardio) não vai ao Mercado
+      const held = await require("./MeuMundoCharSaleCheckoutService").lockOf(c, id);
+      if (held) return fail(held);
       // a espécie de quem não tem (personagem antigo da classe) fica gravada: depois de vendido, não depende do dono
       const k = await clanOf(c, idUser);
       const species = speciesOf(row.species, k.clan);

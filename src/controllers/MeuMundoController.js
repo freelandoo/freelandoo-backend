@@ -396,6 +396,8 @@ const charSalePrice = async (req, res) => reply(res, await charSale().price(req.
 const charSaleCancel = async (req, res) => reply(res, await charSale().cancel(req.user.id_user, req.params.id, req.body || {}));
 const charSaleCheckout = () => require("../services/MeuMundoCharSaleCheckoutService");
 const charSaleBuy = async (req, res) => reply(res, await charSaleCheckout().buy(req.user.id_user, req.params.id));
+const charSaleReviewQueue = async (req, res) => reply(res, await charSale().reviewQueue());
+const charSaleReviewDecide = async (req, res) => reply(res, await charSale().reviewDecide(req.user.id_user, req.params.id, req.body || {}));
 const charSaleOrder = async (req, res) => reply(res, await charSaleCheckout().getOrder(req.user.id_user, req.params.id));
 async function gachaHistory(req, res) {
   return reply(res, await gacha().history(req.user.id_user, req.query || {}));
@@ -631,7 +633,7 @@ async function adminStatus(_req, res) {
 module.exports = {
   resetMyProgress,
   marketBrowse, marketMine, marketDetail, marketList, marketCancel, marketBuy,
-  charSaleMine, charSaleList, charSalePrice, charSaleCancel, charSaleBuy, charSaleOrder,
+  charSaleMine, charSaleList, charSalePrice, charSaleCancel, charSaleBuy, charSaleOrder, charSaleReviewQueue, charSaleReviewDecide,
   gachaGet, gachaPull, gachaRecover, gachaHistory, gachaCollection, gachaTickets, characterSummon, characterFragmentsBuy, inviteClaim, inviteGet, inviteReward,
   clanGet,
   clanChoose,

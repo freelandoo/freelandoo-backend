@@ -48,6 +48,7 @@ async function bootstrap(pool) {
     .filter((f) => /^\d{3}_meu_mundo/.test(f) && Number(f.slice(0, 3)) >= 291 && !/^(303|312)_/.test(f))
     .sort();
   for (const f of all) await pool.query(fs.readFileSync(path.join(MIG, f), "utf8"));
+  await require("./helpers/mmCharSale").charSaleTables(pool); // A7: trava de garantia lê o pedido e a garantia
 }
 
 async function main() {

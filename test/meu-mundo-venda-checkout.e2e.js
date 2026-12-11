@@ -41,7 +41,7 @@ async function bootstrap(pool) {
   for (const file of fs.readdirSync(dir).filter((f) => /^\d{3}_meu_mundo/.test(f) && Number(f.slice(0, 3)) >= 291 && !/^(303|312)_/.test(f)).sort()) {
     await pool.query(fs.readFileSync(path.join(dir, file), "utf8"));
   }
-  for (const f of ["700_pagamentos_seller_account_escrow.sql", "703_mm_char_sale_checkout.sql"]) {
+  for (const f of ["700_pagamentos_seller_account_escrow.sql", "703_mm_char_sale_checkout.sql", "704_mm_char_sale_warranty.sql"]) {
     await pool.query(fs.readFileSync(path.join(dir, f), "utf8"));
   }
   await pool.query(fs.readFileSync(path.join(dir, "703_mm_char_sale_checkout.sql"), "utf8")); // idempotente
@@ -83,7 +83,7 @@ async function main() {
     enabled: () => true,
     rail: () => rail,
     routeFor: async () => ({ rail: "asaas_escrow", revenueStream: "CHARACTER_MARKETPLACE_FEE", feePercent: 0, feeFixedCents: 0, minCents: 1000, maxCents: 200000, releaseDays: 8 }),
-    receivingAccount: async (db, u) => (approved.has(u) ? { userId: u, apiKeyEnc: `enc:${u}`, docNumber: "52998224725", walletId: `w_${u}` } : null),
+    receivingAccount: async (db, u) => (approved.has(u) ? { userId: u, apiKeyEnc: `enc:${u}`, docNumber: `doc-${u}`, walletId: `w_${u}` } : null),
     intents: fakeIntents,
     ledger: () => ({ async record(c, e) { ledger.push(e); } }),
   });

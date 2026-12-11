@@ -55,7 +55,12 @@ const ERRORS = {
   final: ["Ele já morreu: a Nívea o guardou só para a mistura", 409],
   // F7 (09/12/2026): anunciado no Mercado = travado (cancele o anúncio antes)
   listed: ["Esse personagem está anunciado no Mercado: cancele o anúncio antes", 409],
+  // A7 (11/12/2026): personagem comprado em R$ durante a garantia / estornado depois dela
+  warranty: ["Personagem comprado em garantia: ele não pode ser descongelado, misturado nem vendido até a garantia acabar", 409],
+  lockedDispute: ["Esse personagem está travado por uma contestação de pagamento; a equipe vai decidir", 409],
 };
+const charLock = (db, id) => require("./MeuMundoCharSaleCheckoutService").lockOf(db, id);
+
 
 /** AGE (03/12/2026): etapa, selo e se já morreu — o que a mistura e a tela leem. */
 function ageOfState(s) {
@@ -356,6 +361,8 @@ class MeuMundoCharacterService {
       if (target.status !== "capsule") return fail("notCapsule");
       if (Life.isFinal(rowToState(target))) return fail("final");
       if (await MarketService().openListing(c, target.id_character)) return fail("listed");
+      const held = await charLock(c, target.id_character);
+      if (held) return fail(held);
       const before = Soul.soulOf(s).temper;
       const frozen = await freezeActive(c, s, ctx, "swap");
       if (frozen) return frozen;
@@ -385,6 +392,11 @@ class MeuMundoCharacterService {
       const activeId = ctx.row.id_character;
       // F7: anunciado no Mercado não entra na mistura (antes de qualquer outra conferência)
       for (const id of [a, b]) if (await MarketService().openListing(c, id)) return fail("listed");
+      // A7: comprado em R$ ainda na garantia (ou travado por estorno tardio) não entra na mistura
+      for (const id of [a, b]) {
+        const held = await charLock(c, id);
+        if (held) return fail(held);
+      }
       const parents = [];
       for (const id of [a, b]) {
         const row = id === activeId ? ctx.row : await LS.lockCharacter(c, idUser, id);

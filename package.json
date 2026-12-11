@@ -101,6 +101,7 @@
     "test:meu-mundo-mercado": "node test/meu-mundo-mercado.e2e.js",
     "test:meu-mundo-venda": "node test/meu-mundo-venda.e2e.js",
     "test:meu-mundo-venda-checkout": "node test/meu-mundo-venda-checkout.e2e.js",
+    "test:meu-mundo-venda-garantia": "node test/meu-mundo-venda-garantia.e2e.js",
     "test:meu-mundo-economia": "node test/meu-mundo-economia.e2e.js",
     "test:meu-mundo-chat": "node --test test/meu-mundo-chat.e2e.js",
     "test:academy-partner": "node test/academy-partner.e2e.js",

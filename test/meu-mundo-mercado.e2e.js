@@ -37,6 +37,7 @@ async function bootstrap(pool) {
     await pool.query(sql);
     if (file.startsWith("488_")) await pool.query(sql); // idempotente
   }
+  await require("./helpers/mmCharSale").charSaleTables(pool); // A7: trava de garantia lê o pedido e a garantia
 }
 
 async function main() {

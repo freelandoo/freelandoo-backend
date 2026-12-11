@@ -164,6 +164,9 @@ router.post("/char-sale/:id/price", ...admin, rateLimit.mmItems, asyncHandler(Me
 router.post("/char-sale/:id/cancel", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.charSaleCancel));
 router.post("/char-sale/:id/buy", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.charSaleBuy));
 router.get("/char-sale/orders/:id", ...admin, asyncHandler(MeuMundoController.charSaleOrder));
+// A7 (D13): fila de revisão de preço fora da curva (a tela é da A8)
+router.get("/char-sale/review", ...ferramenta, asyncHandler(MeuMundoController.charSaleReviewQueue));
+router.post("/char-sale/:id/review", ...ferramenta, rateLimit.mmItems, asyncHandler(MeuMundoController.charSaleReviewDecide));
 // gacha-v1: convites (o convidado registra o cupom na 1ª entrada; quem convidou escolhe o prêmio)
 router.post("/invite/claim", ...admin, rateLimit.mmItems, asyncHandler(MeuMundoController.inviteClaim));
 router.get("/invite", ...admin, asyncHandler(MeuMundoController.inviteGet));

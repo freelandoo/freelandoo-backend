@@ -1243,6 +1243,9 @@ async function dispatchEvent(event) {
         log.error("ledger.refund_record_fail", { charge_id: charge.id, message: err.message });
         throw err;
       }
+      // A7: venda de personagem do Meu Mundo (pedido achado pelo id do pagamento Asaas).
+      const charSaleResult = await require("./MeuMundoCharSaleCheckoutService").handleChargeRefunded(charge);
+      if (charSaleResult && !charSaleResult.ignored) break;
       // ⚠️ O CARRINHO VEM ANTES DA LOJA AVULSA (mig 271): os pedidos-filhos não
       // carregam a referência de pagamento, mas se algum dia carregarem, a
       // Loja avulsa trataria UM filho e deixaria os outros pagos.

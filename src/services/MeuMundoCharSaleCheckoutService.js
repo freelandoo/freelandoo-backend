@@ -12,10 +12,15 @@
 //    (pagou depois do prazo, outro comprador já levou, anúncio cancelado) = ESTORNO na hora, pedido
 //    'refunded_late', e o confirmador recebe `{ error }` (não entregou).
 //  • expireSession: pedido pendente vira 'expired' e a reserva sai (se ainda for dele).
-// O que devolve o personagem num estorno DENTRO da garantia é a fatia A7.
+//  • A7 — handleChargeRefunded (cadeia charge.refunded do confirmador): estorno total DENTRO da garantia
+//    devolve o personagem ao vendedor (troca 'refund', certidão ganha "venda desfeita", nada apagado), livro
+//    REFUND; estorno DEPOIS de liberado = pedido 'chargeback', personagem fica com o comprador TRAVADO
+//    (lockedDispute) e a equipe é avisada. lockOf(db, id) é a trava que descongelar/misturar/anunciar leem.
+//    Antifraude da D13 no buy: mesmo documento dos dois lados, 5 vendas/compras pagas em 24 h, anúncio em revisão.
 
 const { createLogger } = require("../utils/logger");
 const R = require("../utils/mmItems/rules/charSale");
+const { isFullRefund } = require("../utils/refunds");
 
 const log = createLogger("MeuMundoCharSaleCheckout");
 
@@ -38,6 +43,10 @@ const ERRORS = {
   rail: ["O pagamento por Pix não está disponível agora", 503],
   charge: ["Não foi possível gerar o Pix. Tente de novo", 502],
   order: ["Pedido não encontrado", 404],
+  review: ["Este anúncio está em revisão pela equipe. Tente de novo mais tarde", 409],
+  sameOwner: ["Comprador e vendedor não podem ser a mesma pessoa", 409],
+  sellerDaily: ["Este vendedor chegou ao limite de vendas de hoje. Tente amanhã", 429],
+  buyerDaily: ["Você chegou ao limite de compras de hoje. Tente amanhã", 429],
 };
 const fail = (code) => {
   const [error, statusCode] = ERRORS[code] || ["Não foi possível", 400];
@@ -66,6 +75,7 @@ function defaultDeps() {
     capsuleCount: (c, idUser) => require("../storages/MeuMundoLifeStorage").capsuleCount(c, idUser),
     capsuleSlots: () => require("../utils/meuMundoCharacters").CAPSULE.SLOTS,
     insertEvents: (c, id, ev) => require("../storages/MeuMundoLifeStorage").insertEvents(c, id, ev),
+    alert: (a) => require("./OpsAlertService").send(a),
   };
 }
 
@@ -121,6 +131,7 @@ function createCharSaleCheckout(overrides = {}) {
       if (!l || l.currency !== "brl") return fail("listing");
       if (l.status !== "open") return fail("closed");
       if (l.id_seller === idBuyer) return fail("own");
+      if (l.review_status === "pending") return fail("review");
 
       // Reserva do PRÓPRIO comprador ainda valendo: devolve o mesmo pedido (2 cliques = 1 Pix).
       if (l.reserved_by === idBuyer && l.reserved_until && new Date(l.reserved_until).getTime() > now.getTime()) {
@@ -144,6 +155,17 @@ function createCharSaleCheckout(overrides = {}) {
       if (!seller) return fail("sellerAccount");
       const buyer = await deps.receivingAccount(c, idBuyer);
       if (!buyer) return fail("buyerAccount");
+      // Antifraude (D13): mesmo documento, teto de 5 por dia de cada lado (pagos nas últimas 24 h).
+      const day = new Date(now.getTime() - 86400 * 1000);
+      const n24 = async (col, id) =>
+        Number((await c.query(`SELECT COUNT(*)::int AS n FROM tb_mm_char_order WHERE ${col} = $1 AND paid_at > $2`, [id, day])).rows[0].n);
+      const deal = R.dealBlock({
+        sellerDoc: seller.docNumber,
+        buyerDoc: buyer.docNumber,
+        sellerSales24h: await n24("id_seller", l.id_seller),
+        buyerBuys24h: await n24("id_buyer", idBuyer),
+      });
+      if (deal) return fail(deal);
       const u = (await c.query(`SELECT nome, email FROM tb_user WHERE id_user = $1`, [idBuyer])).rows[0] || {};
 
       const { platformFeeCents } = deps.splitAmounts(price, route);
@@ -367,7 +389,104 @@ function createCharSaleCheckout(overrides = {}) {
     return { order: publicOrder(o) };
   }
 
-  return { buy, confirmPaidSession, expireSession, getOrder };
+  /**
+   * A7 — charge.refunded (cadeia do confirmador). Só reconhece pedido desta venda (pelo id do pagamento).
+   * Estorno parcial: ignorado com log (como nos outros fluxos). Total:
+   *  • garantia ainda aberta (HELD/DISPUTED) ou fechada por decisão de estorno → o personagem VOLTA ao vendedor;
+   *  • garantia já liberada (RELEASED) → 'chargeback': fica com o comprador, travado, e a equipe é avisada.
+   */
+  async function handleChargeRefunded(charge) {
+    const ref = typeof charge.payment_intent === "string" ? charge.payment_intent : (charge.payment_intent && charge.payment_intent.id) || null;
+    if (!ref) return { ignored: true };
+    const found = (await deps.pool.query(`SELECT id_order FROM tb_mm_char_order WHERE asaas_payment_id = $1`, [ref])).rows[0];
+    if (!found) return { ignored: true };
+    if (!isFullRefund(charge)) {
+      log.warn("refund.partial_ignored", { id_order: found.id_order });
+      return { handled: false, partial: true };
+    }
+    const now = deps.now();
+    const out = await tx(async (c) => {
+      const o = (await c.query(`SELECT * FROM tb_mm_char_order WHERE id_order = $1 FOR UPDATE`, [found.id_order])).rows[0];
+      if (o.status === "refunded" || o.status === "refunded_late" || o.status === "chargeback") return { duplicate: true, id_order: o.id_order };
+      if (o.status !== "paid") {
+        // estorno de pedido que nunca foi entregue (pendente/vencido): só fecha
+        await c.query(`UPDATE tb_mm_char_order SET status = 'refunded_late', closed_at = $2, updated_at = now() WHERE id_order = $1`, [o.id_order, now]);
+        return { closed: true, id_order: o.id_order };
+      }
+      const h = (await c.query(
+        `SELECT * FROM public.tb_escrow_hold WHERE flow_type = $1 AND source_id = $2 FOR UPDATE`,
+        [FLOW, String(o.id_order)]
+      )).rows[0];
+      const ch = (await c.query(`SELECT id_user, status FROM tb_mm_character WHERE id_character = $1 FOR UPDATE`, [o.id_character])).rows[0];
+      const released = h && h.status === "RELEASED";
+      // Devolver só se o personagem ainda está, congelado, com quem comprou (a trava garante isso na garantia).
+      const canReturn = !released && ch && ch.id_user === o.id_buyer && ch.status === "capsule";
+      if (!canReturn) {
+        await c.query(`UPDATE tb_mm_char_order SET status = 'chargeback', closed_at = $2, updated_at = now() WHERE id_order = $1`, [o.id_order, now]);
+        await deps.insertEvents(c, o.id_character, [
+          { at: now, kind: "char_sale_chargeback", data: { order: o.id_order, released: !!released } },
+        ]);
+        return { chargeback: true, order: o, released: !!released };
+      }
+      await deps.transferOwnership(c, {
+        idCharacter: o.id_character,
+        from: o.id_buyer,
+        to: o.id_seller,
+        reason: "refund",
+        trade: { kind: "refund", currency: "brl", price: Number(o.price_cents), idListing: o.id_listing, idOrder: o.id_order },
+      });
+      await c.query(`UPDATE tb_mm_char_order SET status = 'refunded', closed_at = $2, updated_at = now() WHERE id_order = $1`, [o.id_order, now]);
+      if (h && (h.status === "HELD" || h.status === "DISPUTED")) {
+        await c.query(
+          `UPDATE public.tb_escrow_hold SET status = 'REFUNDED', resolved_at = COALESCE(resolved_at, $2), updated_at = now() WHERE id_hold = $1`,
+          [h.id_hold, now]
+        );
+      }
+      await deps.insertEvents(c, o.id_character, [
+        { at: now, kind: "char_sale_refunded", data: { order: o.id_order, priceCents: Number(o.price_cents) } },
+      ]);
+      await c.query("SAVEPOINT char_sale_refund_ledger");
+      try {
+        await deps.ledger().reverse(c, { flowType: FLOW, sourceId: String(o.id_order), entryKind: "REFUND", refundCents: Number(o.price_cents) });
+        await c.query("RELEASE SAVEPOINT char_sale_refund_ledger");
+      } catch (err) {
+        await c.query("ROLLBACK TO SAVEPOINT char_sale_refund_ledger");
+        log.error("ledger.refund_fail", { id_order: o.id_order, code: (err && (err.code || err.message)) || null });
+      }
+      return { returned: true, id_order: o.id_order };
+    });
+    if (out.chargeback) {
+      log.error("order.chargeback", { id_order: out.order.id_order, released: out.released });
+      await Promise.resolve()
+        .then(() => deps.alert({
+          subject: "Venda de personagem estornada depois da garantia",
+          summary: "Estorno de personagem vendido fora da garantia: personagem travado, decidir",
+          ref: String(out.order.id_order).slice(0, 8),
+          lines: [`Pedido ${out.order.id_order}`, `Valor R$ ${(Number(out.order.price_cents) / 100).toFixed(2)}`],
+        }))
+        .catch((err) => log.error("alert.fail", { id_order: out.order.id_order, message: err && err.message }));
+      return { handled: true, chargeback: true };
+    }
+    if (out.returned) log.info("order.refunded", { id_order: out.id_order });
+    return { handled: true, ...(out.duplicate ? { duplicate: true } : {}) };
+  }
+
+  /** A trava do personagem (descongelar, misturar, anunciar): 'warranty' | 'lockedDispute' | null. */
+  async function lockOf(db, idCharacter) {
+    const r = (await db.query(
+      `SELECT o.status AS order_status, h.status AS hold_status
+         FROM tb_mm_char_order o
+         JOIN tb_mm_character ch ON ch.id_character = o.id_character AND ch.id_user = o.id_buyer
+         LEFT JOIN public.tb_escrow_hold h ON h.flow_type = $2 AND h.source_id = o.id_order::text
+        WHERE o.id_character = $1 AND o.status IN ('paid', 'chargeback')
+        ORDER BY o.paid_at DESC NULLS LAST
+        LIMIT 1`,
+      [idCharacter, FLOW]
+    )).rows[0];
+    return r ? R.lockOf({ orderStatus: r.order_status, holdStatus: r.hold_status }) : null;
+  }
+
+  return { buy, confirmPaidSession, expireSession, getOrder, handleChargeRefunded, lockOf };
 }
 
 const service = createCharSaleCheckout();
@@ -381,4 +500,6 @@ module.exports = {
   confirmStripeSession: (s) => service.confirmPaidSession(s),
   expireSession: (s) => service.expireSession(s),
   getOrder: (u, id) => service.getOrder(u, id),
+  handleChargeRefunded: (charge) => service.handleChargeRefunded(charge),
+  lockOf: (db, id) => service.lockOf(db, id),
 };

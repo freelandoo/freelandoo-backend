@@ -24,6 +24,13 @@ const DESIGN = {
   MIN_AGE: 18,
   // anúncios em R$ abertos por pessoa
   OPEN_MAX: 5,
+  // A7 (D13, antifraude): vendas pagas por conta em 24 h (e compras, do lado de quem compra)
+  DAILY_MAX: 5,
+  // preço acima de REVIEW_MULT × a mediana da espécie → revisão manual antes de poder ser comprado
+  REVIEW_MULT: 3,
+  // a mediana só vale com pelo menos isso de vendas da espécie nos últimos MEDIAN_DAYS dias
+  MEDIAN_MIN_SAMPLES: 3,
+  MEDIAN_DAYS: 90,
 };
 
 /** Origem que nunca vende por R$. */
@@ -118,4 +125,53 @@ function publicRules() {
   };
 }
 
-module.exports = { CHAR_SALE_VERSION, DESIGN, BLOCKED_ORIGINS, ageYears, canSell, sellerBlock, priceError, platformFee, split, publicRules };
+// ───────────── A7 (11/12/2026): garantia no jogo e antifraude (D13/D14 do master de pagamentos) ─────────────
+
+/** Mediana de uma lista de centavos (inteiro, arredondado). null = lista vazia. */
+function median(list) {
+  const xs = (list || []).map(Number).filter((n) => Number.isFinite(n) && n > 0).sort((x, y) => x - y);
+  if (!xs.length) return null;
+  const m = xs.length >> 1;
+  return xs.length % 2 ? xs[m] : Math.round((xs[m - 1] + xs[m]) / 2);
+}
+
+/**
+ * Preço fora da curva da espécie? Com menos de MEDIAN_MIN_SAMPLES vendas não há curva: não revisa.
+ * Devolve { review, medianCents }.
+ */
+function reviewOf(priceCents, recentPrices) {
+  const prices = (recentPrices || []).filter((n) => Number(n) > 0);
+  if (prices.length < DESIGN.MEDIAN_MIN_SAMPLES) return { review: false, medianCents: null };
+  const med = median(prices);
+  return { review: Number(priceCents) > DESIGN.REVIEW_MULT * med, medianCents: med };
+}
+
+/**
+ * A trava do personagem comprado (D14). Recebe o pedido mais recente em que o DONO ATUAL é o comprador:
+ *  orderStatus 'paid' + garantia HELD/DISPUTED → 'warranty' (não descongela, não mistura, não revende);
+ *  orderStatus 'chargeback' (estorno depois de liberado) → 'lockedDispute' (até o admin decidir).
+ */
+function lockOf({ orderStatus, holdStatus } = {}) {
+  if (orderStatus === "chargeback") return "lockedDispute";
+  if (orderStatus === "paid" && (holdStatus === "HELD" || holdStatus === "DISPUTED")) return "warranty";
+  return null;
+}
+
+const digits = (v) => String(v || "").replace(/\D/g, "");
+
+/**
+ * Antifraude na hora de comprar (D13): mesmo documento dos dois lados, ou o teto de 5 por dia
+ * (vendas pagas de quem vende; compras pagas de quem compra). null = pode.
+ */
+function dealBlock({ sellerDoc, buyerDoc, sellerSales24h, buyerBuys24h } = {}) {
+  const a = digits(sellerDoc), b = digits(buyerDoc);
+  if (a && b && a === b) return "sameOwner";
+  if (Number(sellerSales24h) >= DESIGN.DAILY_MAX) return "sellerDaily";
+  if (Number(buyerBuys24h) >= DESIGN.DAILY_MAX) return "buyerDaily";
+  return null;
+}
+
+module.exports = {
+  CHAR_SALE_VERSION, DESIGN, BLOCKED_ORIGINS, ageYears, canSell, sellerBlock, priceError, platformFee, split, publicRules,
+  median, reviewOf, lockOf, dealBlock,
+};
