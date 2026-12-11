@@ -82,6 +82,7 @@ const liveClusterRoutes = require("./liveCluster.routes");
 const liveClusterAdminRoutes = require("./liveClusterAdmin.routes");
 const fraudAdminRoutes = require("./fraudAdmin.routes");
 const accountingAdminRoutes = require("./accountingAdmin.routes");
+const fiscalAdminRoutes = require("./fiscalAdmin.routes");
 const polenProductsRoutes = require("./polenProducts.routes");
 const polenProductsAdminRoutes = require("./polenProductsAdmin.routes");
 const xpBoostRoutes = require("./xpBoost.routes");
@@ -321,6 +322,8 @@ module.exports = (app) => {
   app.use("/admin/live-clusters", liveClusterAdminRoutes);
   app.use("/admin/fraud", fraudAdminRoutes);
   app.use("/admin/accounting", accountingAdminRoutes);
+  // Painel fiscal — configuração (Projeto B, B3): categorias, perfil, folha e rotas.
+  app.use("/admin/fiscal", fiscalAdminRoutes);
   app.use("/live-clusters", liveClusterRoutes);
   app.use("/polens", polenProductsRoutes);
   app.use("/admin/polens", polenProductsAdminRoutes);
