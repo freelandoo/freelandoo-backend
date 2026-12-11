@@ -87,6 +87,14 @@ const CPF_PERDIDA = "39053344705"; // a Sefin falsa emite mas "perde" a resposta
     if (!c743.length) await rawQuery(mig("743_fin_nfse_queue_taker.sql"));
     await rawQuery(mig("747_fin_nfse_emission.sql"));
     await rawQuery(mig("747_fin_nfse_emission.sql")); // idempotente
+    await rawQuery("UPDATE tb_fin_nfse_issuer SET cnpj = NULL, legal_name = NULL WHERE id = 1");
+    await rawQuery(mig("748_fin_nfse_issuer_default.sql"));
+    const { rows: iss } = await rawQuery("SELECT cnpj, legal_name, needs_accountant, municipio_ibge FROM tb_fin_nfse_issuer WHERE id = 1");
+    const iss0 = iss[0];
+    await rawQuery("UPDATE tb_fin_nfse_issuer SET cnpj = '11222333000181' WHERE id = 1");
+    await rawQuery(mig("748_fin_nfse_issuer_default.sql"));
+    const { rows: iss2 } = await rawQuery("SELECT cnpj FROM tb_fin_nfse_issuer WHERE id = 1");
+    await rawQuery("UPDATE tb_fin_nfse_issuer SET cnpj = NULL, legal_name = NULL WHERE id = 1");
     console.log("  (migs 740/741/188/743/747 conferidas dentro da transação)");
     // Base limpa para a fila: o teste conta o que a varredura fez.
     await rawQuery("UPDATE tb_fin_nfse_queue SET status = 'CANCELED' WHERE status IN ('PENDING','ERROR')");
@@ -157,6 +165,9 @@ const CPF_PERDIDA = "39053344705"; // a Sefin falsa emite mas "perde" a resposta
     });
     await new Promise((r) => sefin.listen(0, "127.0.0.1", r));
     const sefinUrl = `https://127.0.0.1:${sefin.address().port}/SefinNacional`;
+
+    check("748: PJ CODEWORKS como prestador padrão, a confirmar, sem município", iss0.cnpj === "66276281000118" && /CODEWORKS/.test(iss0.legal_name) && iss0.needs_accountant === true && iss0.municipio_ibge === null, iss0);
+    check("748 não sobrescreve CNPJ já preenchido", iss2[0].cnpj === "11222333000181", iss2[0]);
 
     // mTLS de verdade: sem o certificado do cliente o servidor recusa.
     const noCert = await new Promise((resolve) => {

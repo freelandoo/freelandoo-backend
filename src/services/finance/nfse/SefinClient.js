@@ -98,7 +98,10 @@ function describe(status, body) {
   return `HTTP ${status}`;
 }
 
-/** Transporte real: https com o PFX no TLS (mTLS). */
+/**
+ * Transporte real: https com mTLS. Usa a chave e o certificado já extraídos do PFX (PEM) em vez do PFX cru: os A1
+ * ICP-Brasil costumam vir com RC2-40/3DES, que o OpenSSL 3 do Node recusa ao ler PKCS#12 no TLS.
+ */
 function httpsTransport({ baseUrl, cert, ca }) {
   return ({ method, path, body }) =>
     new Promise((resolve, reject) => {
@@ -110,8 +113,8 @@ function httpsTransport({ baseUrl, cert, ca }) {
           hostname: url.hostname,
           port: url.port || 443,
           path: url.pathname + url.search,
-          pfx: cert.pfx,
-          passphrase: cert.passphrase,
+          key: cert.keyPem,
+          cert: cert.certPem + (cert.chainPem || ""),
           ...(ca ? { ca } : {}),
           rejectUnauthorized: true,
           timeout: TIMEOUT_MS,

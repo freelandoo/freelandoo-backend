@@ -67,6 +67,12 @@ function loadPfx(pfx, passphrase) {
   const leaf = certBags.map((b) => b.cert).find((c) => c && forge.pki.publicKeyToPem(c.publicKey) === pubPem);
   if (!leaf) throw new CertError("cert_no_leaf", "o arquivo não tem o certificado da chave");
 
+  // Cadeia (ACs intermediárias) que vier no arquivo: vai junto no TLS para o servidor montar o caminho até a raiz.
+  const chainPem = certBags
+    .map((b) => b.cert)
+    .filter((c) => c && c !== leaf)
+    .map((c) => forge.pki.certificateToPem(c))
+    .join("");
   const certDer = forge.asn1.toDer(forge.pki.certificateToAsn1(leaf)).getBytes();
   const certB64 = forge.util.encode64(certDer);
   const subject = leaf.subject.attributes.map((a) => `${a.shortName || a.name}=${a.value}`).join(", ");
@@ -84,6 +90,7 @@ function loadPfx(pfx, passphrase) {
     passphrase: passphrase || "",
     keyPem: forge.pki.privateKeyToPem(keyBag.key),
     certPem: forge.pki.certificateToPem(leaf),
+    chainPem,
     certB64,
     subject,
     cnpj,
