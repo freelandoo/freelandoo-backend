@@ -127,6 +127,10 @@ const server = app.listen(PORT, () => {
   const SubscriptionEndService = require("./src/services/SubscriptionEndService");
   SubscriptionEndService.startSweeper();
 
+  // Garantia de 8 dias do trilho de custódia (A5): libera no dia certo, executa a decisão das contestações e
+  // avisa quando uma contestação chega ao D-1 sem decisão. Sem esta varredura o dinheiro do vendedor fica travado.
+  require("./src/services/payments/EscrowGuard").startSweeper();
+
   // Catálogo de alimentos (TACO curada): seed idempotente fill-if-absent.
   // Falha não derruba o boot (fitness fica sem catálogo até o próximo deploy).
   const { seedTacoFoods } = require("./scripts/seed-taco");

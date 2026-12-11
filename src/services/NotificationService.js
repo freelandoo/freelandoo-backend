@@ -762,6 +762,24 @@ class NotificationService {
 
   // Contestação NÃO remove ninguém (§7.3) — por isso a notificação avisa que
   // há divergência, e não que a pessoa foi recusada.
+  /**
+   * Garantia de 8 dias (trilho de custódia): contestação aberta (→ vendedor), respondida (→ comprador),
+   * decidida (→ os dois). O payload leva só o id da garantia e o necessário para a frase.
+   */
+  static async notifyEscrowDispute({ recipient_user_id, actor_user_id, type, id_hold, payload }) {
+    const TYPES = ["escrow_dispute_opened", "escrow_dispute_answered", "escrow_dispute_decided"];
+    if (!recipient_user_id || !id_hold || !TYPES.includes(type)) return null;
+    return safeNotify({
+      id_recipient_user: recipient_user_id,
+      id_recipient_profile: null,
+      type,
+      id_actor_user: actor_user_id || null,
+      entity_type: "escrow_hold",
+      entity_id: null,
+      payload: { id_hold: Number(id_hold), ...(payload || {}) },
+    });
+  }
+
   static async notifyResidenceContested({
     recipient_user_id,
     actor_user_id,

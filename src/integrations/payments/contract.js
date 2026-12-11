@@ -158,6 +158,7 @@ const SELLER_ESCROW_CAPABILITIES = Object.freeze([
   "getEscrow",
   "finishEscrow",
   "refund",
+  "getPaymentStatus",
   "getChargeFee",
 ]);
 

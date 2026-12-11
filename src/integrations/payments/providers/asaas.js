@@ -568,6 +568,18 @@ async function getChargeFee(paymentId, { sellerApiKeyEnc } = {}) {
   return { grossCents: gross, netCents: net, feeCents: fee >= 0 && fee <= gross ? fee : null };
 }
 
+/**
+ * Situação da cobrança (só o que o EscrowGuard precisa para não pedir o mesmo
+ * estorno duas vezes). `refunding` = estorno já pedido ou feito.
+ */
+const REFUND_STATUSES = new Set(["REFUNDED", "REFUND_REQUESTED", "REFUND_IN_PROGRESS"]);
+async function getPaymentStatus(paymentId, { sellerApiKeyEnc } = {}) {
+  const apiKey = sellerApiKeyEnc ? openSellerKey(sellerApiKeyEnc) : undefined;
+  const p = await call("GET", `/payments/${requireId(paymentId, "Cobrança")}`, undefined, { apiKey });
+  const status = p && p.status ? String(p.status) : null;
+  return { status, refunding: status !== null && REFUND_STATUSES.has(status) };
+}
+
 module.exports = {
   name: NAME,
   AsaasError,
@@ -588,6 +600,7 @@ module.exports = {
   getEscrow,
   finishEscrow,
   refund,
+  getPaymentStatus,
   getChargeFee,
   // só para os testes
   _internal: { redactPath, resetWalletCache: () => (cachedWallet = null) },

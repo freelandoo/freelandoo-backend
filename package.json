@@ -53,6 +53,7 @@
     "test:fin-ledger": "node test/fin-ledger.e2e.js",
     "test:ads-wallet": "node test/ads-wallet.e2e.js",
     "test:seller-onboarding": "node test/seller-onboarding.e2e.js",
+    "test:escrow-dispute": "node test/escrow-dispute.e2e.js",
     "test:fiscal-admin": "node test/fiscal-admin.e2e.js",
     "test:subscription-end": "node test/subscription-end.e2e.js",
     "test:atendimento-ai": "node test/atendimento-ai.e2e.js",
