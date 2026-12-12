@@ -85,7 +85,7 @@ const SOURCES = Object.freeze({
     url: "https://datasus.saude.gov.br",
     frequency: "anual",
     status: "pending",
-    note: "Internações (SIH) e atenção básica (e-Gestor). Mortalidade infantil e homicídios vêm do SIM/SINASC (datasus_sim) e leitos do CNES (datasus_cnes).",
+    note: "Internações (SIH). Atenção básica vem da API do Ministério (datasus_aps). Mortalidade infantil e homicídios vêm do SIM/SINASC (datasus_sim) e leitos do CNES (datasus_cnes).",
   },
   datasus_sim: {
     name: "DATASUS — SIM (óbitos) e SINASC (nascidos vivos)",
@@ -100,6 +100,13 @@ const SOURCES = Object.freeze({
     frequency: "mensal",
     status: "active",
     note: "Leitos de internação existentes (SUS e não SUS) por município do estabelecimento, última competência importada.",
+  },
+  datasus_aps: {
+    name: "Ministério da Saúde — Cobertura da Atenção Primária (e-Gestor)",
+    url: "https://relatorioaps.saude.gov.br/cobertura/aps",
+    frequency: "mensal",
+    status: "active",
+    note: "Cobertura potencial da APS pelas equipes de Saúde da Família e de Atenção Primária cadastradas, sobre a população oficial. API pública, sem chave.",
   },
   mds: {
     name: "Ministério do Desenvolvimento Social",
@@ -244,8 +251,9 @@ const INDICATORS = Object.freeze([
   I("sau.nascidos_vivos", "saude", "Nascidos vivos", "people", "datasus_sim", {
     method: "SINASC, por município de residência da mãe.",
   }),
-  I("sau.atencao_basica", "saude", "Cobertura da atenção básica", "pct", "datasus", {
+  I("sau.atencao_basica", "saude", "Cobertura da atenção básica", "pct", "datasus_aps", {
     direction: "higher", rule: { green: 80, yellow: 60 },
+    method: "Cobertura potencial da Atenção Primária (relatório oficial do Ministério da Saúde): capacidade das equipes cadastradas ÷ população. Última competência mensal publicada.",
   }),
   I("sau.disponibilidade", "saude", "Disponibilidade de atendimento (leitos por mil hab.)", "index", "datasus_cnes", {
     direction: "higher", rule: { green: 2.5, yellow: 1.5 }, derived: true,

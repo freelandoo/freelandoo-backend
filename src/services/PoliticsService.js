@@ -17,6 +17,7 @@ const { buildStatus, validateRule } = require("../utils/politicsStatus");
 const sidra = require("../integrations/politics/sidra");
 const siconfi = require("../integrations/politics/siconfi");
 const transparencia = require("../integrations/politics/transparencia");
+const aps = require("../integrations/politics/aps");
 const Simulator = require("../politics/simulator/contracts");
 const { createLogger, runWithLogs } = require("../utils/logger");
 
@@ -34,6 +35,9 @@ const BF_STALE_DAYS = 30;
 const BF_PER_TICK = 20;
 const AMEND_SOURCE = "portal_emendas"; // + _AAAA, cod_municipio = SIDRA_ALL
 const AMEND_STALE_DAYS = 7;
+// Cobertura da Atenção Primária (API aberta do Ministério): lote mensal.
+const APS_SOURCE = "datasus_aps";
+const APS_STALE_DAYS = 15;
 /** Anos de emenda sendo importados agora. */
 const amendInflight = new Map();
 
@@ -240,6 +244,22 @@ class PoliticsService {
     }
   }
 
+  /** Cobertura APS da competência mais recente, todas as cidades de uma vez. */
+  static async importAps() {
+    try {
+      const { comp, rows } = await aps.fetchLatest();
+      if (!comp) throw new Error("nenhuma competência publicada nos últimos 6 meses");
+      const cods = [...(await PoliticsStorage.ibgeIndex(pool)).values()];
+      const n = await PoliticsStorage.upsertObservations(pool, aps.toObservations(comp, rows, cods), APS_SOURCE);
+      await PoliticsStorage.markFetch(pool, SIDRA_ALL, APS_SOURCE, { ok: true });
+      log.info("aps.imported", { comp, rows: n });
+      return { comp, rows: n };
+    } catch (e) {
+      await PoliticsStorage.markFetch(pool, SIDRA_ALL, APS_SOURCE, { ok: false, error: e.message }).catch(() => {});
+      throw e;
+    }
+  }
+
   /** Dispara o ano em segundo plano (a rota de admin não espera ~6 min). */
   static startAmendmentsImport(year) {
     if (transparencia.status() !== "active") return { status: "needs_key" };
@@ -337,6 +357,7 @@ class PoliticsService {
   static async adminImport(body) {
     const what = String(body?.what || "");
     if (what === "sidra") return this.importSidra("all");
+    if (what === "aps") return this.importAps();
     if (what === "amendments") {
       const year = Number(body?.year) || new Date().getUTCFullYear() - 1;
       if (year < 2014 || year > new Date().getUTCFullYear()) return { error: "Ano inválido." };
@@ -348,7 +369,7 @@ class PoliticsService {
       await this.refreshSiconfi(cod);
       return { ok: true };
     }
-    return { error: "Informe what = sidra | amendments | city." };
+    return { error: "Informe what = sidra | aps | amendments | city." };
   }
 
   // ─── Varredor ──────────────────────────────────────────────────────────────
@@ -368,6 +389,11 @@ class PoliticsService {
       const bulk = await PoliticsStorage.lastFetch(pool, SIDRA_ALL, "ibge_sidra");
       if (!bulk || Date.now() - new Date(bulk.fetched_at).getTime() > SIDRA_STALE_DAYS * DAY_MS) {
         await this.importSidra("all").catch((e) => log.warn("sweep.sidra.fail", { error: e.message }));
+      }
+
+      const apsLast = await PoliticsStorage.lastFetch(pool, SIDRA_ALL, APS_SOURCE);
+      if (!apsLast || Date.now() - new Date(apsLast.fetched_at).getTime() > APS_STALE_DAYS * DAY_MS) {
+        await this.importAps().catch((e) => log.warn("sweep.aps.fail", { error: e.message }));
       }
 
       const olderThan = new Date(Date.now() - SICONFI_STALE_DAYS * DAY_MS);

@@ -401,3 +401,18 @@ test("CNES: leitos de internação (sem UTI e hospital-dia) e taxa por mil", () 
   const d = crossDerive([{ key: "pop", year: 2026, value: 200000 }, { key: "sau.leitos_n", year: 2026, value: 500 }]);
   assert.equal(get(d, "sau.disponibilidade"), 2.5);
 });
+
+test("APS: volta mês a mês até achar a competência publicada", async () => {
+  const APS = require("../../src/integrations/politics/aps");
+  const asked = [];
+  const fetchImpl = async (url) => {
+    asked.push(/nuCompInicio=(\d+)/.exec(url)[1]);
+    const rows = asked.length < 3 ? [] : [{ coMunicipioIbge: "355030", qtCobertura: 59.031 }, { coMunicipioIbge: "999999", qtCobertura: 10 }, { coMunicipioIbge: "110001", qtCobertura: null }];
+    return { ok: true, json: async () => rows };
+  };
+  const { comp, rows } = await APS.fetchLatest({ fetchImpl, now: new Date(Date.UTC(2026, 11, 11)) });
+  assert.deepEqual(asked, ["202611", "202610", "202609"]);
+  assert.equal(comp, "202609");
+  const obs = APS.toObservations(comp, rows, [3550308, 1100015]);
+  assert.deepEqual(obs.map((o) => [o.cod, o.key, o.year, o.value]), [[3550308, "sau.atencao_basica", 2026, 59.03]]);
+});
