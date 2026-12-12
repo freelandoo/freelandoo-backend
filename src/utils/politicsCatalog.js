@@ -175,8 +175,10 @@ const SOURCES = Object.freeze({
     name: "LDO municipal (anexo de renúncia de receita)",
     url: "",
     frequency: "anual",
-    status: "pending",
-    note: "Renúncias e incentivos fiscais. Sem base nacional consolidada.",
+    // Sem base nacional: a LDO não vai ao SICONFI e a DCA I-C só traz receita
+    // bruta e deduções (conferido em SP/2024). Não é "ainda não ligada".
+    status: "no_national_source",
+    note: "Renúncias e incentivos fiscais, e a margem da LDO. A LDO não é enviada ao Tesouro e não existe base nacional: só o documento de cada cidade.",
   },
 });
 
