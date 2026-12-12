@@ -15,6 +15,7 @@ const rateLimit = require("../middlewares/rateLimit");
 const asyncHandler = require("../utils/asyncHandler");
 const { sendServiceResult } = require("../utils/sendServiceResult");
 const PoliticsService = require("../services/PoliticsService");
+const PoliticsSimulatorService = require("../services/PoliticsSimulatorService");
 
 const router = Router();
 const admin = [authMiddleware, roleMiddleware("Administrator")];
@@ -33,6 +34,10 @@ router.get("/ranking", rateLimit.politics, send((req) => PoliticsService.ranking
 router.get("/sources", send(() => PoliticsService.sources()));
 router.get("/simulator", optionalAuthMiddleware, send((req) => PoliticsService.simulator(req.user)));
 router.get("/simulator/preview/:ibge", rateLimit.politics, send((req) => PoliticsService.simulatorPreview(req.params.ibge)));
+router.get("/simulator/model", send(() => PoliticsSimulatorService.model()));
+router.post("/simulator/enroll", authMiddleware, rateLimit.politics, send((req) => PoliticsSimulatorService.enroll(req.user)));
+router.get("/simulator/me", authMiddleware, send((req) => PoliticsSimulatorService.me(req.user)));
+router.put("/simulator/me/decisions", authMiddleware, send((req) => PoliticsSimulatorService.decide(req.user, req.body || {})));
 
 router.get("/admin/rules", ...admin, send(() => PoliticsService.listRules()));
 router.put("/admin/rules/:key", ...admin, send((req) => PoliticsService.setRule(req.user, req.params.key, req.body || {})));

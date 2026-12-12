@@ -172,3 +172,57 @@ test("simulador: programa cobra implantação e manutenção e mexe no alvo", ()
   const sp = (r) => r.state.cash12.reduce((a, c) => a + c.spend, 0);
   assert.ok(sp(on) > sp(off));
 });
+
+const { seasonOf, targetMonth } = require("../../src/politics/simulator/season");
+
+test("simulador: temporada = mês do calendário em Brasília, 48 meses espalhados", () => {
+  // 31/12 22:00 BRT = 01/01 01:00 UTC → ainda dezembro
+  const s = seasonOf(new Date("2027-01-01T01:00:00Z"));
+  assert.equal(s.id, "2026-12");
+  assert.equal(s.startsAt.toISOString(), "2026-12-01T03:00:00.000Z");
+  assert.equal(s.endsAt.toISOString(), "2027-01-01T03:00:00.000Z");
+  assert.equal(targetMonth(s, new Date("2026-11-30T00:00:00Z")), 0);
+  assert.equal(targetMonth(s, s.startsAt), 0);
+  const half = new Date((s.startsAt.getTime() + s.endsAt.getTime()) / 2);
+  assert.equal(targetMonth(s, half), 24);
+  assert.equal(targetMonth(s, s.endsAt), 48);
+  assert.equal(targetMonth(seasonOf(new Date("2027-02-10T12:00:00Z")), new Date("2027-03-05T00:00:00Z")), 48);
+});
+
+test("simulador: alcançar o mês é idempotente e a resposta ao imprevisto vale uma vez só", () => {
+  const { _internal } = require("../../src/services/PoliticsSimulatorService");
+  const s = snap();
+  // semente com imprevisto cedo
+  let seed = 0;
+  let firstEvent = null;
+  for (seed = 1; seed < 500; seed++) {
+    const r = E.simulate(s, { seed, months: 20 });
+    if (r.state.events.length) { firstEvent = r.state.events[0]; break; }
+  }
+  assert.ok(firstEvent, "achou semente com imprevisto");
+  const ev = MODEL.EVENTS.find((e) => e.key === firstEvent.key);
+  const session = { snapshot: s, state: E.initState(s, seed), decisions: E.defaultDecisions(s) };
+  const atEvent = _internal.advance(session, firstEvent.month);
+  assert.equal(atEvent.state.pending.key, ev.key);
+  const choice = ev.options[1].key;
+  const after = _internal.advance({ ...atEvent, decisions: { ...atEvent.decisions, eventChoice: choice } }, 20);
+  assert.equal(after.state.events[0].choice, choice);
+  assert.equal(after.decisions.eventChoice, null, "a resposta sai depois de usada");
+  const again = _internal.advance(after, 20);
+  assert.deepEqual(again.state, after.state, "mês já jogado não roda de novo");
+  // em lotes ou de uma vez dá o mesmo
+  const oneShot = _internal.advance({ ...session, decisions: { ...session.decisions } }, 20);
+  const steps = _internal.advance(_internal.advance({ ...session }, 7), 20);
+  assert.deepEqual(oneShot.state.values, steps.state.values);
+});
+
+test("simulador: o selo não depende da ordem das chaves (JSONB reordena)", () => {
+  const s = snap();
+  const r = E.simulate(s, { seed: 11, plan: () => ({ programs: ["busca_ativa"], shares: { saude: 24 } }) });
+  const shuffle = (v) => {
+    if (Array.isArray(v)) return v.map(shuffle);
+    if (v && typeof v === "object") return Object.fromEntries(Object.keys(v).reverse().map((k) => [k, shuffle(v[k])]));
+    return v;
+  };
+  assert.equal(E.scoreState(s, shuffle(r.state)).auditHash, r.result.auditHash);
+});

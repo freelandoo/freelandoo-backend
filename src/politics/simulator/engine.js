@@ -191,6 +191,14 @@ function initState(snapshot, seed, model = DEFAULT_MODEL) {
 
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
+/** JSON com chaves em ordem: o JSONB do Postgres reordena as chaves, e o selo
+ * não pode depender de onde o estado ficou guardado. */
+function canonical(v) {
+  if (Array.isArray(v)) return `[${v.map(canonical).join(",")}]`;
+  if (v && typeof v === "object") return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(",")}}`;
+  return JSON.stringify(v === undefined ? null : v);
+}
+
 function programFraction(def, p, m, model) {
   const frac = (e, upTo) => clamp((upTo - p.start - e.lag) / e.ramp, 0, 1);
   return def.effects.map((e) => {
@@ -432,7 +440,7 @@ function scoreState(snapshot, state, model = DEFAULT_MODEL) {
   const gross = wsum ? (acc / wsum) * model.SCORE.scale : 0;
   const penalty = state.penalties.total * model.SCORE.penaltyPerMonth;
   const score = round(gross - penalty, 2);
-  const auditHash = crypto.createHash("sha256").update(JSON.stringify({
+  const auditHash = crypto.createHash("sha256").update(canonical({
     v: model.VERSION, seed: state.seed, cod: snapshot.cod, month: state.month,
     decisions: state.decisionLog, events: state.events, score,
   })).digest("hex");
