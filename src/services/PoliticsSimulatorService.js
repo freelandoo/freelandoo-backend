@@ -14,6 +14,7 @@ const SimStorage = require("../storages/PoliticsSimStorage");
 const PoliticsService = require("./PoliticsService");
 const Engine = require("../politics/simulator/engine");
 const Rules = require("../politics/simulator/rules");
+const Sectors = require("../politics/simulator/sectors");
 const { seasonOf, targetMonth } = require("../politics/simulator/season");
 const { createLogger, runWithLogs } = require("../utils/logger");
 
@@ -112,9 +113,10 @@ function view(season, session, now) {
 class PoliticsSimulatorService {
   /** A tabela pública do modelo (o jogador vê de onde sai cada número). */
   static model() {
-    const { VERSION, ENVELOPES, FLOORS, LIMITS, RELATIONSHIPS, ECONOMY, PROGRAMS, EVENTS, SCORE_MAP, SCORE_WEIGHTS, SCORE, calibrationNotes } = Rules.modelFor(Rules.CURRENT);
+    const { VERSION, ENVELOPES, FLOORS, LIMITS, RELATIONSHIPS, ECONOMY, PROGRAMS, EVENTS, SCORE_MAP, SCORE_WEIGHTS, SCORE, calibrationNotes, ACTIONS, SECTORS } = Rules.modelFor(Rules.CURRENT);
     return { version: VERSION, envelopes: ENVELOPES, floors: FLOORS, limits: LIMITS, relationships: RELATIONSHIPS, economy: ECONOMY,
-      programs: PROGRAMS, events: EVENTS, score_map: SCORE_MAP, score_weights: SCORE_WEIGHTS, score: SCORE, calibration_notes: calibrationNotes };
+      programs: PROGRAMS, events: EVENTS, score_map: SCORE_MAP, score_weights: SCORE_WEIGHTS, score: SCORE, calibration_notes: calibrationNotes,
+      actions: ACTIONS || [], sectors: SECTORS || {} };
   }
 
   static async enroll(user, { now = new Date() } = {}) {
@@ -311,6 +313,80 @@ class PoliticsSimulatorService {
           ? { nacional: pos.total_nacional, uf: pos.total_uf, cidade: pos.total_cidade }
           : { nacional: 0, uf: 0, cidade: 0 },
       };
+    });
+  }
+
+  /**
+   * GET /me/city (fatia A3): o HUD e os 15 prédios da cidade 3D. Popularidade
+   * e confiança chegam na A8, XP/nível na A10 (até lá: nulo / 0 / 1).
+   * Caixa = resultado acumulado do mandato (ledger, modelo 2027.2+); nulo nas
+   * sessões do 2027.1, que não têm ledger.
+   */
+  static async city(user, { now = new Date() } = {}) {
+    return runWithLogs(log, "city", () => ({ id_user: user?.id_user }), async () => {
+      const season = await SimStorage.ensureSeason(pool, seasonOf(now), Rules.CURRENT);
+      const s = await this._withSession(season, user.id_user, now, (x) => x);
+      if (!s) return { session: null, hud: null, buildings: [] };
+      const model = modelOf(s);
+      const pos = await SimStorage.positions(pool, { seasonId: season.id, sessionId: s.id });
+      return {
+        session: {
+          id: s.id, cod_municipio: s.cod_municipio, municipio: { nome: s.snapshot.nome, uf: s.snapshot.uf },
+          season_id: season.id, model_version: s.model_version,
+        },
+        hud: {
+          role: "prefeito",
+          month: s.state.month,
+          monthsTotal: model.months,
+          treasury_cents: s.state.cashCents ?? null,
+          popularity: null,
+          trust: null,
+          rank: pos ? pos.nacional : null,
+          xp: 0,
+          level: 1,
+          pending_results: false,
+        },
+        buildings: Sectors.cityBuildings(s.snapshot, s.state, s.decisions, model),
+      };
+    });
+  }
+
+  /** GET /me/sector/:sector — por enquanto só "saude" (os outros na A6). */
+  static async sector(user, sector, { now = new Date() } = {}) {
+    if (!Sectors.SECTOR_IDS.includes(sector)) return { error: "Setor desconhecido.", statusCode: 400 };
+    if (!Sectors.READY.includes(sector)) return { error: "Este setor ainda não abriu no simulador.", statusCode: 404, code: "setor_em_breve" };
+    return runWithLogs(log, "sector", () => ({ id_user: user?.id_user, sector }), async () => {
+      const season = await SimStorage.ensureSeason(pool, seasonOf(now), Rules.CURRENT);
+      const s = await this._withSession(season, user.id_user, now, (x) => x);
+      if (!s) return { error: "Inscreva-se na temporada primeiro.", statusCode: 404 };
+      const model = modelOf(s);
+      return {
+        month: s.state.month, model_version: s.model_version,
+        ...Sectors.healthSector(s.snapshot, s.state, s.decisions, model),
+      };
+    });
+  }
+
+  /**
+   * POST /me/preview — projeção contrafactual SEM commit: nada é gravado além
+   * do relógio (que anda sozinho em qualquer leitura). Horizonte padrão 12
+   * meses, até o fim da temporada.
+   */
+  static async preview(user, body = {}, { now = new Date() } = {}) {
+    return runWithLogs(log, "preview", () => ({ id_user: user?.id_user }), async () => {
+      const changes = body.changes;
+      if (!changes || typeof changes !== "object" || Array.isArray(changes)) return { error: "Envie { changes: { … } }.", statusCode: 400 };
+      const season = await SimStorage.ensureSeason(pool, seasonOf(now), Rules.CURRENT);
+      const s = await this._withSession(season, user.id_user, now, (x) => x);
+      if (!s) return { error: "Inscreva-se na temporada primeiro.", statusCode: 404 };
+      const model = modelOf(s);
+      const left = model.months - s.state.month;
+      if (left <= 0) return { error: "A temporada já terminou para esta cidade.", statusCode: 409 };
+      const asked = body.months == null ? 12 : Number.parseInt(body.months, 10);
+      if (!Number.isInteger(asked) || asked < 1 || asked > model.months) return { error: `months deve ser inteiro de 1 a ${model.months}.`, statusCode: 400 };
+      const p = Engine.project(s.snapshot, s.state, s.decisions, changes, { months: Math.min(asked, left), model });
+      if (p.error) return { error: p.error, statusCode: 400 };
+      return { model_version: s.model_version, ...p };
     });
   }
 

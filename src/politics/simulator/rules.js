@@ -9,13 +9,15 @@
 // modelo, senão a versão antiga deixa de ser reproduzível.
 
 const M2027_1 = require("./model");
+const M2027_2 = require("./model-2027-2");
 
 const MODELS = Object.freeze({
   [M2027_1.VERSION]: M2027_1,
+  [M2027_2.VERSION]: M2027_2,
 });
 
 /** Versão que nasce nas temporadas NOVAS. */
-const CURRENT = M2027_1.VERSION;
+const CURRENT = M2027_2.VERSION;
 
 /** O modelo de uma versão congelada. Versão desconhecida = erro (nunca cair na atual em silêncio). */
 function modelFor(version) {

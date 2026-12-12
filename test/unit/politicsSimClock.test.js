@@ -63,7 +63,8 @@ test("relógio: antes do início = 0; depois do fim = 48", () => {
 });
 
 test("rulesVersion: versão congelada é resolvida; desconhecida é erro, nunca a atual em silêncio", () => {
-  assert.equal(Rules.CURRENT, "2027.1");
+  assert.equal(Rules.CURRENT, "2027.2");
+  assert.equal(Rules.modelFor("2027.2").VERSION, "2027.2");
   assert.equal(Rules.modelFor("2027.1").VERSION, "2027.1");
   assert.throws(() => Rules.modelFor("2099.9"), /modelo desconhecido/);
   assert.ok(Rules.versions().includes(Rules.CURRENT));

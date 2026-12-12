@@ -15,6 +15,7 @@
 const crypto = require("crypto");
 const DEFAULT_MODEL = require("./model");
 const { canExecute } = require("./contracts");
+const Sectors = require("./sectors");
 
 // ─── Sorteio reproduzível ────────────────────────────────────────────────────
 function fnv1a(str) {
@@ -49,6 +50,8 @@ const dimin = (z) => Math.sign(z) * Math.log1p(Math.abs(z)); // retorno decresce
 
 // ─── Retrato ─────────────────────────────────────────────────────────────────
 const FISCAL_SIM = ["fis.resultado", "fis.pessoal_rcl", "fis.dcl_rcl", "fis.investimento_pct"];
+/** Contagens sem regra que o setor saúde usa (capacidade e demanda). */
+const RAW_KEYS = ["sau.leitos_n", "sau.internacoes_sus_n"];
 
 /**
  * Retrato inicial a partir do payload de `PoliticsService.getMunicipio`
@@ -105,7 +108,23 @@ function snapshotFromStatus(status, model = DEFAULT_MODEL) {
     };
   }
 
+  // Modelos com setores (2027.2+) guardam também contagens sem regra (leitos,
+  // internações) e o ano/fonte de cada indicador, para o painel do prédio.
+  const sectorExtra = {};
+  if (model.SECTORS) {
+    const raw = {};
+    for (const k of RAW_KEYS) if (val(k) != null) raw[k] = val(k);
+    const meta = {};
+    for (const k of [...Object.keys(indicators), ...Object.keys(raw)]) {
+      const i = ind[k];
+      if (i && (i.year != null || i.source)) meta[k] = { year: i.year ?? null, source: i.source?.name ?? null };
+    }
+    sectorExtra.raw = raw;
+    sectorExtra.meta = meta;
+  }
+
   return {
+    ...sectorExtra,
     modelVersion: model.VERSION,
     cod: status.municipio?.cod_municipio ?? null,
     nome: status.municipio?.nome ?? null,
@@ -152,12 +171,25 @@ function validateDecisions(input, snapshot, state, model = DEFAULT_MODEL) {
     if (!def) return { error: `Programa desconhecido: ${p}.` };
     if (!canExecute(1, def)) return { error: `Programa fora da competência do prefeito: ${p}.` };
   }
+  let actions = null;
+  if (model.ACTIONS) {
+    actions = [...new Set(d.actions || [])].sort();
+    for (const a of actions) {
+      const def = model.ACTIONS.find((x) => x.key === a);
+      if (!def) return { error: `Ação desconhecida: ${a}.` };
+      if (!canExecute(1, def)) return { error: `Ação fora da competência do prefeito: ${a}.` };
+    }
+  } else if (Array.isArray(d.actions) && d.actions.length) {
+    return { error: `Ações de setor não existem no modelo ${model.VERSION} desta temporada.` };
+  }
   let eventChoice = d.eventChoice ?? null;
   if (eventChoice != null) {
     const pend = state?.pending && model.EVENTS.find((e) => e.key === state.pending.key);
     if (!pend || !pend.options.some((o) => o.key === eventChoice)) return { error: "Resposta de imprevisto inválida." };
   }
-  return { decisions: { shares, taxDelta, programs, eventChoice } };
+  const decisions = { shares, taxDelta, programs, eventChoice };
+  if (actions) decisions.actions = actions;
+  return { decisions };
 }
 
 // ─── Estado ──────────────────────────────────────────────────────────────────
@@ -186,6 +218,7 @@ function initState(snapshot, seed, model = DEFAULT_MODEL) {
     penalties: { total: 0, kinds: {} },
     decisionLog: [],
     values,
+    ...(model.LEDGER ? { cashCents: 0, ledger: [], ledgerTotals: {} } : {}),
   };
 }
 
@@ -244,9 +277,10 @@ function stepMonth(snapshot, prev, decisions, model = DEFAULT_MODEL) {
     s.pending = null;
   }
 
-  // 2) Programas: liga/desliga conforme a decisão.
-  const wanted = new Set(decisions.programs || []);
-  for (const def of model.PROGRAMS) {
+  // 2) Programas (e, no 2027.2+, ações de setor): liga/desliga conforme a decisão.
+  const defs = model.ACTIONS ? [...model.PROGRAMS, ...model.ACTIONS] : model.PROGRAMS;
+  const wanted = new Set([...(decisions.programs || []), ...(decisions.actions || [])]);
+  for (const def of defs) {
     const p = s.programs[def.key];
     const on = p && p.stop == null;
     if (wanted.has(def.key) && !on) {
@@ -257,11 +291,14 @@ function stepMonth(snapshot, prev, decisions, model = DEFAULT_MODEL) {
   let progCost = 0;
   let progOwn = 1;
   let progGdp = 0;
-  for (const def of model.PROGRAMS) {
+  const progCostOf = {};
+  for (const def of defs) {
     const p = s.programs[def.key];
     if (!p || p.stop != null) continue;
     const age = m - p.start;
-    progCost += (age < def.setupMonths ? def.setup / def.setupMonths : 0) + def.upkeep;
+    const c = (age < def.setupMonths ? def.setup / def.setupMonths : 0) + def.upkeep;
+    progCost += c;
+    progCostOf[def.key] = c;
     if (def.ownRevenue && age >= (def.ownRevenueLag || 0)) progOwn *= 1 + def.ownRevenue;
     if (def.gdp && age >= (def.gdpLag || 0)) progGdp += def.gdp;
   }
@@ -276,16 +313,36 @@ function stepMonth(snapshot, prev, decisions, model = DEFAULT_MODEL) {
   // 4) Despesa por envelope + gasto extra por habitante (vira estoque).
   let spend = 0;
   const ordinaryRec = rec - cashIn;
+  const envSpend = {};
   for (const env of model.ENVELOPES) {
     const k = env.key;
     const money = ((decisions.shares[k] ?? snapshot.base[k].share) / 100) * ordinaryRec;
     const forced = (s.baseRaise[k] || 0) * (snapshot.base[k].annual / 12);
     spend += money + forced;
+    envSpend[k] = money + forced;
     const x = (money - snapshot.base[k].annual / 12) / pop + (extra[k] || 0);
     s.hist[k].push(round(x, 6));
   }
   spend += progCost * pop + oneOffCost;
   if (extra.obras) spend += extra.obras * pop;
+
+  if (model.LEDGER) {
+    postLedger(s, m, {
+      income: [
+        ["receita.propria", own / 12],
+        ["receita.transferencias", (snapshot.transfers * transMult) / 12],
+        ["receita.outras", snapshot.other / 12],
+        ["receita.extraordinaria", cashIn],
+      ],
+      expense: [
+        ...model.ENVELOPES.map((e) => [`despesa.${e.key}`, envSpend[e.key]]),
+        ...defs.filter((d) => progCostOf[d.key] != null)
+          .map((d) => [`${d.kind === "action" ? "acao" : "programa"}.${d.key}`, progCostOf[d.key] * pop]),
+        ["despesa.imprevistos", oneOffCost],
+        ["despesa.obras_extra", extra.obras ? extra.obras * pop : 0],
+      ],
+    });
+  }
 
   s.cash12.push({ rec, spend });
   if (s.cash12.length > 12) s.cash12.shift();
@@ -319,11 +376,13 @@ function stepMonth(snapshot, prev, decisions, model = DEFAULT_MODEL) {
     if (b > 0 && maqLow) b *= model.LIMITS.maquinaEfficiencyOfBase;
     bands[r.to] = (bands[r.to] || 0) + b;
   }
-  for (const def of model.PROGRAMS) {
+  // Ações que dependem do hospital rendem menos com ele lotado (lotação do mês anterior).
+  const capF = model.SECTORS ? Sectors.capacityFactor(snapshot, s, model) : 1;
+  for (const def of defs) {
     const p = s.programs[def.key];
     if (!p) continue;
     const fr = programFraction(def, p, m, model);
-    def.effects.forEach((e, i) => { bands[e.to] = (bands[e.to] || 0) + e.bands * fr[i]; });
+    def.effects.forEach((e, i) => { bands[e.to] = (bands[e.to] || 0) + e.bands * fr[i] * (e.capacityBound ? capF : 1); });
   }
   for (const k of Object.keys(s.shocks)) s.shocks[k] *= 1 - model.SHOCK_DECAY;
 
@@ -381,6 +440,33 @@ function stepMonth(snapshot, prev, decisions, model = DEFAULT_MODEL) {
 
   s.decisionLog.push({ month: m, ...decisions });
   return s;
+}
+
+/**
+ * LEDGER PÚBLICO (2027.2+): cada fluxo do mês vira um lançamento em centavos,
+ * origem → destino, e o caixa anda EXATAMENTE pela soma deles (inteiros: não
+ * há sobra de arredondamento). Guarda os 12 últimos meses e o total por conta.
+ */
+function postLedger(s, m, { income, expense }) {
+  const entries = [];
+  let delta = 0;
+  for (const [acc, v] of income) {
+    const c = Math.round(v * 100);
+    if (!c) continue;
+    entries.push({ from: acc, to: "caixa", cents: c });
+    delta += c;
+    s.ledgerTotals[acc] = (s.ledgerTotals[acc] || 0) + c;
+  }
+  for (const [acc, v] of expense) {
+    const c = Math.round(v * 100);
+    if (!c) continue;
+    entries.push({ from: "caixa", to: acc, cents: c });
+    delta -= c;
+    s.ledgerTotals[acc] = (s.ledgerTotals[acc] || 0) + c;
+  }
+  s.cashCents += delta;
+  s.ledger.push({ month: m, entries, cash_after_cents: s.cashCents });
+  if (s.ledger.length > 12) s.ledger.shift();
 }
 
 /** Melhora perto do teto (100%, ou 0 para "menor é melhor") fica cada vez mais
@@ -463,7 +549,86 @@ function simulate(snapshot, { seed, plan, months, model = DEFAULT_MODEL } = {}) 
   return { state, result: scoreState(snapshot, state, model) };
 }
 
+/**
+ * PROJEÇÃO SEM COMMIT (POST /me/preview): joga `months` meses a partir do
+ * estado atual duas vezes, com as decisões de hoje e com as mudanças, e
+ * devolve a diferença. Não sorteia imprevisto novo nem ruído (projeção não é
+ * resultado, e não pode revelar o futuro da semente).
+ * `changes` = { shares?, taxDelta?, programs?, actions? } por cima das atuais.
+ */
+function project(snapshot, state, current, changes, { months, model = DEFAULT_MODEL } = {}) {
+  const ch = changes || {};
+  const violations = [];
+  const merged = {
+    shares: { ...(current.shares || {}), ...(ch.shares || {}) },
+    taxDelta: ch.taxDelta ?? current.taxDelta ?? 0,
+    programs: ch.programs ?? current.programs ?? [],
+    eventChoice: null,
+  };
+  if (model.ACTIONS) merged.actions = ch.actions ?? current.actions ?? [];
+  else if (Array.isArray(ch.actions) && ch.actions.length) {
+    violations.push({ code: "acao_indisponivel_no_modelo", severity: "bloqueia",
+      message: `Ações de setor só existem a partir do modelo 2027.2; esta temporada joga o ${model.VERSION}.` });
+  }
+  const v = validateDecisions(merged, snapshot, state, model);
+  if (v.error) return { error: v.error };
+  const base = validateDecisions({ ...current, eventChoice: null }, snapshot, state, model);
+  const baseD = base.error ? defaultDecisions(snapshot) : base.decisions;
+
+  const pm = Object.freeze({ ...model, EVENT_CHANCE: 0, NOISE_BANDS: 0 });
+  const run = (d) => {
+    let st = state;
+    let minCash = st.cashCents ?? null;
+    for (let i = 0; i < months; i++) {
+      st = stepMonth(snapshot, st, d, pm);
+      if (st.cashCents != null) minCash = Math.min(minCash, st.cashCents);
+    }
+    return { st, minCash };
+  };
+  const a = run(baseD);
+  const b = run(v.decisions);
+
+  for (const [k, floor] of Object.entries(model.FLOORS)) {
+    const min = Math.min(floor, snapshot.base[k].share);
+    if ((v.decisions.shares[k] ?? 0) < min - 1e-9) {
+      violations.push({ code: `piso_${k}`, severity: "bloqueia", message: `${k} abaixo do piso do jogo (${round(min, 2)}% da receita).` });
+    }
+  }
+  for (const [kind, n] of Object.entries(b.st.penalties.kinds)) {
+    const extraN = n - (a.st.penalties.kinds[kind] || 0);
+    if (extraN > 0 && !kind.startsWith("piso_")) {
+      violations.push({ code: kind, severity: "penaliza", months: extraN, message: `${extraN} mês(es) de penalidade por ${kind} na projeção.` });
+    }
+  }
+  if (b.minCash != null && b.minCash < 0 && (a.minCash == null || b.minCash < a.minCash)) {
+    violations.push({ code: "caixa_negativo", severity: "aviso", message: "O caixa acumulado fica negativo na projeção." });
+  }
+
+  const deltas = Object.keys(snapshot.indicators).sort()
+    .filter((k) => snapshot.indicators[k].value != null)
+    .map((k) => {
+      const x = a.st.values[k];
+      const y = b.st.values[k];
+      return { key: k, unit: snapshot.indicators[k].unit, baseline: round(x, 4), scenario: round(y, 4), delta: round(y - x, 4) };
+    });
+  const sa = scoreState(snapshot, a.st, model);
+  const sb = scoreState(snapshot, b.st, model);
+  return {
+    months,
+    month_from: state.month,
+    month_to: state.month + months,
+    decisions: v.decisions,
+    deltas,
+    score: { baseline: sa.score, scenario: sb.score, delta: round(sb.score - sa.score, 2) },
+    treasury_after_cents: b.st.cashCents ?? null,
+    treasury_baseline_cents: a.st.cashCents ?? null,
+    violations,
+    assumptions: ["sem imprevistos novos", "sem ruído", `modelo ${model.VERSION}`],
+  };
+}
+
 module.exports = {
+  project,
   seedFor, snapshotFromStatus, defaultDecisions, validateDecisions, initState, stepMonth, scoreState, simulate,
   _internal: { fnv1a, mulberry32, dimin },
 };

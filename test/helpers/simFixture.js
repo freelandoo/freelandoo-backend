@@ -5,6 +5,20 @@ const ind = (key, value, color, direction, green, yellow, unit = "pct") => ({
 });
 const none = (key, value, unit = "brl") => ({ key, value, color: null, direction: "none", unit, rule: null });
 
+/** Hospital opcional (fatia A3): leitos/mil, ICSAP e as contagens do CNES/SIH.
+ * Fora da cidade padrão para não mexer no selo dos testes do 2027.1. */
+function hospital(h) {
+  if (!h) return [];
+  const o = { dispo: 2, icsap: 25, leitos: 200, internacoes: 6000, ...(h === true ? {} : h) };
+  const y = (x) => ({ ...x, year: 2024, source: { key: "datasus_cnes", name: "DATASUS — CNES" } });
+  return [
+    y(ind("sau.disponibilidade", o.dispo, o.dispo >= 2.5 ? "green" : o.dispo >= 1.5 ? "yellow" : "red", "higher", 2.5, 1.5, "index")),
+    y(ind("sau.internacoes_evitaveis", o.icsap, "yellow", "lower", 20, 30)),
+    y(none("sau.leitos_n", o.leitos, "count")),
+    y(none("sau.internacoes_sus_n", o.internacoes, "count")),
+  ];
+}
+
 /** Cidade sintética de 100 mil habitantes, R$ 500 mi de receita. */
 function fakeStatus(over = {}) {
   return {
@@ -21,6 +35,7 @@ function fakeStatus(over = {}) {
         ind("sau.mortalidade_infantil", 14, "yellow", "lower", 12, 20, "index"),
         ind("sau.atencao_basica", 70, "yellow", "higher", 80, 60),
         none("sau.gasto", 110e6),
+        ...hospital(over.hospital),
       ] },
       { key: "seguranca", indicators: [ind("seg.homicidios", 25, "yellow", "lower", 10, 30, "index"), none("seg.gasto", 5e6)] },
       { key: "saneamento", indicators: [
