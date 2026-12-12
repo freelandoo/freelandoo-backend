@@ -223,6 +223,7 @@ function initState(snapshot, seed, model = DEFAULT_MODEL) {
     values,
     ...(model.LEDGER ? { cashCents: 0, ledger: [], ledgerTotals: {} } : {}),
     ...(model.MARKET ? { market: { projects: [] } } : {}), // A7: projetos de empresa ganhos
+    ...(model.ETHICS ? { ethics: { due: [] } } : {}), // A9: prejuízo público de dilema aceito, a pagar no próximo mês
   };
   // A6: conservação dos prédios, nível com histerese e alertas abertos.
   if (model.CONSERVATION) {
@@ -318,6 +319,12 @@ function stepMonth(snapshot, prev, decisions, model = DEFAULT_MODEL) {
   Sectors.stepConservation(s, m, model); // A6 (só modelos com CONSERVATION)
   // A7: projetos de empresa ganhos (fases, arrecadação, infraestrutura, capacitação).
   const mk = model.MARKET && s.market ? Market.stepMarket(snapshot, s, m, model.MARKET) : null;
+  // A9: prejuízo público de dilema ético aceito (custo certo, sai do caixa da cidade).
+  let ethicsCost = 0;
+  if (s.ethics && s.ethics.due && s.ethics.due.length) {
+    ethicsCost = s.ethics.due.reduce((acc, d) => acc + (Number(d.cents) || 0), 0) / 100;
+    s.ethics.due = [];
+  }
 
   // 3) Receita do mês.
   s.transferShocks = s.transferShocks.filter((t) => t.until >= m);
@@ -339,7 +346,7 @@ function stepMonth(snapshot, prev, decisions, model = DEFAULT_MODEL) {
     const x = (money - snapshot.base[k].annual / 12) / pop + (extra[k] || 0);
     s.hist[k].push(round(x, 6));
   }
-  spend += progCost * pop + oneOffCost + (mk ? mk.infra + mk.training : 0);
+  spend += progCost * pop + oneOffCost + ethicsCost + (mk ? mk.infra + mk.training : 0);
   if (extra.obras) spend += extra.obras * pop;
 
   if (model.LEDGER) {
@@ -358,6 +365,7 @@ function stepMonth(snapshot, prev, decisions, model = DEFAULT_MODEL) {
         ["despesa.imprevistos", oneOffCost],
         ["despesa.obras_extra", extra.obras ? extra.obras * pop : 0],
         ...(mk ? [["mercado.infraestrutura", mk.infra], ["mercado.capacitacao", mk.training]] : []),
+        ["etica.prejuizo", ethicsCost],
       ],
     });
   }

@@ -252,6 +252,22 @@ const MODEL = Object.freeze({
     alphaPop: 0.25, alphaTrust: 0.08, alphaReputation: 0.05, memDecay: 0.5,
     wGovTrust: 0.6, businessPerWin: 6, businessPerTrust: 0.3, impulseCap: 4, dayCap: 8, lowPopularity: 35, apoioPerGov: 0.6,
   }),
+  /** Patrimônio virtual e ética (fatia A9), hipóteses de jogo. Salário
+   * fictício do cargo por mês simulado; um dilema a cada `every` meses a partir
+   * de `first` (deslocado até `jitter`), com `answerMonths` para responder
+   * (sem resposta = recusa). Benefício = `benefitPctOfRevenue`% da receita
+   * anual (entre min e max, em reais); custo público = benefício ×
+   * `publicCostMult`, pago no mês seguinte; o prédio perde `conservationPts`.
+   * Chance de responsabilização = detectBase + detectPerPrior por benefício já
+   * aceito antes (até detectMax); auditoria entre auditLagMin e auditLagMax
+   * meses. Multa = fineMult × benefício; inelegível para promoção por
+   * `ineligibleSeasons` temporadas. */
+  ETHICS: Object.freeze({
+    salaryCents: 1_800_000, first: 5, every: 8, jitter: 3, answerMonths: 5,
+    benefitPctOfRevenue: 0.05, benefitMin: 20_000, benefitMax: 400_000, publicCostMult: 3, conservationPts: 4,
+    detectBase: 0.5, detectPerPrior: 0.15, detectMax: 0.95, auditLagMin: 4, auditLagMax: 10,
+    fineMult: 0.5, ineligibleSeasons: 1, reportTrust: 2, detectPop: 3, detectTrust: 4,
+  }),
   /** Mercado de empresas (fatia A7). Hipóteses de jogo, não calibradas.
    * `legal`: ISS base 5% e mínimo legal 2% (corte máx. 3 pontos), IPTU isento
    * até 10 anos, infraestrutura até 20% do investimento, capacitação até 1%.
@@ -274,7 +290,7 @@ const MODEL = Object.freeze({
     threshold: 50, amendBand: 15, creditPct: 3, magnitudeRef: 10, viabilityPerPoint: 5,
     weights: Object.freeze({ viabilidade: 0.35, magnitude: 0.25, coerencia: 0.2, apoio: 0.2 }),
   }),
-  calibrationNotes: `${M1.calibrationNotes} 2027.2: ações do hospital, lotação (internações × 5 dias ÷ leitos; meta de 85%) e ledger em centavos, também como hipóteses de jogo. A6: ações dos outros 9 setores, conservação dos prédios (estimada) e bairros sintéticos, também hipóteses. A7: mercado de 60 empresas fictícias (pesos, mínimos, arrecadação, água e trânsito dos projetos), hipóteses de jogo. A8: popularidade, confiança e os efeitos dos eventos, hipóteses de jogo (sem pesquisa de opinião real).`,
+  calibrationNotes: `${M1.calibrationNotes} 2027.2: ações do hospital, lotação (internações × 5 dias ÷ leitos; meta de 85%) e ledger em centavos, também como hipóteses de jogo. A6: ações dos outros 9 setores, conservação dos prédios (estimada) e bairros sintéticos, também hipóteses. A7: mercado de 60 empresas fictícias (pesos, mínimos, arrecadação, água e trânsito dos projetos), hipóteses de jogo. A8: popularidade, confiança e os efeitos dos eventos, hipóteses de jogo (sem pesquisa de opinião real). A9: salário fictício, valores e chances dos dilemas éticos, hipóteses de jogo (patrimônio virtual, sem conversão real).`,
 });
 
 module.exports = MODEL;

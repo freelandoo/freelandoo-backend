@@ -116,12 +116,11 @@ async function check(name, fn) {
       assert.ok(r.actions.length >= 4 && r.actions.every((x) => Number.isSafeInteger(x.cost_recurring_cents)));
       assert.strictEqual(r.actions_available, true);
     });
-    await check("setor desconhecido = 400; ainda fechado = 404", async () => {
+    await check("setor desconhecido = 400; A9: fiscalização abriu", async () => {
       assert.strictEqual((await Svc.sector({ id_user: b }, "marte", { now })).statusCode, 400);
       const e = await Svc.sector({ id_user: b }, "fiscalizacao", { now });
-      assert.strictEqual(e.statusCode, 404);
-      assert.strictEqual(e.code, "setor_em_breve");
-      assert.strictEqual(e.opens_in, "A9");
+      assert.ok(!e.error, e.error);
+      assert.ok(["funcional", "sem_dados", "atencao"].includes(e.status));
     });
     await check("A6: os 10 setores de gestão e o Legislativo abrem; bairros reconciliam", async () => {
       for (const sec of ["educacao", "habitacao", "industria", "comercio", "administracao", "transporte", "seguranca", "saneamento", "rural"]) {
@@ -136,7 +135,7 @@ async function check(name, fn) {
       const l = await Svc.sector({ id_user: b }, "legislativo", { now });
       assert.strictEqual(l.status, "funcional");
       const c = await Svc.city({ id_user: b }, { now });
-      assert.deepStrictEqual(c.buildings.filter((x) => x.status === "em_breve").map((x) => x.id).sort(), ["fiscalizacao", "residencia"]);
+      assert.deepStrictEqual(c.buildings.filter((x) => x.status === "em_breve").map((x) => x.id).sort(), []); // A9: nenhum em breve
     });
 
     console.log("━━━ prévia ━━━");

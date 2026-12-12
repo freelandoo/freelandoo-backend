@@ -38,11 +38,15 @@ const MANAGED = Object.freeze(["saude", "educacao", "habitacao", "industria", "c
 const CONTEXT = Object.freeze({
   legislativo: Object.freeze({ kind: "propostas", href: "/politics/simulator/me/proposals" }),
   imprensa: Object.freeze({ kind: "jornal", href: "/politics/simulator/me/news" }), // A8
+  fiscalizacao: Object.freeze({ kind: "fiscalizacao", href: "/politics/simulator/me/accountability" }), // A9
+  patrimonio: Object.freeze({ kind: "carteira", href: "/politics/simulator/me/wallet" }), // A9 (residência)
 });
+/** Prédio de contexto que não existe no modelo da sessão (fica `sem_dados`). */
+const contextOff = (sector, model) => (sector === "imprensa" && !model.POPULATION) || ((sector === "fiscalizacao" || sector === "patrimonio") && !model.ETHICS);
 /** A praça (A8) é o painel da população: sem nível de serviço, nível pela popularidade. */
 const READY = Object.freeze([...MANAGED, ...Object.keys(CONTEXT), "lazer"]);
 /** Quem abre depois (fatia). Imprensa e fiscalização não ganham poder inventado. */
-const LATER = Object.freeze({ fiscalizacao: "A9", patrimonio: "A9" });
+const LATER = Object.freeze({});
 const BUILDING_OF = Object.freeze(Object.fromEntries(BUILDINGS.map((b) => [b.sector, b.id])));
 
 /** Hipóteses de exibição para sessões de modelo sem SECTORS (2027.1): só
@@ -521,8 +525,7 @@ function sectorPanel(sector, snapshot, state, decisions, model) {
       population: populationPanel(state, model), metrics: [], info: [], budget: null, actions: [], actions_available: false, alerts: [] };
   }
   if (CONTEXT[sector]) {
-    const off = sector === "imprensa" && !model.POPULATION;
-    return { sector, building: BUILDING_OF[sector], level: null, status: off ? "sem_dados" : "funcional", quality: null, conservation: null,
+    return { sector, building: BUILDING_OF[sector], level: null, status: contextOff(sector, model) ? "sem_dados" : "funcional", quality: null, conservation: null,
       context: CONTEXT[sector], metrics: [], info: [], budget: null, actions: [], actions_available: false, alerts: [] };
   }
   if (!MANAGED.includes(sector)) return null;
@@ -559,8 +562,7 @@ function cityBuildings(snapshot, state, decisions, model) {
     }
     if (b.sector === "lazer") return { id: b.id, sector: b.sector, ...plazaState(state, model), alerts: [] };
     if (CONTEXT[b.sector]) {
-      const off = b.sector === "imprensa" && !model.POPULATION;
-      return { id: b.id, sector: b.sector, level: null, status: off ? "sem_dados" : "funcional", alerts: [] };
+      return { id: b.id, sector: b.sector, level: null, status: contextOff(b.sector, model) ? "sem_dados" : "funcional", alerts: [] };
     }
     return { id: b.id, sector: b.sector, level: null, status: "em_breve", opens_in: LATER[b.sector] || null, alerts: [] };
   });

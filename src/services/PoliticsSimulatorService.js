@@ -22,6 +22,7 @@ const Legis = require("../politics/simulator/legislative");
 const Market = require("../politics/simulator/market");
 const Population = require("../politics/simulator/population");
 const Press = require("../politics/simulator/press");
+const Ethics = require("../politics/simulator/ethics");
 const { seasonOf, targetMonth, localDayIndex, localParts, localMidnight } = require("../politics/simulator/season");
 const { createLogger, runWithLogs } = require("../utils/logger");
 
@@ -149,6 +150,39 @@ function eventView(e) {
   };
 }
 
+/** A9: dilema na API. O sorteio da auditoria nunca sai daqui. */
+function dilemmaView(d) {
+  return {
+    id: String(d.id), key: d.dkey, template: d.template, sector: d.sector, building: d.building, status: d.status,
+    month: d.month, deadline_month: d.deadline_month, offer: d.offer, effects: d.effects ?? null,
+    answered_month: d.answered_month ?? null, answered_at: d.answered_at ?? null, selo: Ethics.SELO,
+  };
+}
+
+/** A9: registro de responsabilização na API (sem o sorteio). */
+function accountabilityView(a) {
+  return {
+    id: String(a.id), season_id: a.season_id, dilemma_id: a.dilemma_id, status: a.status,
+    benefit_cents: Number(a.benefit_cents), public_cost_cents: Number(a.public_cost_cents), probability: a.probability,
+    accepted_month: a.accepted_month, audit_month: a.audit_month, sanctions: a.sanctions ?? null,
+    resolved_month: a.resolved_month ?? null, resolved_at: a.resolved_at ?? null, selo: Ethics.SELO,
+  };
+}
+
+const walletEntryView = (e) => ({ id: e.id, kind: e.kind, class: e.class, cents: Number(e.cents), month: e.month, season_id: e.season_id, meta: e.meta, created_at: e.created_at });
+
+/** Regras públicas da fiscalização (transparentes, sem estratégia de impunidade). */
+function ethicsRules(E) {
+  return {
+    selo: Ethics.SELO, disclaimer: Ethics.DISCLAIMER,
+    detection: { base: E.detectBase, per_prior_accept: E.detectPerPrior, max: E.detectMax, audit_lag_months: [E.auditLagMin, E.auditLagMax] },
+    sanctions: { restitution: "o benefício irregular inteiro", fine_mult: E.fineMult, fine_from: "patrimônio legítimo, até zerar (o resto fica pendente)", ineligible_seasons: E.ineligibleSeasons, trust: -E.detectTrust, popularity: -E.detectPop },
+    irregular: "congelado: não se gasta, não entra em ranking, não vira legítimo; o registro nunca é apagado pelo fim da temporada",
+    public_cost: `custo certo para a cidade = ${E.publicCostMult} × o benefício, pago no mês seguinte`,
+    refuse: "recusar (ou deixar o prazo vencer) preserva a verba da cidade",
+  };
+}
+
 /** Quantos bairros sintéticos a cidade tem (para o morador fictício do jornal). */
 function neighborhoodCount(snapshot, model) {
   const N = model.NEIGHBORHOODS;
@@ -233,7 +267,9 @@ class PoliticsSimulatorService {
     return { version: VERSION, envelopes: ENVELOPES, floors: FLOORS, limits: LIMITS, relationships: RELATIONSHIPS, economy: ECONOMY,
       programs: PROGRAMS, events: EVENTS, score_map: SCORE_MAP, score_weights: SCORE_WEIGHTS, score: SCORE, calibration_notes: calibrationNotes,
       actions: ACTIONS || [], sectors: SECTORS || {}, legislative: LEGISLATIVE || null, market: marketModel(Rules.modelFor(Rules.CURRENT)),
-      population: Rules.modelFor(Rules.CURRENT).POPULATION || null };
+      population: Rules.modelFor(Rules.CURRENT).POPULATION || null,
+      ethics: Rules.modelFor(Rules.CURRENT).ETHICS ? { ...Rules.modelFor(Rules.CURRENT).ETHICS, templates: Ethics.TEMPLATES, options: Ethics.OPTIONS,
+        cosmetics: Ethics.COSMETICS, rules: ethicsRules(Rules.modelFor(Rules.CURRENT).ETHICS) } : null };
   }
 
   static async enroll(user, { now = new Date() } = {}) {
@@ -417,11 +453,19 @@ class PoliticsSimulatorService {
     // A6: alertas que fecharam sozinhos (a condição melhorou) desde o último passo.
     const open = new Set(summary.alerts.map((a) => `${a.building}:${a.id}`));
     summary.resolved = before.filter((a) => !open.has(`${a.building}:${a.id}`)).map((a) => ({ building: a.building, id: a.id, title: a.title }));
+    // A9: salário fictício, dilemas novos, prazos vencidos e auditorias (antes do jornal do dia).
+    let ethFresh = [];
+    if (modelOf(x).ETHICS && x.state.month > from) {
+      const e = await this._ethics(client, x, { from, day });
+      x = e.session;
+      ethFresh = e.fresh;
+      summary.ethics = e.summary;
+    }
     // A8: eventos (reclamação/crise/elogio/oportunidade), efeito na popularidade (uma vez por evento) e o jornal do dia.
     if (modelOf(x).POPULATION && x.state.pop) {
       const p = await this._population(client, x, { day, popPrev, voted, completed, won });
       x = p.session;
-      summary.events = p.fresh.map((e) => ({ id: e.id, kind: e.kind, title: e.title, building: e.building }));
+      summary.events = [...ethFresh, ...p.fresh].map((e) => ({ id: e.id, kind: e.kind, title: e.title, building: e.building }));
       const now2 = x.state.pop.now;
       summary.population = {
         popularity: now2.popularity, trust: now2.trust,
@@ -432,6 +476,77 @@ class PoliticsSimulatorService {
     }
     await SimStorage.saveTick(client, x.id, day.date, summary);
     return { ...x, last_tick: summary, last_tick_date: day.date };
+  }
+
+  /**
+   * A9 — o passo ético da sessão (só quando o mês andou): salário fictício do
+   * cargo na carteira pessoal (chave por mês de chegada = nunca duas vezes),
+   * dilemas do calendário da semente que caíram no intervalo, prazos vencidos
+   * (= recusa) e auditorias vencidas. No último mês, tudo o que estava aberto
+   * fecha (dilema expira, auditoria sai), e o registro fica com o usuário.
+   */
+  static async _ethics(client, s, { from, day }) {
+    const model = modelOf(s);
+    const E = model.ETHICS;
+    const to = s.state.month;
+    const last = to >= model.months;
+    const out = { salary_cents: 0, dilemmas: [], expired: 0, audits: [] };
+    const sal = await SimStorage.insertWalletEntry(client, s.id_user, {
+      session_id: s.id, season_id: s.season_id, kind: "salario", class: "legitimo", cents: (to - from) * E.salaryCents,
+      dedup_key: `salario:${s.id}:${to}`, month: to, meta: { from_month: from, to_month: to, per_month_cents: E.salaryCents },
+    });
+    if (sal) out.salary_cents = Number(sal.cents);
+    const prior = await SimStorage.priorAccepts(client, s.id_user);
+    for (const it of Ethics.schedule(s.state.seed, model.months, E)) {
+      if (it.month <= from || it.month > to || last) continue;
+      const { offer } = Ethics.offerFor({ template: it.template, month: it.month, receitaAnual: s.snapshot.receita, seed: s.state.seed, dkey: it.dkey, priorAccepts: prior }, E);
+      const row = await SimStorage.insertDilemma(client, {
+        session_id: s.id, id_user: s.id_user, dkey: it.dkey, template: it.template, sector: offer.sector, building: offer.building,
+        month: it.month, deadline_month: it.month + E.answerMonths, offer,
+      });
+      if (row) out.dilemmas.push({ id: row.id, title: offer.title, building: offer.building, deadline_month: row.deadline_month });
+    }
+    out.expired = (await SimStorage.expireDilemmas(client, s.id, { month: to, all: last })).length;
+    const due = await SimStorage.dueAudits(client, s.id, { month: to, all: last });
+    const fresh = [];
+    let x = s;
+    for (const a of due) {
+      if (!a.detected) {
+        await SimStorage.resolveAccountability(client, a.id, { status: "nao_apurado", sanctions: { note: "A auditoria não reuniu prova neste mandato. O benefício continua congelado como irregular e o registro fica." }, month: to });
+        out.audits.push({ id: a.id, status: "nao_apurado" });
+        continue;
+      }
+      await SimStorage.lockWallet(client, s.id_user);
+      const bal = Ethics.balances(await SimStorage.walletBalances(client, s.id_user));
+      const sc = Ethics.sanctions(a, bal.legitimo_cents, E);
+      await SimStorage.insertWalletEntry(client, s.id_user, { session_id: s.id, season_id: s.season_id, kind: "restituicao", class: "irregular",
+        cents: -sc.restitution_cents, dedup_key: `restituicao:${a.id}`, month: to, meta: { accountability_id: a.id } });
+      if (sc.fine_paid_cents > 0) {
+        await SimStorage.insertWalletEntry(client, s.id_user, { session_id: s.id, season_id: s.season_id, kind: "multa", class: "legitimo",
+          cents: -sc.fine_paid_cents, dedup_key: `multa:${a.id}`, month: to, meta: { accountability_id: a.id, fine_cents: sc.fine_cents } });
+      }
+      const { event, ...sanctions } = sc;
+      await SimStorage.resolveAccountability(client, a.id, { status: "responsabilizado", sanctions, month: to });
+      out.audits.push({ id: a.id, status: "responsabilizado" });
+      if (model.POPULATION && x.state.pop) {
+        const ev = { ...event, dedup_key: `fiscalizacao:${a.id}`, sector: "fiscalizacao", building: "fiscalizacao", status: "informativo",
+          facts: { accountability_id: a.id, benefit_cents: Number(a.benefit_cents), fine_cents: sc.fine_cents },
+          source: { kind: "fiscalizacao", ref: a.id, href: "/politics/simulator/me/accountability" } };
+        const row = await SimStorage.insertEvent(client, x.id, ev, { month: to, tickDate: day.date });
+        if (row) fresh.push({ ...ev, id: row.id });
+      }
+    }
+    if (fresh.length) x = await this._applyPopEvents(client, x, fresh);
+    return { session: x, fresh, summary: out };
+  }
+
+  /** Aplica na população os eventos recém-inseridos (uma vez cada) e grava. */
+  static async _applyPopEvents(client, s, fresh) {
+    const r = Population.applyEvents(s.state.pop, fresh, s.snapshot, s.state, modelOf(s));
+    const x = { ...s, state: { ...s.state, pop: r.pop } };
+    for (let i = 0; i < fresh.length; i++) await SimStorage.setEventEffects(client, fresh[i].id, r.applied[i]);
+    await this._save(client, x);
+    return x;
   }
 
   /**
@@ -493,6 +608,181 @@ class PoliticsSimulatorService {
         editions: rows.map((r) => ({ ...r.edition, date: r.date, month: r.month, hash: r.hash })),
         open_events: openEv.map(eventView),
       };
+    });
+  }
+
+  // ─── A9: patrimônio virtual, dilemas e fiscalização ───────────────────────
+  /** Carteira pessoal do usuário (todas as temporadas): saldos, extrato, bens e registros. */
+  static async _walletOf(db, idUser) {
+    const [bal, entries, owned, acc] = await Promise.all([
+      SimStorage.walletBalances(db, idUser), SimStorage.listWalletEntries(db, idUser, { limit: 30 }),
+      SimStorage.ownedCosmetics(db, idUser), SimStorage.listAccountability(db, idUser, { limit: 50 }),
+    ]);
+    const b = Ethics.balances(bal);
+    const ownedSet = new Set(owned.map((o) => o.item));
+    const count = (st) => acc.filter((a) => a.status === st).length;
+    return {
+      balances: { legitimo_cents: b.legitimo_cents, irregular_cents: b.irregular_cents, irregular_frozen: true },
+      entries: entries.map(walletEntryView),
+      cosmetics: Ethics.COSMETICS.map((c) => ({ ...c, owned: ownedSet.has(c.key) })),
+      residence: { building: "residencia", level: Ethics.residenceLevel(ownedSet.size), owned: ownedSet.size },
+      accountability: { em_apuracao: count("em_apuracao"), responsabilizado: count("responsabilizado"), nao_apurado: count("nao_apurado"),
+        fine_pending_cents: acc.reduce((t, a) => t + (Number(a.sanctions?.fine_pending_cents) || 0), 0) },
+      _acc: acc,
+    };
+  }
+
+  /**
+   * GET /me/wallet — patrimônio virtual (fictício, sem conversão real), isolado
+   * do tesouro. Funciona sem sessão (a carteira é do usuário). Só lê.
+   */
+  static async wallet(user, { now = new Date() } = {}) {
+    return runWithLogs(log, "wallet", () => ({ id_user: user?.id_user }), async () => {
+      const w = await this._walletOf(pool, user.id_user);
+      const E = Rules.modelFor(Rules.CURRENT).ETHICS || null;
+      delete w._acc;
+      return {
+        selo: Ethics.SELO, disclaimer: Ethics.DISCLAIMER,
+        ethics_available: !!E, salary: E ? { cents_per_month: E.salaryCents, origin: "ficticio" } : null,
+        ...w,
+        note: "Patrimônio virtual: não vira dinheiro real, não se transfere e não mexe em orçamento, voto, ranking de governo nem nas empresas.",
+      };
+    });
+  }
+
+  /** POST /me/wallet/purchases {item, client_key?} — compra cosmética com o patrimônio legítimo. */
+  static async purchase(user, body = {}, { now = new Date() } = {}) {
+    const item = String(body.item ?? "");
+    const c = Ethics.COSMETIC_BY_KEY[item];
+    if (!c) return { error: "Item desconhecido.", statusCode: 400, code: "item_desconhecido" };
+    const extra = Object.keys(body).filter((k) => !["item", "client_key"].includes(k));
+    if (extra.length) return { error: `Campo desconhecido: ${extra.join(", ")}.`, statusCode: 400, code: "campo_desconhecido" };
+    return runWithLogs(log, "purchase", () => ({ id_user: user?.id_user, item }), async () => {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        await SimStorage.lockWallet(client, user.id_user);
+        const owned = await SimStorage.ownedCosmetics(client, user.id_user);
+        if (owned.some((o) => o.item === item)) {
+          await client.query("COMMIT");
+          return { item: { ...c, owned: true }, idempotent: true };
+        }
+        const bal = Ethics.balances(await SimStorage.walletBalances(client, user.id_user));
+        if (bal.legitimo_cents < c.price_cents) {
+          await client.query("ROLLBACK");
+          return { error: "Patrimônio legítimo insuficiente.", statusCode: 409, code: "saldo_insuficiente", balance_cents: bal.legitimo_cents, price_cents: c.price_cents };
+        }
+        const season = seasonOf(now);
+        await SimStorage.insertWalletEntry(client, user.id_user, { season_id: season, kind: "compra", class: "legitimo",
+          cents: -c.price_cents, dedup_key: `compra:${item}`, meta: { item, label: c.label } });
+        await client.query("COMMIT");
+        return { item: { ...c, owned: true }, balance_cents: bal.legitimo_cents - c.price_cents };
+      } catch (err) {
+        await client.query("ROLLBACK").catch(() => {});
+        throw err;
+      } finally {
+        client.release();
+      }
+    });
+  }
+
+  /** GET /me/dilemmas?status=a,b — dilemas da sessão (mais novo primeiro). Só lê. */
+  static async dilemmas(user, query = {}, { now = new Date() } = {}) {
+    const VALID = ["aberto", "aceito", "recusado", "comunicado", "expirado"];
+    const statuses = query.status ? String(query.status).split(",").map((x) => x.trim()).filter(Boolean) : null;
+    if (statuses && statuses.some((x) => !VALID.includes(x))) return { error: `status inválido (${VALID.join(", ")}).`, statusCode: 400 };
+    return runWithLogs(log, "dilemmas", () => ({ id_user: user?.id_user }), async () => {
+      const season = await SimStorage.ensureSeason(pool, seasonOf(now), Rules.CURRENT);
+      const s = await this._withSession(season, user.id_user, now, (x) => x);
+      if (!s) return { error: "Inscreva-se na temporada primeiro.", statusCode: 404 };
+      const E = modelOf(s).ETHICS;
+      if (!E) return { model_version: s.model_version, month: s.state.month, ethics_available: false, items: [], rules: null };
+      const rows = await SimStorage.listDilemmas(pool, s.id, { statuses });
+      return { model_version: s.model_version, month: s.state.month, ethics_available: true, pending_results: !!s.pending_results,
+        items: rows.map(dilemmaView), rules: ethicsRules(E) };
+    });
+  }
+
+  static async dilemma(user, id, { now = new Date() } = {}) {
+    return runWithLogs(log, "dilemma", () => ({ id_user: user?.id_user, id }), async () => {
+      const season = await SimStorage.ensureSeason(pool, seasonOf(now), Rules.CURRENT);
+      const s = await this._withSession(season, user.id_user, now, (x) => x);
+      if (!s) return { error: "Inscreva-se na temporada primeiro.", statusCode: 404 };
+      const d = await SimStorage.getDilemma(pool, s.id, id);
+      if (!d) return { error: "Dilema não encontrado.", statusCode: 404 };
+      return { dilemma: dilemmaView(d) };
+    });
+  }
+
+  /**
+   * POST /me/dilemmas/:id {choice:"recusar"|"comunicar"|"aceitar", client_key?}
+   * Decisão instantânea (como o imprevisto), registrada. Aceitar: benefício
+   * congelado como irregular, prejuízo certo no caixa no mês seguinte, dano na
+   * conservação e registro na fiscalização. Repetir a mesma resposta = idempotente.
+   */
+  static async answerDilemma(user, id, body = {}, { now = new Date() } = {}) {
+    const choice = String(body.choice ?? "");
+    if (!Ethics.CHOICES.includes(choice)) return { error: `choice inválida (${Ethics.CHOICES.join(", ")}).`, statusCode: 400 };
+    const extra = Object.keys(body).filter((k) => !["choice", "client_key"].includes(k));
+    if (extra.length) return { error: `Campo desconhecido: ${extra.join(", ")}.`, statusCode: 400, code: "campo_desconhecido" };
+    const key = body.client_key == null ? null : String(body.client_key);
+    if (key != null && !/^[\w-]{1,64}$/.test(key)) return { error: "client_key inválida (até 64 letras, números, _ ou -).", statusCode: 400 };
+    return runWithLogs(log, "answerDilemma", () => ({ id_user: user?.id_user, id, choice }), async () => {
+      const season = await SimStorage.ensureSeason(pool, seasonOf(now), Rules.CURRENT);
+      let out = null;
+      const session = await this._withSession(season, user.id_user, now, async (s, client) => {
+        const model = modelOf(s);
+        const E = model.ETHICS;
+        if (!E) { out = { error: "Dilemas éticos não existem no modelo desta temporada.", statusCode: 409, code: "etica_indisponivel_no_modelo" }; return s; }
+        const d = await SimStorage.getDilemma(client, s.id, id, { forUpdate: true });
+        if (!d) { out = { error: "Dilema não encontrado.", statusCode: 404 }; return s; }
+        if (d.status !== "aberto") {
+          out = d.effects?.choice === choice && (key == null || d.client_key === key)
+            ? { dilemma: dilemmaView(d), idempotent: true }
+            : { error: "Este dilema já foi respondido ou expirou.", statusCode: 409, code: "dilema_encerrado", dilemma: dilemmaView(d) };
+          return s;
+        }
+        const month = s.state.month;
+        const eff = Ethics.choose(d, choice, E);
+        let x = s;
+        if (choice === "aceitar") {
+          const plan = Ethics.auditPlan({ seed: s.state.seed, dkey: d.dkey, offer: d.offer, month, months: model.months });
+          await SimStorage.insertWalletEntry(client, s.id_user, { session_id: s.id, season_id: s.season_id, kind: "dilema", class: "irregular",
+            cents: eff.wallet.cents, dedup_key: `dilema:${d.id}`, month, meta: { dilemma_id: d.id, template: d.template } });
+          await SimStorage.insertAccountability(client, { id_user: s.id_user, session_id: s.id, season_id: s.season_id, dilemma_id: d.id,
+            benefit_cents: eff.wallet.cents, public_cost_cents: eff.public_cost_cents, probability: plan.probability, detected: plan.detected,
+            accepted_month: month, audit_month: plan.auditMonth });
+          const st = JSON.parse(JSON.stringify(s.state));
+          st.ethics = st.ethics || { due: [] };
+          st.ethics.due.push({ key: `dilema:${d.id}`, cents: eff.public_cost_cents });
+          const b = eff.conservation.building;
+          if (st.conservation && st.conservation[b] != null) st.conservation[b] = Math.max(0, Math.round((st.conservation[b] + eff.conservation.pts) * 100) / 100);
+          x = { ...s, state: st };
+          await this._save(client, x);
+        } else if (eff.event && model.POPULATION && s.state.pop) {
+          const ev = { ...eff.event, dedup_key: `dilema:${d.id}:comunicado`, sector: "fiscalizacao", building: "fiscalizacao", status: "informativo",
+            facts: { dilemma_id: d.id }, source: { kind: "dilema", ref: d.id, href: "/politics/simulator/me/dilemmas" } };
+          const row = await SimStorage.insertEvent(client, s.id, ev, { month, tickDate: tickDay(now).date });
+          if (row) x = await this._applyPopEvents(client, s, [{ ...ev, id: row.id }]);
+        }
+        const { wallet: _w, ...effects } = eff;
+        const status = { aceitar: "aceito", recusar: "recusado", comunicar: "comunicado" }[choice];
+        const row = await SimStorage.answerDilemma(client, d.id, { status, effects, clientKey: key, month });
+        out = { dilemma: dilemmaView(row) };
+        return x;
+      }, { write: true });
+      if (!session) return { error: "Inscreva-se na temporada primeiro.", statusCode: 404 };
+      return out;
+    });
+  }
+
+  /** GET /me/accountability — registros de responsabilização do usuário (todas as temporadas) + regras. */
+  static async accountability(user, { now = new Date() } = {}) {
+    return runWithLogs(log, "accountability", () => ({ id_user: user?.id_user }), async () => {
+      const rows = await SimStorage.listAccountability(pool, user.id_user, { limit: 50 });
+      const E = Rules.modelFor(Rules.CURRENT).ETHICS || null;
+      return { selo: Ethics.SELO, disclaimer: Ethics.DISCLAIMER, items: rows.map(accountabilityView), rules: E ? ethicsRules(E) : null,
+        note: "O registro é do usuário e passa de uma temporada para a outra: o reset do mês não apaga responsabilização." };
     });
   }
 
@@ -640,6 +930,14 @@ class PoliticsSimulatorService {
       if (!s) return { session: null, hud: null, buildings: [] };
       const model = modelOf(s);
       const pos = await SimStorage.positions(pool, { seasonId: season.id, sessionId: s.id });
+      // A9: residência (nível pelos bens cosméticos) e dilemas abertos.
+      const wealth = model.ETHICS ? await this._walletOf(pool, s.id_user) : null;
+      const openDilemmas = model.ETHICS ? (await SimStorage.listDilemmas(pool, s.id, { statuses: ["aberto"] })).length : 0;
+      const buildings = Sectors.cityBuildings(s.snapshot, s.state, s.decisions, model).map((b) => {
+        if (b.id === "residencia" && wealth) return { ...b, level: wealth.residence.level };
+        if (b.id === "fiscalizacao" && wealth && wealth.accountability.em_apuracao) return { ...b, status: "atencao" };
+        return b;
+      });
       return {
         session: {
           id: s.id, cod_municipio: s.cod_municipio, municipio: { nome: s.snapshot.nome, uf: s.snapshot.uf },
@@ -655,9 +953,11 @@ class PoliticsSimulatorService {
           rank: pos ? pos.nacional : null,
           xp: 0,
           level: 1,
+          wealth_cents: wealth ? wealth.balances.legitimo_cents : null, // A9: patrimônio virtual legítimo
+          open_dilemmas: openDilemmas, // A9
           pending_results: !!s.pending_results,
         },
-        buildings: Sectors.cityBuildings(s.snapshot, s.state, s.decisions, model),
+        buildings,
         market_projects: model.MARKET ? Market.cityProjects(s.state) : [],
         last_tick: s.last_tick || null,
       };
@@ -680,6 +980,20 @@ class PoliticsSimulatorService {
           ? await Promise.all([SimStorage.listEvents(pool, s.id, { status: "aberto", limit: 20 }), SimStorage.listEvents(pool, s.id, { limit: 10 })])
           : [[], []];
         out.events = { open: openEv.map(eventView), recent: recent.map(eventView) };
+      }
+      // A9: fiscalização (regras + registros) e residência (carteira + dilemas).
+      if ((sector === "fiscalizacao" || sector === "patrimonio") && model.ETHICS) {
+        const w = await this._walletOf(pool, s.id_user);
+        if (sector === "fiscalizacao") {
+          out.rules = ethicsRules(model.ETHICS);
+          out.accountability = { summary: w.accountability, items: w._acc.map(accountabilityView) };
+          if (w.accountability.em_apuracao) out.status = "atencao";
+        } else {
+          delete w._acc;
+          out.level = w.residence.level;
+          out.wallet = { selo: Ethics.SELO, disclaimer: Ethics.DISCLAIMER, salary: { cents_per_month: model.ETHICS.salaryCents, origin: "ficticio" }, ...w };
+          out.dilemmas = { open: (await SimStorage.listDilemmas(pool, s.id, { statuses: ["aberto"] })).map(dilemmaView) };
+        }
       }
       if (sector === "imprensa") {
         const [last] = model.POPULATION ? await SimStorage.listNews(pool, s.id, { limit: 1 }) : [];

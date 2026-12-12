@@ -16,6 +16,12 @@ const BID_COLS = `id::text AS id, project_id::text AS project_id, session_id::te
   evaluation, feedback, invited, requires_law, revision, client_key, slot, reason, applied_month, submitted_at, resolved_at,
   created_at, updated_at`;
 
+const WALLET_COLS = `id::text AS id, session_id::text AS session_id, season_id, kind, class, cents::text AS cents, dedup_key, month, meta, created_at`;
+const DILEMMA_COLS = `id::text AS id, session_id::text AS session_id, dkey, template, sector, building, month, deadline_month, offer, status,
+  effects, client_key, answered_month, answered_at, created_at`;
+const ACC_COLS = `id::text AS id, session_id::text AS session_id, season_id, dilemma_id::text AS dilemma_id, status,
+  benefit_cents::text AS benefit_cents, public_cost_cents::text AS public_cost_cents, probability::float8 AS probability,
+  accepted_month, audit_month, sanctions, resolved_month, resolved_at, created_at`;
 const EVENT_COLS = `id::text AS id, session_id::text AS session_id, dedup_key, kind, sector, building, priority, title, cause, facts,
   resolve_when, source, effects, status, month, to_char(tick_date, 'YYYY-MM-DD') AS tick_date, resolved_month,
   to_char(resolved_date, 'YYYY-MM-DD') AS resolved_date, created_at`;
@@ -506,6 +512,143 @@ module.exports = {
       `SELECT to_char(tick_date, 'YYYY-MM-DD') AS date, month, edition, hash FROM public.tb_pol_sim_news
         WHERE session_id = $1 AND ($2::date IS NULL OR tick_date <= $2::date) ORDER BY tick_date DESC LIMIT $3`,
       [sessionId, date, limit]
+    );
+    return r.rows;
+  },
+
+  // ─── Patrimônio virtual e ética (mig 758, A9) ──────────────────────────────
+  /** Lança na carteira pessoal (idempotente por usuário × chave). Repetida = null. */
+  async insertWalletEntry(db, idUser, e) {
+    const r = await db.query(
+      `INSERT INTO public.tb_pol_sim_wallet_entry (id_user, session_id, season_id, kind, class, cents, dedup_key, month, meta)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+       ON CONFLICT (id_user, dedup_key) DO NOTHING
+       RETURNING ${WALLET_COLS}`,
+      [idUser, e.session_id ?? null, e.season_id ?? null, e.kind, e.class, String(e.cents), e.dedup_key, e.month ?? null, e.meta || {}]
+    );
+    return r.rows[0] || null;
+  },
+
+  /** Saldos (legítimo e irregular), em centavos (texto → Number no serviço). */
+  async walletBalances(db, idUser) {
+    const r = await db.query(
+      `SELECT class, COALESCE(SUM(cents), 0)::text AS cents FROM public.tb_pol_sim_wallet_entry WHERE id_user = $1 GROUP BY class`,
+      [idUser]
+    );
+    return r.rows;
+  },
+
+  async listWalletEntries(db, idUser, { limit = 30 } = {}) {
+    const r = await db.query(
+      `SELECT ${WALLET_COLS} FROM public.tb_pol_sim_wallet_entry WHERE id_user = $1 ORDER BY id DESC LIMIT $2`,
+      [idUser, limit]
+    );
+    return r.rows;
+  },
+
+  async ownedCosmetics(db, idUser) {
+    const r = await db.query(
+      `SELECT meta->>'item' AS item, created_at FROM public.tb_pol_sim_wallet_entry
+        WHERE id_user = $1 AND kind = 'compra' ORDER BY id`,
+      [idUser]
+    );
+    return r.rows;
+  },
+
+  /** Trava as linhas da carteira do usuário (compra e multa não correm juntas). */
+  async lockWallet(db, idUser) {
+    await db.query(`SELECT pg_advisory_xact_lock(hashtext('pol_sim_wallet:' || $1::text))`, [idUser]);
+  },
+
+  async insertDilemma(db, d) {
+    const r = await db.query(
+      `INSERT INTO public.tb_pol_sim_dilemma (session_id, id_user, dkey, template, sector, building, month, deadline_month, offer)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+       ON CONFLICT (session_id, dkey) DO NOTHING
+       RETURNING ${DILEMMA_COLS}`,
+      [d.session_id, d.id_user, d.dkey, d.template, d.sector, d.building, d.month, d.deadline_month, d.offer]
+    );
+    return r.rows[0] || null;
+  },
+
+  async getDilemma(db, sessionId, id, { forUpdate = false } = {}) {
+    if (!/^\d{1,18}$/.test(String(id))) return null;
+    const r = await db.query(
+      `SELECT ${DILEMMA_COLS} FROM public.tb_pol_sim_dilemma WHERE session_id = $1 AND id = $2 ${forUpdate ? "FOR UPDATE" : ""}`,
+      [sessionId, String(id)]
+    );
+    return r.rows[0] || null;
+  },
+
+  async listDilemmas(db, sessionId, { statuses = null } = {}) {
+    const r = await db.query(
+      `SELECT ${DILEMMA_COLS} FROM public.tb_pol_sim_dilemma
+        WHERE session_id = $1 AND ($2::text[] IS NULL OR status = ANY($2)) ORDER BY id DESC`,
+      [sessionId, statuses]
+    );
+    return r.rows;
+  },
+
+  async answerDilemma(db, id, { status, effects, clientKey, month }) {
+    const r = await db.query(
+      `UPDATE public.tb_pol_sim_dilemma SET status = $2, effects = $3, client_key = $4, answered_month = $5, answered_at = NOW()
+        WHERE id = $1 RETURNING ${DILEMMA_COLS}`,
+      [id, status, effects, clientKey, month]
+    );
+    return r.rows[0];
+  },
+
+  /** Expira (sem resposta = recusa) os abertos com prazo vencido (ou todos, no fecho). */
+  async expireDilemmas(db, sessionId, { month, all = false }) {
+    const r = await db.query(
+      `UPDATE public.tb_pol_sim_dilemma SET status = 'expirado', answered_month = $2, answered_at = NOW(),
+              effects = '{"choice":"expirado","summary":"Prazo vencido: vale como recusa. A verba da cidade fica preservada."}'::jsonb
+        WHERE session_id = $1 AND status = 'aberto' AND ($3 OR deadline_month <= $2)
+        RETURNING id::text AS id`,
+      [sessionId, month, all]
+    );
+    return r.rows.map((x) => x.id);
+  },
+
+  /** Quantos benefícios o usuário já aceitou (todas as temporadas). */
+  async priorAccepts(db, idUser) {
+    const r = await db.query(`SELECT COUNT(*)::int AS n FROM public.tb_pol_sim_accountability WHERE id_user = $1`, [idUser]);
+    return r.rows[0].n;
+  },
+
+  async insertAccountability(db, a) {
+    const r = await db.query(
+      `INSERT INTO public.tb_pol_sim_accountability
+         (id_user, session_id, season_id, dilemma_id, benefit_cents, public_cost_cents, probability, detected, accepted_month, audit_month)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+       ON CONFLICT (dilemma_id) DO NOTHING RETURNING ${ACC_COLS}`,
+      [a.id_user, a.session_id, a.season_id, a.dilemma_id, String(a.benefit_cents), String(a.public_cost_cents), a.probability, a.detected, a.accepted_month, a.audit_month]
+    );
+    return r.rows[0] || null;
+  },
+
+  /** Apurações vencidas da sessão (todas, no fecho). Trava a linha. */
+  async dueAudits(db, sessionId, { month, all = false }) {
+    const r = await db.query(
+      `SELECT ${ACC_COLS}, detected FROM public.tb_pol_sim_accountability
+        WHERE session_id = $1 AND status = 'em_apuracao' AND ($3 OR audit_month <= $2) ORDER BY id FOR UPDATE`,
+      [sessionId, month, all]
+    );
+    return r.rows;
+  },
+
+  async resolveAccountability(db, id, { status, sanctions, month }) {
+    await db.query(
+      `UPDATE public.tb_pol_sim_accountability SET status = $2, sanctions = $3, resolved_month = $4, resolved_at = NOW() WHERE id = $1`,
+      [id, status, sanctions, month]
+    );
+  },
+
+  /** Registros do usuário (todas as temporadas): nunca some com o reset. Sem o sorteio. */
+  async listAccountability(db, idUser, { limit = 50 } = {}) {
+    const r = await db.query(
+      `SELECT ${ACC_COLS} FROM public.tb_pol_sim_accountability WHERE id_user = $1 ORDER BY id DESC LIMIT $2`,
+      [idUser, limit]
     );
     return r.rows;
   },

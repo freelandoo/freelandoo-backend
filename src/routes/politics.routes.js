@@ -49,6 +49,14 @@ router.post("/simulator/me/proposals", authMiddleware, rateLimit.politics, send(
 router.post("/simulator/me/proposals/:id/:action", authMiddleware, rateLimit.politics,
   send((req) => PoliticsSimulatorService.proposalAction(req.user, String(req.params.id), String(req.params.action))));
 router.get("/simulator/me/news", authMiddleware, send((req) => PoliticsSimulatorService.news(req.user, req.query || {})));
+// A9: patrimônio virtual (fictício), dilemas éticos e fiscalização.
+router.get("/simulator/me/wallet", authMiddleware, send((req) => PoliticsSimulatorService.wallet(req.user)));
+router.post("/simulator/me/wallet/purchases", authMiddleware, rateLimit.politics, send((req) => PoliticsSimulatorService.purchase(req.user, req.body || {})));
+router.get("/simulator/me/dilemmas", authMiddleware, send((req) => PoliticsSimulatorService.dilemmas(req.user, req.query || {})));
+router.get("/simulator/me/dilemmas/:id", authMiddleware, send((req) => PoliticsSimulatorService.dilemma(req.user, String(req.params.id))));
+router.post("/simulator/me/dilemmas/:id", authMiddleware, rateLimit.politics,
+  send((req) => PoliticsSimulatorService.answerDilemma(req.user, String(req.params.id), req.body || {})));
+router.get("/simulator/me/accountability", authMiddleware, send((req) => PoliticsSimulatorService.accountability(req.user)));
 router.get("/simulator/me/market", authMiddleware, send((req) => PoliticsSimulatorService.market(req.user)));
 router.post("/simulator/me/market/bids", authMiddleware, rateLimit.politics, send((req) => PoliticsSimulatorService.bid(req.user, req.body || {})));
 router.post("/simulator/me/market/bids/:id/withdraw", authMiddleware, rateLimit.politics,
