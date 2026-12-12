@@ -151,11 +151,18 @@ const SOURCES = Object.freeze({
     note: "27 sistemas diferentes, sem padrão nacional.",
   },
   seguranca_estadual: {
-    name: "Secretarias estaduais de Segurança Pública (SSP-SP, ISP-RJ)",
+    name: "Secretarias estaduais de Segurança Pública (SSP-SP, ISP-RJ, Sejusp-MG, SSP-BA)",
     url: "https://www.gov.br/mj/pt-br/assuntos/sua-seguranca/seguranca-publica/estatistica",
     frequency: "mensal (importado por ano)",
     status: "active",
-    note: "Roubos e furtos registrados por município, onde o estado publica em formato aberto: SP (SSP, dados mensais) e RJ (ISP, base municipal). Demais estados: fonte pendente. Cada estado conta de um jeito, então não entra na nota. Homicídios vêm do SIM (datasus_sim), igual para todo o país.",
+    note: "Roubos registrados por município, onde o estado publica em formato aberto: SP (SSP, dados mensais), RJ (ISP, base municipal), MG (Sejusp, roubo consumado) e BA (SSP-BA, soma dos tipos publicados: ônibus, residência, transeunte, carga e veículo). Demais estados: sem fonte no estado. Cada estado conta de um jeito, então não entra na nota. Homicídios vêm do SIM (datasus_sim), igual para todo o país.",
+  },
+  seguranca_estadual_furtos: {
+    name: "Secretarias estaduais de Segurança Pública (SSP-SP, ISP-RJ, Sejusp-MG)",
+    url: "https://www.gov.br/mj/pt-br/assuntos/sua-seguranca/seguranca-publica/estatistica",
+    frequency: "mensal (importado por ano)",
+    status: "active",
+    note: "Furtos registrados por município: SP, RJ e MG (furto consumado). A BA publica só furto de veículo, então fica sem fonte no estado, como os demais estados. Fora da nota.",
   },
   transparencia_municipal: {
     name: "Portais municipais de transparência",
@@ -311,15 +318,15 @@ const INDICATORS = Object.freeze([
     direction: "lower", derived: true,
     method: "Roubos registrados pela polícia (todos os tipos) no ano ÷ população × 100.000. Fonte estadual: compare só com cidades do mesmo estado. Fora da nota.",
   }),
-  I("seg.furtos", "seguranca", "Furtos por 100 mil hab.", "index", "seguranca_estadual", {
+  I("seg.furtos", "seguranca", "Furtos por 100 mil hab.", "index", "seguranca_estadual_furtos", {
     direction: "lower", derived: true,
     method: "Furtos registrados pela polícia (todos os tipos) no ano ÷ população × 100.000. Fonte estadual: compare só com cidades do mesmo estado. Fora da nota.",
   }),
   I("seg.roubos_n", "seguranca", "Roubos registrados", "count", "seguranca_estadual", {
-    method: "SP: total de roubos (outros, carga, veículo, banco) da SSP; RJ: total_roubos do ISP. Ano com os 12 meses publicados.",
+    method: "SP: total de roubos (outros, carga, veículo, banco) da SSP; RJ: total_roubos do ISP; MG: roubo consumado da Sejusp; BA: soma dos tipos que a SSP-BA publica (ônibus, residência, transeunte, carga, veículo), sem os demais. Ano com os 12 meses publicados.",
   }),
-  I("seg.furtos_n", "seguranca", "Furtos registrados", "count", "seguranca_estadual", {
-    method: "SP: furtos (outros e de veículo) da SSP; RJ: total_furtos do ISP. Ano com os 12 meses publicados.",
+  I("seg.furtos_n", "seguranca", "Furtos registrados", "count", "seguranca_estadual_furtos", {
+    method: "SP: furtos (outros e de veículo) da SSP; RJ: total_furtos do ISP; MG: furto consumado da Sejusp. Ano com os 12 meses publicados.",
   }),
   I("seg.gasto", "seguranca", "Gasto municipal em segurança", "brl", "siconfi", {
     method: "DCA Anexo I-E, função 06 (guarda municipal, defesa civil), liquidado.",

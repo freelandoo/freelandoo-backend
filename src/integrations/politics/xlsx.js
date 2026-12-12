@@ -106,8 +106,9 @@ function readXlsx(buf, opts = {}) {
       const inner = cm[2] || "";
       let v = null;
       if (type === "inlineStr") {
-        const t = /<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/.exec(inner);
-        v = t ? decode(t[1]) : null;
+        // Texto rico vem em vários <r><t>: junta todos (ex.: "ROUBO " + "DE " + "CARGA").
+        const parts = [...inner.matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)].map((m) => decode(m[1]));
+        v = parts.length ? parts.join("") : null;
       } else {
         const vm = /<v>([\s\S]*?)<\/v>/.exec(inner);
         if (vm) {

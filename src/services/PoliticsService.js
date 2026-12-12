@@ -117,7 +117,8 @@ class PoliticsService {
         live: {
           portal_transparencia: transparencia.status(),
           // Roubos/furtos só existem onde o estado publica por município.
-          seguranca_estadual: segurancaEstadual.STATES.includes(muni.uf) ? "active" : "pending",
+          seguranca_estadual: segurancaEstadual.STATES.includes(muni.uf) ? "active" : "no_state_source",
+          seguranca_estadual_furtos: segurancaEstadual.FURTO_STATES.includes(muni.uf) ? "active" : "no_state_source",
         },
       });
       await PoliticsStorage.saveStatus(pool, cod, {

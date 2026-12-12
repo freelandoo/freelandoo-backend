@@ -593,3 +593,24 @@ test("SICONFI: cidade pequena cai no RGF Simplificado (semestral)", async () => 
   assert.equal(get(res.observations, "fis.dcl_rcl"), 8.24);
   assert.ok(asked.some((u) => /RGF%20Simplificado/.test(u)));
 });
+
+test("Segurança MG e BA: resumo de MG; BA soma só os tipos de roubo publicados e não tem furto", () => {
+  const S = require("../../src/integrations/politics/segurancaEstadual");
+  const mg = S.parseMgResumo("cod6;roubos;furtos\n310620;5102;64303\nxx;1;2\n310010;0;22");
+  assert.deepEqual([...mg], [["310620", { roubos: 5102, furtos: 64303 }], ["310010", { roubos: 0, furtos: 22 }]]);
+  const rows = [
+    [null],
+    ["PRINCIPAIS OCORRÊNCIAS - BAHIA (QUANTIDADE DE OCORRÊNCIAS) - JANEIRO A DEZEMBRO DE 2025"],
+    ["ID", "MUNICÍPIO", "FURTO DE VEÍCULO", "ROUBO EM ONIBUS", "ROUBO A RESIDÊNCIA", "ROUBO A TRANSEUNTE", "ROUBO DE CARGA", "ROUBO DE VEÍCULO", "ESTUPRO"],
+    ["292740", "Salvador", 2163, 337, 344, 19799, 19, 3739, 688],
+    ["290010", "Abaíra", 0, 0, 0, 0, 0, 0, 8],
+    ["TOTAL", null, 1, 1, 1, 1, 1, 1, 1],
+  ];
+  const ba = S.parseBa(rows);
+  assert.equal(ba.year, 2025);
+  assert.deepEqual([...ba.byCod6], [["292740", { roubos: 24238 }], ["290010", { roubos: 0 }]]);
+  const obs = S.toObservations(2025, new Map([[2927408, { roubos: 24238 }]]), "x");
+  assert.deepEqual(obs.map((o) => o.key), ["seg.roubos_n"]);
+  assert.ok(S.STATES.includes("BA") && !S.FURTO_STATES.includes("BA"));
+  assert.throws(() => S.parseBa([["PRINCIPAIS OCORRÊNCIAS - JANEIRO A JUNHO DE 2026"]]), /ano fechado/);
+});
