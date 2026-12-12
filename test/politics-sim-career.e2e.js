@@ -108,6 +108,15 @@ async function check(name, fn) {
       const total = after.reduce((t, r) => t + r.xp, 0);
       assert.strictEqual(city.hud.xp, total);
       assert.ok(city.hud.level >= 1);
+      // Contrato RPG v1 (A1): acréscimos do HUD.
+      assert.ok(city.hud.xp_level_start <= total && (city.hud.xp_next_level == null || city.hud.xp_next_level > total));
+      assert.ok(city.hud.xp_progress >= 0 && city.hud.xp_progress <= 1);
+      assert.strictEqual(city.hud.role_label, "Prefeito(a)");
+      assert.strictEqual(city.hud.place.kind, "municipal");
+      assert.strictEqual(city.hud.place.nome, city.session.municipio.nome);
+      assert.ok(city.hud.player && city.hud.player.username);
+      assert.ok(city.hud.ranking && city.hud.ranking.position === city.hud.rank && city.hud.ranking.total >= city.hud.ranking.position);
+      assert.ok(city.hud.popularity_bar == null || (city.hud.popularity_bar >= 0 && city.hud.popularity_bar <= 1));
       const lt = (await db.query(`SELECT last_tick FROM tb_pol_sim_session WHERE id = $1`, [sa])).rows[0].last_tick;
       assert.ok(lt.career && typeof lt.career.xp === "number");
     });

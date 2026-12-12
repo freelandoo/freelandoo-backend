@@ -26,6 +26,7 @@ const Ethics = require("../politics/simulator/ethics");
 const Career = require("../politics/simulator/career");
 const Regional = require("../politics/simulator/regional");
 const Invariants = require("../politics/simulator/invariants");
+const RpgHud = require("../politics/simulator/hud");
 const siconfi = require("../integrations/politics/siconfi");
 const { seasonOf, targetMonth, localDayIndex, localParts, localMidnight } = require("../politics/simulator/season");
 const { createLogger, runWithLogs } = require("../utils/logger");
@@ -1466,6 +1467,8 @@ class PoliticsSimulatorService {
       const wealth = model.ETHICS ? await this._walletOf(pool, s.id_user) : null;
       const openDilemmas = model.ETHICS ? (await SimStorage.listDilemmas(pool, s.id, { statuses: ["aberto"] })).length : 0;
       const car = Career.levelOf(await SimStorage.xpTotal(pool, s.id_user), careerModel());
+      const u = await SimStorage.userById(pool, s.id_user);
+      const office = officeView(officeOf(s));
       const buildings = Sectors.cityBuildings(s.snapshot, s.state, s.decisions, model).map((b) => {
         if (b.id === "residencia" && wealth) return { ...b, level: wealth.residence.level };
         if (b.id === "fiscalizacao" && wealth && wealth.accountability.em_apuracao) return { ...b, status: "atencao" };
@@ -1475,7 +1478,7 @@ class PoliticsSimulatorService {
         session: {
           id: s.id, cod_municipio: s.cod_municipio, municipio: { nome: s.snapshot.nome, uf: s.snapshot.uf },
           season_id: season.id, model_version: s.model_version,
-          role: s.role || "prefeito", office: officeView(officeOf(s)),
+          role: s.role || "prefeito", office,
           ...(s.role && s.role !== "prefeito" ? { ente: s.snapshot.ente || null, coverage: Regional.coverage(s.snapshot, model) } : {}),
         },
         hud: {
@@ -1491,6 +1494,12 @@ class PoliticsSimulatorService {
           wealth_cents: wealth ? wealth.balances.legitimo_cents : null, // A9: patrimônio virtual legítimo
           open_dilemmas: openDilemmas, // A9
           pending_results: !!s.pending_results,
+          // Contrato RPG v1 (A1): acréscimos para o HUD novo; nada acima mudou.
+          ...RpgHud.rpgHud({
+            car, pos, role: s.role, office, municipio: { nome: s.snapshot.nome, uf: s.snapshot.uf },
+            user: u ? { username: u.username, display_name: u.display_name, avatar_url: safeUrl(u.avatar_url) } : null,
+            popularity: s.state.pop?.now?.popularity ?? null, trust: s.state.pop?.now?.trust ?? null,
+          }),
         },
         buildings,
         market_projects: model.MARKET ? Market.cityProjects(s.state) : [],
