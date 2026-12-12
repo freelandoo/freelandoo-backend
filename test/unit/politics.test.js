@@ -121,8 +121,8 @@ test("SICONFI: intra fora, emenda Pix dentro da União (sem somar de novo), FUND
   assert.equal(get(rows, "fis.investimento_pct"), 8);
   assert.equal(get(rows, "fis.obrigatorias_pct"), 44);
   assert.equal(get(rows, "fis.dcl_rcl"), 12.5);
-  // Sem lançamento na fonte = chave ausente (cinza), nunca zero.
-  assert.equal(get(rows, "spend.turismo"), null);
+  // DCA entregue sem a conta = a prefeitura não lançou nada nela: zero é dado.
+  assert.equal(get(rows, "spend.turismo"), 0);
 });
 
 test("radar: emenda por categoria é 'sem evidência', nunca presumida", () => {
@@ -462,4 +462,14 @@ test("Censo Escolar: creche de todas as redes, rede municipal só TP_DEPENDENCIA
   ]);
   assert.equal(d.find((o) => o.key === "edu.creches").value, 50);
   assert.equal(d.find((o) => o.key === "edu.gasto_aluno").value, 10);
+});
+
+test("SICONFI: conta ausente em anexo ENTREGUE é zero; anexo não entregue é sem dado", () => {
+  const id = [{ cod_conta: "DO3.3.90.39.00.00", conta: "x", valor: 100, coluna: LIQ }, { cod_conta: "DO3.3.90.45.00.00", conta: "x", valor: 9, coluna: "Despesas Empenhadas" }];
+  const ie = [{ cod_conta: "TotalDespesas", conta: "10 - Saúde", valor: 50, coluna: LIQ }];
+  const rows = deriveFiscal({ ic: [ic("TotalReceitas", 1000)], id, ie, rgf: [] });
+  assert.equal(get(rows, "spend.subsidios_empresas"), 0); // só empenhado, nada liquidado
+  assert.equal(get(rows, "spend.subsidios_cultura"), 0);
+  const none = deriveFiscal({ ic: [ic("TotalReceitas", 1000)], id: [], ie: [], rgf: [] });
+  assert.equal(get(none, "spend.subsidios_empresas"), null);
 });

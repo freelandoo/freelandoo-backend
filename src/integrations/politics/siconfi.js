@@ -116,7 +116,13 @@ function matchSpending(match, { id, ie }) {
       total += v;
     }
   }
-  return any ? total : null;
+  if (any) return total;
+  // Anexo entregue e a conta não aparece = a prefeitura não gastou nada nela
+  // (o DCA só lista conta com movimento): zero é dado. Anexo não entregue = sem dado.
+  const delivered = (rows) => (rows || []).some((i) => i.coluna === "Despesas Liquidadas");
+  const needsId = match.some((m) => /^(el|group):/.test(m));
+  const needsIe = match.some((m) => /^(fn|sub|anysub):/.test(m));
+  return (!needsId || delivered(id)) && (!needsIe || delivered(ie)) ? 0 : null;
 }
 
 /** A linha do RGF no ÚLTIMO período disponível (3º quadrimestre ou 2º semestre). */
