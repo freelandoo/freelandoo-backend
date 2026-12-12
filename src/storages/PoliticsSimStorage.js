@@ -29,18 +29,21 @@ const EVENT_COLS = `id::text AS id, session_id::text AS session_id, dedup_key, k
   to_char(resolved_date, 'YYYY-MM-DD') AS resolved_date, created_at`;
 
 module.exports = {
-  /** Cria a temporada na primeira vez que alguém toca nela (idempotente). */
+  /**
+   * Cria a temporada na primeira vez que alguém toca nela (idempotente).
+   * RPG A10: lê primeiro; só escreve quando falta (toda leitura da tela passa
+   * por aqui, e a temporada existe em quase todas as chamadas).
+   */
   async ensureSeason(db, season, modelVersion) {
+    const sel = `SELECT id, starts_at, ends_at, model_version FROM public.tb_pol_sim_season WHERE id = $1`;
+    const hit = await db.query(sel, [season.id]);
+    if (hit.rows[0]) return hit.rows[0];
     await db.query(
       `INSERT INTO public.tb_pol_sim_season (id, starts_at, ends_at, model_version)
        VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING`,
       [season.id, season.startsAt, season.endsAt, modelVersion]
     );
-    const r = await db.query(
-      `SELECT id, starts_at, ends_at, model_version FROM public.tb_pol_sim_season WHERE id = $1`,
-      [season.id]
-    );
-    return r.rows[0];
+    return (await db.query(sel, [season.id])).rows[0];
   },
 
   /** Inscrição idempotente: a 2ª chamada devolve a sessão que já existe. */
@@ -386,6 +389,18 @@ module.exports = {
     );
   },
 
+  /** RPG A10: projetos abertos agora em que esta sessão não se candidatou (convites do world-events e do setor). */
+  async listOpenProjectsUnbid(db, seasonId, sessionId, now) {
+    const r = await db.query(
+      `SELECT ${PROJECT_COLS} FROM public.tb_pol_sim_market_project p
+        WHERE p.season_id = $1 AND p.status = 'open' AND p.opens_at <= $3 AND p.closes_at > $3
+          AND NOT EXISTS (SELECT 1 FROM public.tb_pol_sim_market_bid b WHERE b.project_id = p.id AND b.session_id = $2)
+        ORDER BY p.opens_at, p.id`,
+      [seasonId, sessionId, now]
+    );
+    return r.rows;
+  },
+
   async listBids(db, { projectId = null, sessionId = null, status = null }) {
     const r = await db.query(
       `SELECT ${BID_COLS} FROM public.tb_pol_sim_market_bid
@@ -529,13 +544,26 @@ module.exports = {
     return r.rows;
   },
 
-  async listEvents(db, sessionId, { status = null, limit = 20 } = {}) {
+  async listEvents(db, sessionId, { status = null, limit = 20, sinceMonth = null } = {}) {
     const r = await db.query(
       `SELECT ${EVENT_COLS} FROM public.tb_pol_sim_event
-        WHERE session_id = $1 AND ($2::text IS NULL OR status = $2) ORDER BY id DESC LIMIT $3`,
-      [sessionId, status, limit]
+        WHERE session_id = $1 AND ($2::text IS NULL OR status = $2) AND ($4::int IS NULL OR month >= $4)
+        ORDER BY id DESC LIMIT $3`,
+      [sessionId, status, limit, sinceMonth]
     );
     return r.rows;
+  },
+
+  /** RPG A10: contagens do world-events numa ida só (pauta da Câmara e dilemas abertos). */
+  async worldCounts(db, sessionId, { queued = null, dilemmas = false } = {}) {
+    const r = await db.query(
+      `SELECT CASE WHEN $2::text[] IS NULL THEN 0 ELSE
+                (SELECT COUNT(*)::int FROM public.tb_pol_sim_proposal WHERE session_id = $1 AND status = ANY($2::text[])) END AS queued,
+              CASE WHEN $3::boolean THEN
+                (SELECT COUNT(*)::int FROM public.tb_pol_sim_dilemma WHERE session_id = $1 AND status = 'aberto') ELSE 0 END AS dilemmas`,
+      [sessionId, queued, dilemmas]
+    );
+    return r.rows[0];
   },
 
   async upsertNews(db, sessionId, { tickDate, month, edition, hash }) {

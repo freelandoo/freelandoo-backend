@@ -15,6 +15,20 @@
 //                      compra/multa negativas, irregular só de dilema e nunca
 //                      gasto, patrimônio legítimo nunca negativo.
 //   score(r, model)    nota finita, dentro da faixa do modelo, sem passar do bruto.
+//
+// RPG A10 (fechamento da trilha A):
+//   development(state, model)  pontos inteiros dentro de [0, maxPoints] e o
+//                      nível sempre o da tabela (1–5); a marca paga é finita.
+//   attributes(snapshot, state, model)  os 7 atributos são null (cinza) ou
+//                      finitos em 0–100; o ledger tem no máximo LOG_MAX
+//                      linhas, cada uma com atributo conhecido, variação
+//                      finita ≥ MIN_DELTA, motivo da lista e mês dentro da sessão.
+//   xp(rows, career)   cada chave uma vez só; marco de código conhecido, com o
+//                      XP da tabela e no máximo `cap` por temporada; subida de
+//                      setor só para os níveis 2–5 e uma vez por prédio × nível.
+//   wardrobe(rows, w)  roupa comprada uma vez, pelo preço do catálogo, sempre
+//                      do patrimônio legítimo; o que veste é possuído, do slot
+//                      certo, e os slots obrigatórios nunca ficam vazios.
 
 const isInt = (v) => Number.isSafeInteger(v);
 
@@ -102,4 +116,97 @@ function score(r, model) {
   return out;
 }
 
-module.exports = { ledger, wallet, score };
+function development(state, model) {
+  const out = [];
+  const D = model?.DEVELOPMENT;
+  if (!D || !state?.dev) return out;
+  const Dev = require("./development");
+  for (const [b, e] of Object.entries(state.dev)) {
+    if (!e || !isInt(e.points) || e.points < 0 || e.points > D.maxPoints) { out.push({ code: "dev_pontos_invalidos", building: b, value: e?.points }); continue; }
+    if (e.level !== Dev.levelOfPoints(e.points, D)) out.push({ code: "dev_nivel_diferente_dos_pontos", building: b, level: e.level, points: e.points });
+    if (e.ref != null && !Number.isFinite(e.ref)) out.push({ code: "dev_marca_invalida", building: b, value: e.ref });
+  }
+  return out;
+}
+
+function attributes(snapshot, state, model) {
+  const out = [];
+  if (!state) return out;
+  const A = require("./attributes");
+  const now = A.attributesOf(snapshot, state, model);
+  for (const k of A.KEYS) {
+    const v = now[k];
+    if (v != null && (!Number.isFinite(v) || v < 0 || v > 100)) out.push({ code: "atributo_fora_da_faixa", key: k, value: v });
+  }
+  const log = Array.isArray(state.attrLog) ? state.attrLog : [];
+  if (log.length > A.LOG_MAX) out.push({ code: "ledger_atributo_grande", size: log.length });
+  const reasons = new Set(Object.keys(A.REASON_TEXT).map((r) => `sim3dAttr_${r}`));
+  for (const l of log) {
+    if (!A.KEYS.includes(l.key)) out.push({ code: "atributo_desconhecido", key: l.key });
+    if (!Number.isFinite(l.delta) || Math.abs(l.delta) < A.MIN_DELTA - 1e-9) out.push({ code: "variacao_invalida", key: l.key, delta: l.delta });
+    if (!reasons.has(l.reason_key)) out.push({ code: "motivo_desconhecido", key: l.key, reason: l.reason_key });
+    if (!isInt(l.month) || l.month < 1 || l.month > (state.month ?? Infinity)) out.push({ code: "mes_do_motivo_invalido", key: l.key, month: l.month });
+  }
+  return out;
+}
+
+function xp(rows, C) {
+  const out = [];
+  if (!C) return out;
+  const keys = new Set();
+  const perSeason = {};
+  const devLevels = new Set();
+  for (const r of rows || []) {
+    if (keys.has(r.dedup_key)) out.push({ code: "xp_chave_repetida", key: r.dedup_key });
+    keys.add(r.dedup_key);
+    if (!isInt(Number(r.xp)) || Number(r.xp) < 0) out.push({ code: "xp_invalido", key: r.dedup_key, xp: r.xp });
+    if (r.kind !== "marco") continue;
+    const m = C.milestones?.[r.code];
+    if (!m) { out.push({ code: "marco_desconhecido", key: r.dedup_key, code_: r.code }); continue; }
+    if (Number(r.xp) !== m.xp) out.push({ code: "xp_fora_da_tabela", key: r.dedup_key, xp: r.xp, expected: m.xp });
+    const k = `${r.season_id}:${r.code}`;
+    perSeason[k] = (perSeason[k] || 0) + 1;
+    if (perSeason[k] > (m.cap ?? Infinity)) out.push({ code: "xp_acima_do_teto", season: r.season_id, code_: r.code, n: perSeason[k], cap: m.cap });
+    if (r.code === "setor_subiu") {
+      const lv = Number(r.meta?.level);
+      const b = r.meta?.building;
+      if (!isInt(lv) || lv < 2 || lv > 5 || !b) out.push({ code: "subida_invalida", key: r.dedup_key, level: r.meta?.level });
+      const dk = `${r.season_id}:${b}:${lv}`;
+      if (devLevels.has(dk)) out.push({ code: "subida_paga_duas_vezes", key: dk });
+      devLevels.add(dk);
+    }
+  }
+  return out;
+}
+
+/**
+ * Guarda-roupa de um usuário: `rows` = lançamentos da carteira; `w` =
+ * { equipped, owned:Set } já saneados pelo serviço; `catalog` por chave.
+ */
+function wardrobe(rows, w, Wd) {
+  const out = [];
+  const seen = new Set();
+  for (const r of rows || []) {
+    const dk = String(r.dedup_key || "");
+    if (!dk.startsWith("roupa:")) continue;
+    const key = dk.slice(6);
+    const it = Wd.itemOf(key);
+    if (r.kind !== "compra" || r.class !== "legitimo") out.push({ code: "roupa_fora_da_compra_legitima", id: r.id, kind: r.kind, class: r.class });
+    if (!it) { out.push({ code: "roupa_desconhecida", id: r.id, item: key }); continue; }
+    if (Number(r.cents) !== -it.price_cents) out.push({ code: "roupa_preco_errado", id: r.id, item: key, cents: r.cents, price: it.price_cents });
+    if (seen.has(key)) out.push({ code: "roupa_comprada_duas_vezes", item: key });
+    seen.add(key);
+  }
+  if (w) {
+    for (const slot of Wd.SLOTS) {
+      const k = w.equipped?.[slot] ?? null;
+      if (k == null) { if (Wd.REQUIRED_SLOTS.includes(slot) && Wd.DEFAULT_EQUIPPED[slot] && Wd.itemOf(Wd.DEFAULT_EQUIPPED[slot])) out.push({ code: "slot_obrigatorio_vazio", slot }); continue; }
+      const it = Wd.itemOf(k);
+      if (!it || it.slot !== slot) out.push({ code: "peca_fora_do_slot", slot, item: k });
+      else if (!w.owned?.has(k)) out.push({ code: "veste_sem_possuir", slot, item: k });
+    }
+  }
+  return out;
+}
+
+module.exports = { ledger, wallet, score, development, attributes, xp, wardrobe };

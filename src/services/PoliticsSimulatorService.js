@@ -502,6 +502,10 @@ class PoliticsSimulatorService {
       // A12: alarme (só registra; não bloqueia o lote nem corrige nada).
       const bad = Invariants.ledger(done.state);
       if (bad.length) log.error("tick.invariant", { id, violations: bad.slice(0, 3) });
+      // RPG A10: desenvolvimento e atributos (mesmo alarme: só registra).
+      const m = modelOf(done);
+      const rpg = [...Invariants.development(done.state, m), ...Invariants.attributes(done.snapshot, done.state, m)];
+      if (rpg.length) log.error("tick.invariant.rpg", { id, violations: rpg.slice(0, 3) });
       const t = done.last_tick;
       const voted = t ? t.voted.length : 0;
       return { kind: closing ? "closed" : (t && t.to_month > t.from_month ? "advanced" : "touched"), voted };
@@ -758,7 +762,7 @@ class PoliticsSimulatorService {
 
   /** POST /me/wallet/purchases {item, client_key?} — compra cosmética com o patrimônio legítimo. */
   static async purchase(user, body = {}, { now = new Date() } = {}) {
-    const item = String(body.item ?? "");
+    const item = typeof body?.item === "string" ? body.item : ""; // RPG A10: só texto (String([x]) virava x)
     const c = Object.hasOwn(Ethics.COSMETIC_BY_KEY, item) ? Ethics.COSMETIC_BY_KEY[item] : null; // A12: nunca herda do protótipo
     if (!c) return { error: "Item desconhecido.", statusCode: 400, code: "item_desconhecido" };
     const extra = Object.keys(body).filter((k) => !["item", "client_key"].includes(k));
@@ -811,7 +815,7 @@ class PoliticsSimulatorService {
 
   /** POST /me/wardrobe/purchases {item, client_key?} — compra com o patrimônio legítimo (preço fixo, idempotente). */
   static async wardrobePurchase(user, body = {}, { now = new Date() } = {}) {
-    const item = String(body?.item ?? "");
+    const item = typeof body?.item === "string" ? body.item : ""; // RPG A10: só texto (String([x]) virava x)
     const it = Wardrobe.itemOf(item);
     if (!it) return { error: "Peça desconhecida.", statusCode: 400, code: "item_desconhecido" };
     const extra = Object.keys(body || {}).filter((k) => !["item", "client_key"].includes(k));
@@ -1644,17 +1648,21 @@ class PoliticsSimulatorService {
       if (!s) return { error: "Inscreva-se na temporada primeiro.", statusCode: 404 };
       const model = modelOf(s);
       const month = s.state.month;
-      const [events, queuedRows, dilemmaRows, invites] = await Promise.all([
-        model.POPULATION ? SimStorage.listEvents(pool, s.id, { limit: 60 }) : [],
-        model.LEGISLATIVE ? SimStorage.listProposals(pool, s.id, { status: Legis.QUEUED, limit: 50 }) : [],
-        model.ETHICS ? SimStorage.listDilemmas(pool, s.id, { statuses: ["aberto"] }) : [],
+      // RPG A10: 3 consultas em paralelo (eventos só da janela; pauta e
+      // dilemas só contados; convites numa consulta só, sem a contagem de
+      // candidaturas) em vez de 5 + a avaliação completa de cada projeto.
+      const [events, counts, invites] = await Promise.all([
+        model.POPULATION ? SimStorage.listEvents(pool, s.id, { limit: 60, sinceMonth: month - WorldEvents.EVENT_WINDOW }) : [],
+        model.LEGISLATIVE || model.ETHICS
+          ? SimStorage.worldCounts(pool, s.id, { queued: model.LEGISLATIVE ? Legis.QUEUED : null, dilemmas: !!model.ETHICS })
+          : { queued: 0, dilemmas: 0 },
         this._openInvites(season, s, model, now),
       ]);
       const buildings = Sectors.cityBuildings(s.snapshot, s.state, s.decisions, model);
       return {
         model_version: s.model_version, month, pending_results: !!s.pending_results,
         events: WorldEvents.worldEvents({
-          month, buildings, events, queued: queuedRows.length, dilemmas: dilemmaRows.length, lastTick: s.last_tick || null, invites,
+          month, buildings, events, queued: counts.queued, dilemmas: counts.dilemmas, lastTick: s.last_tick || null, invites,
           development: Development.recentChanges(s.state, month, WorldEvents.EVENT_WINDOW),
         }),
       };
@@ -1682,13 +1690,14 @@ class PoliticsSimulatorService {
    */
   static async _openInvites(season, s, model, now, building = null) {
     if (!model.MARKET || !officeOf(s).market) return [];
-    const [projects, bids] = await Promise.all([SimStorage.listProjects(pool, season.id), SimStorage.listBids(pool, { sessionId: s.id })]);
-    const bidOn = new Set(bids.map((b) => String(b.project_id)));
+    // RPG A10: uma consulta (abertos agora, sem candidatura desta sessão) e só
+    // o teste do convite (sem `Market.evaluate`, que a lista não usa).
+    const projects = await SimStorage.listOpenProjectsUnbid(pool, season.id, s.id, now);
     const invites = [];
     for (const p of projects) {
       if (building && p.spec?.building !== building) continue;
-      if (bidOn.has(String(p.id)) || windowOf(p, now).status !== "aberta") continue;
-      if (!this._baseFit(s, p.spec, model).invited) continue;
+      if (windowOf(p, now).status !== "aberta") continue;
+      if (!Market.invites(p.spec, Market.cityFactors(s.snapshot, s.state, p.spec, { ...BASE_OFFER, land: !!p.spec.needs_land }), model.MARKET)) continue;
       invites.push({ project_id: String(p.id), building: p.spec.building, company: p.spec.company?.name || null, label: p.spec.label || null, closes_at: p.closes_at });
     }
     return invites;
