@@ -10,6 +10,12 @@ const PROPOSAL_COLS = `id::text AS id, session_id::text AS session_id, kind, sec
   magnitude::float8 AS magnitude, duration_months, client_key, created_month, executed_month, submitted_at, voted_at,
   created_at, updated_at`;
 
+const PROJECT_COLS = `id::text AS id, season_id, key, company_id, sector, type, slots, opens_at, closes_at, seed::text AS seed,
+  spec, status, resolution, resolved_at`;
+const BID_COLS = `id::text AS id, project_id::text AS project_id, session_id::text AS session_id, cod_municipio, status, offer,
+  evaluation, feedback, invited, requires_law, revision, client_key, slot, reason, applied_month, submitted_at, resolved_at,
+  created_at, updated_at`;
+
 module.exports = {
   /** Cria a temporada na primeira vez que alguém toca nela (idempotente). */
   async ensureSeason(db, season, modelVersion) {
@@ -126,7 +132,9 @@ module.exports = {
       `SELECT s.id FROM public.tb_pol_sim_session s
         WHERE ((s.season_id = $1 AND s.month < $2) OR (s.season_id < $1 AND s.month < $3)
                OR EXISTS (SELECT 1 FROM public.tb_pol_sim_proposal p
-                           WHERE p.session_id = s.id AND p.status = ANY($5::text[]) AND p.submitted_at < $6))
+                           WHERE p.session_id = s.id AND p.status = ANY($5::text[]) AND p.submitted_at < $6)
+               OR EXISTS (SELECT 1 FROM public.tb_pol_sim_market_bid b
+                           WHERE b.session_id = s.id AND b.status = 'won' AND b.applied_month IS NULL))
           AND NOT (s.id = ANY($7::bigint[]))
         ORDER BY s.season_id, s.id
         LIMIT $4`,
@@ -267,6 +275,163 @@ module.exports = {
         p.opinion ? JSON.stringify(p.opinion) : null, JSON.stringify(p.trail), p.cost_initial_cents, p.cost_monthly_cents,
         p.magnitude, p.duration_months, p.executed_month, p.submitted_at, p.voted_at]
     );
+  },
+
+  // ─── Mercado de empresas (mig 756) ────────────────────────────────────────
+  /** Grava os projetos da temporada (idempotente: a 2ª chamada não muda nada). */
+  async ensureMarket(db, seasonId, projects) {
+    for (const p of projects) {
+      await db.query(
+        `INSERT INTO public.tb_pol_sim_market_project (season_id, key, company_id, sector, type, slots, opens_at, closes_at, seed, spec)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (season_id, key) DO NOTHING`,
+        [seasonId, p.key, p.company_id, p.sector, p.type, p.slots, p.opens_at, p.closes_at, p.seed, JSON.stringify(p.spec)]
+      );
+    }
+  },
+
+  async countMarket(db, seasonId) {
+    const r = await db.query(`SELECT COUNT(*)::int AS n FROM public.tb_pol_sim_market_project WHERE season_id = $1`, [seasonId]);
+    return r.rows[0].n;
+  },
+
+  async listProjects(db, seasonId) {
+    const r = await db.query(
+      `SELECT ${PROJECT_COLS},
+              (SELECT COUNT(*)::int FROM public.tb_pol_sim_market_bid b WHERE b.project_id = p.id AND b.status <> 'withdrawn') AS bids_count
+         FROM public.tb_pol_sim_market_project p WHERE season_id = $1 ORDER BY opens_at, id`,
+      [seasonId]
+    );
+    return r.rows;
+  },
+
+  async getProject(db, id, { forUpdate = false } = {}) {
+    const r = await db.query(
+      `SELECT ${PROJECT_COLS} FROM public.tb_pol_sim_market_project WHERE id = $1 ${forUpdate ? "FOR UPDATE" : ""}`,
+      [id]
+    );
+    return r.rows[0] || null;
+  },
+
+  /** Projetos com a janela fechada e ainda sem resolução (qualquer temporada). */
+  async dueProjectIds(db, now, limit = 50) {
+    const r = await db.query(
+      `SELECT id::text AS id FROM public.tb_pol_sim_market_project WHERE status = 'open' AND closes_at <= $1 ORDER BY closes_at, id LIMIT $2`,
+      [now, limit]
+    );
+    return r.rows.map((x) => x.id);
+  },
+
+  /** Trava o projeto para resolver; ocupado por outra instância = null. */
+  async lockProject(db, id) {
+    const r = await db.query(
+      `SELECT ${PROJECT_COLS} FROM public.tb_pol_sim_market_project WHERE id = $1 AND status = 'open' FOR UPDATE SKIP LOCKED`,
+      [id]
+    );
+    return r.rows[0] || null;
+  },
+
+  async resolveProject(db, id, resolution) {
+    await db.query(
+      `UPDATE public.tb_pol_sim_market_project SET status = 'resolved', resolution = $2, resolved_at = NOW() WHERE id = $1`,
+      [id, JSON.stringify(resolution)]
+    );
+  },
+
+  async listBids(db, { projectId = null, sessionId = null, status = null }) {
+    const r = await db.query(
+      `SELECT ${BID_COLS} FROM public.tb_pol_sim_market_bid
+        WHERE ($1::bigint IS NULL OR project_id = $1) AND ($2::bigint IS NULL OR session_id = $2)
+          AND ($3::text[] IS NULL OR status = ANY($3::text[]))
+        ORDER BY id`,
+      [projectId, sessionId, status]
+    );
+    return r.rows;
+  },
+
+  async getBid(db, sessionId, id) {
+    const r = await db.query(`SELECT ${BID_COLS} FROM public.tb_pol_sim_market_bid WHERE session_id = $1 AND id = $2`, [sessionId, id]);
+    return r.rows[0] || null;
+  },
+
+  async bidByClientKey(db, sessionId, key) {
+    const r = await db.query(`SELECT ${BID_COLS} FROM public.tb_pol_sim_market_bid WHERE session_id = $1 AND client_key = $2`, [sessionId, key]);
+    return r.rows[0] || null;
+  },
+
+  async bidOf(db, sessionId, projectId) {
+    const r = await db.query(`SELECT ${BID_COLS} FROM public.tb_pol_sim_market_bid WHERE session_id = $1 AND project_id = $2`, [sessionId, projectId]);
+    return r.rows[0] || null;
+  },
+
+  /** Candidaturas em disputa (projeto ainda aberto) da sessão. */
+  async countOpenBids(db, sessionId) {
+    const r = await db.query(
+      `SELECT COUNT(*)::int AS n FROM public.tb_pol_sim_market_bid b JOIN public.tb_pol_sim_market_project p ON p.id = b.project_id
+        WHERE b.session_id = $1 AND b.status = 'submitted' AND p.status = 'open'`,
+      [sessionId]
+    );
+    return r.rows[0].n;
+  },
+
+  async insertBid(db, b) {
+    const r = await db.query(
+      `INSERT INTO public.tb_pol_sim_market_bid
+         (project_id, session_id, cod_municipio, offer, evaluation, feedback, invited, requires_law, client_key, submitted_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING ${BID_COLS}`,
+      [b.projectId, b.sessionId, b.cod, JSON.stringify(b.offer), JSON.stringify(b.evaluation), JSON.stringify(b.feedback),
+        b.invited, b.requiresLaw, b.clientKey || null, b.at]
+    );
+    return r.rows[0];
+  },
+
+  /** Revisão da oferta (janela aberta) ou retirada. */
+  async updateBid(db, id, b) {
+    const r = await db.query(
+      `UPDATE public.tb_pol_sim_market_bid
+          SET status = $2, offer = $3, evaluation = $4, feedback = $5, invited = $6, requires_law = $7, revision = $8,
+              submitted_at = $9, updated_at = NOW()
+        WHERE id = $1 RETURNING ${BID_COLS}`,
+      [id, b.status, JSON.stringify(b.offer), JSON.stringify(b.evaluation), JSON.stringify(b.feedback), b.invited, b.requires_law,
+        b.revision, b.submitted_at]
+    );
+    return r.rows[0];
+  },
+
+  /** Resultado de uma candidatura na resolução (com o projeto travado). */
+  async settleBid(db, id, { status, slot = null, reason = null }) {
+    await db.query(
+      `UPDATE public.tb_pol_sim_market_bid SET status = $2, slot = $3, reason = $4, resolved_at = NOW(), updated_at = NOW() WHERE id = $1`,
+      [id, status, slot, reason]
+    );
+  },
+
+  /** Ganhos ainda não incorporados pela sessão, com o projeto. */
+  async unappliedWins(db, sessionId) {
+    const r = await db.query(
+      `SELECT ${BID_COLS.split(",").map((c) => `b.${c.trim()}`).join(", ")}, p.key AS project_key, p.spec AS project_spec, p.seed::text AS project_seed
+         FROM public.tb_pol_sim_market_bid b JOIN public.tb_pol_sim_market_project p ON p.id = b.project_id
+        WHERE b.session_id = $1 AND b.status = 'won' AND b.applied_month IS NULL ORDER BY b.resolved_at, b.id`,
+      [sessionId]
+    );
+    return r.rows;
+  },
+
+  async markApplied(db, id, month) {
+    await db.query(`UPDATE public.tb_pol_sim_market_bid SET applied_month = $2, updated_at = NOW() WHERE id = $1`, [id, month]);
+  },
+
+  async countUnappliedWins(db, sessionId) {
+    const r = await db.query(
+      `SELECT COUNT(*)::int AS n FROM public.tb_pol_sim_market_bid WHERE session_id = $1 AND status = 'won' AND applied_month IS NULL`,
+      [sessionId]
+    );
+    return r.rows[0].n;
+  },
+
+  /** Sessão para os portões da resolução (só leitura) e o que ela já ganhou nesta passada. */
+  async sessionById(db, id) {
+    const r = await db.query(`SELECT ${SESSION_COLS} FROM public.tb_pol_sim_session WHERE id = $1`, [id]);
+    return r.rows[0] || null;
   },
 
   async saveDecisions(db, id, decisions) {

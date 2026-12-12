@@ -16,6 +16,7 @@ const crypto = require("crypto");
 const DEFAULT_MODEL = require("./model");
 const { canExecute } = require("./contracts");
 const Sectors = require("./sectors");
+const Market = require("./market");
 
 // ─── Sorteio reproduzível ────────────────────────────────────────────────────
 function fnv1a(str) {
@@ -220,6 +221,7 @@ function initState(snapshot, seed, model = DEFAULT_MODEL) {
     decisionLog: [],
     values,
     ...(model.LEDGER ? { cashCents: 0, ledger: [], ledgerTotals: {} } : {}),
+    ...(model.MARKET ? { market: { projects: [] } } : {}), // A7: projetos de empresa ganhos
   };
   // A6: conservação dos prédios, nível com histerese e alertas abertos.
   if (model.CONSERVATION) {
@@ -312,13 +314,15 @@ function stepMonth(snapshot, prev, decisions, model = DEFAULT_MODEL) {
     if (def.gdp && age >= (def.gdpLag || 0)) progGdp += def.gdp;
   }
   Sectors.stepConservation(s, m, model); // A6 (só modelos com CONSERVATION)
+  // A7: projetos de empresa ganhos (fases, arrecadação, infraestrutura, capacitação).
+  const mk = model.MARKET && s.market ? Market.stepMarket(snapshot, s, m, model.MARKET) : null;
 
   // 3) Receita do mês.
   s.transferShocks = s.transferShocks.filter((t) => t.until >= m);
   const transMult = s.transferShocks.reduce((a, t) => a * t.mult, 1);
   const tax = decisions.taxDelta || 0;
   const own = snapshot.own * s.pibIdx * (1 + (tax / 100) * model.ECONOMY.taxRevenueElasticity) * s.ownMult * progOwn;
-  const rec = (own + snapshot.transfers * transMult + snapshot.other) / 12 + cashIn;
+  const rec = (own + snapshot.transfers * transMult + snapshot.other) / 12 + cashIn + (mk ? mk.income : 0);
 
   // 4) Despesa por envelope + gasto extra por habitante (vira estoque).
   let spend = 0;
@@ -333,7 +337,7 @@ function stepMonth(snapshot, prev, decisions, model = DEFAULT_MODEL) {
     const x = (money - snapshot.base[k].annual / 12) / pop + (extra[k] || 0);
     s.hist[k].push(round(x, 6));
   }
-  spend += progCost * pop + oneOffCost;
+  spend += progCost * pop + oneOffCost + (mk ? mk.infra + mk.training : 0);
   if (extra.obras) spend += extra.obras * pop;
 
   if (model.LEDGER) {
@@ -343,6 +347,7 @@ function stepMonth(snapshot, prev, decisions, model = DEFAULT_MODEL) {
         ["receita.transferencias", (snapshot.transfers * transMult) / 12],
         ["receita.outras", snapshot.other / 12],
         ["receita.extraordinaria", cashIn],
+        ...(mk ? [["receita.empresas", mk.income]] : []),
       ],
       expense: [
         ...model.ENVELOPES.map((e) => [`despesa.${e.key}`, envSpend[e.key]]),
@@ -350,6 +355,7 @@ function stepMonth(snapshot, prev, decisions, model = DEFAULT_MODEL) {
           .map((d) => [`${d.kind === "action" ? "acao" : "programa"}.${d.key}`, progCostOf[d.key] * pop]),
         ["despesa.imprevistos", oneOffCost],
         ["despesa.obras_extra", extra.obras ? extra.obras * pop : 0],
+        ...(mk ? [["mercado.infraestrutura", mk.infra], ["mercado.capacitacao", mk.training]] : []),
       ],
     });
   }
@@ -367,7 +373,7 @@ function stepMonth(snapshot, prev, decisions, model = DEFAULT_MODEL) {
     + model.ECONOMY.perObras * lagX("obras", model.ECONOMY.lag)
     + model.ECONOMY.perEconomia * lagX("economia", model.ECONOMY.lag)
     + model.ECONOMY.perTaxPoint * tax
-    + progGdp
+    + progGdp + (mk ? mk.gdp : 0)
     + s.gdpShocks.reduce((a, g) => a + g.perMonth, 0);
   s.pibIdx *= 1 + growth;
   s.trendIdx *= 1 + model.ECONOMY.trend;
@@ -393,6 +399,14 @@ function stepMonth(snapshot, prev, decisions, model = DEFAULT_MODEL) {
     if (!p) continue;
     const fr = programFraction(def, p, m, model);
     def.effects.forEach((e, i) => { bands[e.to] = (bands[e.to] || 0) + e.bands * fr[i] * (e.capacityBound ? capF : 1); });
+  }
+  if (mk) {
+    for (const [k, pts] of Object.entries(mk.points)) {
+      const r = snapshot.indicators[k]?.rule;
+      if (!r) continue;
+      const dir = snapshot.indicators[k].direction === "lower" ? -1 : 1;
+      bands[k] = (bands[k] || 0) + (dir * pts) / (Math.abs(r.green - r.yellow) || 1);
+    }
   }
   for (const k of Object.keys(s.shocks)) s.shocks[k] *= 1 - model.SHOCK_DECAY;
 

@@ -48,6 +48,10 @@ router.get("/simulator/me/proposals", authMiddleware, send((req) => PoliticsSimu
 router.post("/simulator/me/proposals", authMiddleware, rateLimit.politics, send((req) => PoliticsSimulatorService.propose(req.user, req.body || {})));
 router.post("/simulator/me/proposals/:id/:action", authMiddleware, rateLimit.politics,
   send((req) => PoliticsSimulatorService.proposalAction(req.user, String(req.params.id), String(req.params.action))));
+router.get("/simulator/me/market", authMiddleware, send((req) => PoliticsSimulatorService.market(req.user)));
+router.post("/simulator/me/market/bids", authMiddleware, rateLimit.politics, send((req) => PoliticsSimulatorService.bid(req.user, req.body || {})));
+router.post("/simulator/me/market/bids/:id/withdraw", authMiddleware, rateLimit.politics,
+  send((req) => PoliticsSimulatorService.withdrawBid(req.user, String(req.params.id))));
 
 router.get("/admin/rules", ...admin, send(() => PoliticsService.listRules()));
 router.put("/admin/rules/:key", ...admin, send((req) => PoliticsService.setRule(req.user, req.params.key, req.body || {})));

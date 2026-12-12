@@ -13,7 +13,7 @@
 //      vem publicado. O PIB nunca entra no caixa.
 //
 // O 2027.1 continua congelado em `model.js`. Este só vale nas temporadas
-// criadas depois dele (rules.js). A fatia A6 (12/12/2026) ainda ampliou ESTE
+// criadas depois dele (rules.js). As fatias A6 e A7 (12/12/2026) ainda ampliaram ESTE
 // modelo, antes de qualquer temporada jogá-lo (a 1ª é a 2027-01): outros 9
 // setores, conservação, nível com histerese e bairros sintéticos. Depois de
 // 01/01/2027, mudança aqui = versão nova.
@@ -239,6 +239,20 @@ const MODEL = Object.freeze({
   NEIGHBORHOODS,
   BOUNDS,
   LEDGER: true,
+  /** Mercado de empresas (fatia A7). Hipóteses de jogo, não calibradas.
+   * `legal`: ISS base 5% e mínimo legal 2% (corte máx. 3 pontos), IPTU isento
+   * até 10 anos, infraestrutura até 20% do investimento, capacitação até 1%.
+   * Nota da empresa = 100 × (wFit × compatibilidade + (1 − wFit) × viabilidade)
+   * + bônus de convite; viabilidade = 1 − e^(−pacote ÷ netRefCapexPct% do capex).
+   * Renúncia (ISS+IPTU) acumulada ≤ renunciaMaxPctOwn% da receita própria
+   * (compensação, LRF art. 14) — checada pela Câmara no dia da resolução. */
+  MARKET: Object.freeze({
+    legal: Object.freeze({ iss_base_pct: 5, iss_min_pct: 2, iptu_years_max: 10, infra_max_capex_pct: 20, training_max_capex_pct: 1, local_hiring_max_pct: 70 }),
+    windowDaysBig: 4, windowDaysSmall: 3, maxOpenBids: 3, maxRevisions: 3,
+    wFit: 0.7, netRefCapexPct: 6, inviteBonus: 2, inviteFit: 0.6, horizonYears: 10,
+    issShare: 0.7, landValuePct: 2, hiringCostPerPct: 0.0004, trainingMonths: 12, renunciaMaxPctOwn: 3,
+    issObraPct: 0.4, gdpCap: 0.05, infraCoverCapexPct: 5, waterPressure: 0.1, waterPtsCap: 5, trafficPerTruck: 0.02, trafficCap: 0.6,
+  }),
   /** Legislativo (fatia A4). Limiar e pesos da nota branda; `creditPct` = linha
    * de crédito em % da receita anual somada ao caixa no portão de caixa;
    * `magnitudeRef` = pontos de mudança acumulada (12 meses) que custam 50 da nota;
@@ -247,7 +261,7 @@ const MODEL = Object.freeze({
     threshold: 50, amendBand: 15, creditPct: 3, magnitudeRef: 10, viabilityPerPoint: 5,
     weights: Object.freeze({ viabilidade: 0.35, magnitude: 0.25, coerencia: 0.2, apoio: 0.2 }),
   }),
-  calibrationNotes: `${M1.calibrationNotes} 2027.2: ações do hospital, lotação (internações × 5 dias ÷ leitos; meta de 85%) e ledger em centavos, também como hipóteses de jogo. A6: ações dos outros 9 setores, conservação dos prédios (estimada) e bairros sintéticos, também hipóteses.`,
+  calibrationNotes: `${M1.calibrationNotes} 2027.2: ações do hospital, lotação (internações × 5 dias ÷ leitos; meta de 85%) e ledger em centavos, também como hipóteses de jogo. A6: ações dos outros 9 setores, conservação dos prédios (estimada) e bairros sintéticos, também hipóteses. A7: mercado de 60 empresas fictícias (pesos, mínimos, arrecadação, água e trânsito dos projetos), hipóteses de jogo.`,
 });
 
 module.exports = MODEL;

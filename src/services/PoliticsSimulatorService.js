@@ -19,6 +19,7 @@ const Engine = require("../politics/simulator/engine");
 const Rules = require("../politics/simulator/rules");
 const Sectors = require("../politics/simulator/sectors");
 const Legis = require("../politics/simulator/legislative");
+const Market = require("../politics/simulator/market");
 const { seasonOf, targetMonth, localDayIndex, localParts, localMidnight } = require("../politics/simulator/season");
 const { createLogger, runWithLogs } = require("../utils/logger");
 
@@ -103,7 +104,7 @@ function seasonDates(season) {
 /** Soma as contagens desta passada às já gravadas no lote do dia. */
 function mergeCounts(prev = {}, add = {}) {
   const out = { ...prev };
-  for (const k of ["advanced", "closed", "touched", "voted", "locked", "failed"]) out[k] = (Number(prev[k]) || 0) + (Number(add[k]) || 0);
+  for (const k of ["advanced", "closed", "touched", "voted", "locked", "failed", "resolved"]) out[k] = (Number(prev[k]) || 0) + (Number(add[k]) || 0);
   out.passes = (Number(prev.passes) || 0) + 1;
   return out;
 }
@@ -123,6 +124,25 @@ function tickAlerts(s) {
   }
   return out;
 }
+
+/** Situação da janela de um projeto agora. */
+function windowOf(p, now) {
+  const status = now < new Date(p.opens_at) ? "em_breve" : now < new Date(p.closes_at) && p.status === "open" ? "aberta" : "encerrada";
+  return { opens_at: p.opens_at, closes_at: p.closes_at, status };
+}
+
+/** Candidatura como a API devolve (só do próprio jogador). */
+function bidView(b) {
+  return {
+    id: String(b.id), project_id: String(b.project_id), status: b.status, offer: b.offer, revision: b.revision,
+    evaluation: b.evaluation, feedback: b.feedback, invited: b.invited, requires_law: b.requires_law,
+    slot: b.slot ?? null, reason: b.reason ?? null, submitted_at: b.submitted_at, resolved_at: b.resolved_at ?? null,
+    applied_month: b.applied_month ?? null,
+  };
+}
+
+/** Oferta vazia (o que a empresa vê sem pacote): base do convite e da compatibilidade exibida. */
+const BASE_OFFER = Object.freeze({ infra_cents: 0, training_monthly_cents: 0, iss_cut_pts: 0, iptu_years: 0, land: false, local_hiring_pct: 0 });
 
 function view(season, session, now) {
   const model = modelOf(session);
@@ -157,13 +177,29 @@ function view(season, session, now) {
   };
 }
 
+/** O mercado na tabela pública do modelo (A7): setores, tipos, catálogo fictício e regras legais. */
+function marketModel(model) {
+  if (!model.MARKET) return null;
+  return {
+    sectors: Market.SECTORS.map((k) => ({ key: k, label: Market.SECTOR_LABEL[k] })),
+    factors: Market.FACTORS,
+    types: Market.TYPES.map((t) => ({ key: t.key, label: t.label, sector: t.sector, building: t.building, capex_mi: t.capex, eliminatory: t.elim,
+      weights: t.weights, min_score: t.minScore, slots: t.slots, months: { licenciamento: t.months[0], obra: t.months[1], rampa: t.months[2] }, needs_land: t.needsLand })),
+    companies: Market.CATALOG,
+    legal: model.MARKET.legal,
+    limits: { max_open_bids: model.MARKET.maxOpenBids, max_revisions: model.MARKET.maxRevisions },
+    score: { w_fit: model.MARKET.wFit, net_ref_capex_pct: model.MARKET.netRefCapexPct, invite_bonus: model.MARKET.inviteBonus, renuncia_max_pct_own: model.MARKET.renunciaMaxPctOwn },
+    note: "Empresas e projetos fictícios, gerados por modelo + semente. Nenhuma marca real, nenhum investimento real.",
+  };
+}
+
 class PoliticsSimulatorService {
   /** A tabela pública do modelo (o jogador vê de onde sai cada número). */
   static model() {
     const { VERSION, ENVELOPES, FLOORS, LIMITS, RELATIONSHIPS, ECONOMY, PROGRAMS, EVENTS, SCORE_MAP, SCORE_WEIGHTS, SCORE, calibrationNotes, ACTIONS, SECTORS, LEGISLATIVE } = Rules.modelFor(Rules.CURRENT);
     return { version: VERSION, envelopes: ENVELOPES, floors: FLOORS, limits: LIMITS, relationships: RELATIONSHIPS, economy: ECONOMY,
       programs: PROGRAMS, events: EVENTS, score_map: SCORE_MAP, score_weights: SCORE_WEIGHTS, score: SCORE, calibration_notes: calibrationNotes,
-      actions: ACTIONS || [], sectors: SECTORS || {}, legislative: LEGISLATIVE || null };
+      actions: ACTIONS || [], sectors: SECTORS || {}, legislative: LEGISLATIVE || null, market: marketModel(Rules.modelFor(Rules.CURRENT)) };
   }
 
   static async enroll(user, { now = new Date() } = {}) {
@@ -244,7 +280,7 @@ class PoliticsSimulatorService {
    * pelo estado (mês alcançado, proposta já votada).
    */
   static async tick({ now = new Date(), limit = 200, budgetMs = 60_000, owner = TICK_OWNER } = {}) {
-    const out = { advanced: 0, closed: 0, touched: 0, voted: 0, locked: 0, failed: 0, busy: false, published: false };
+    const out = { advanced: 0, closed: 0, touched: 0, voted: 0, locked: 0, failed: 0, resolved: 0, busy: false, published: false };
     let run = null;
     try {
       const season = await SimStorage.ensureSeason(pool, seasonOf(now), Rules.CURRENT);
@@ -253,6 +289,9 @@ class PoliticsSimulatorService {
       if (!run) { out.busy = true; return out; }
       const months = Rules.modelFor(season.model_version).months;
       const target = targetMonth(seasonDates(season), now, months);
+      // A7: o mercado resolve ANTES das sessões (o ganho entra no passo desta mesma noite).
+      await this._ensureMarket(pool, season);
+      out.resolved = await this._resolveMarket(now);
       const skip = [];
       const t0 = Date.now();
       let more = true;
@@ -278,7 +317,7 @@ class PoliticsSimulatorService {
         await SimStorage.touchTickRun(pool, run.id, owner, { leaseSeconds: TICK_LEASE_S, phase: "publicado", status: "done", counts: mergeCounts(run.counts, out) });
         out.published = true;
       }
-      if (out.advanced || out.closed || out.voted || out.failed || out.published) log.info("tick.run", { season: season.id, date: day.date, target, ...out });
+      if (out.advanced || out.closed || out.voted || out.failed || out.resolved || out.published) log.info("tick.run", { season: season.id, date: day.date, target, ...out });
       return out;
     } catch (e) {
       log.error("tick.fail", { error: e.message });
@@ -322,6 +361,9 @@ class PoliticsSimulatorService {
     let x = await this._legislate(client, s, now);
     const voted = x._voted || [];
     delete x._voted;
+    const won = await this._applyWins(client, x);
+    if (won.length) x = { ...x, state: x._state };
+    delete x._state;
     let completed = [];
     if (x.state.month < goal) {
       x = advance(x, goal);
@@ -329,11 +371,13 @@ class PoliticsSimulatorService {
       completed = await this._complete(client, x, now);
     }
     if (closing) { x = await this._legislate(client, x, now); delete x._voted; }
-    if (x.state.month === from && !voted.length && !completed.length) return x;
+    if (won.length && x.state.month === from) await this._save(client, x);
+    if (x.state.month === from && !voted.length && !completed.length && !won.length) return x;
     const day = tickDay(now);
     const summary = {
       date: day.date, at: now.toISOString(), from_month: from, to_month: x.state.month,
       voted, completed, alerts: tickAlerts(x), closed: closing || x.state.month >= modelOf(x).months,
+      market_won: won, // A7: projetos de empresa incorporados neste passo
     };
     // A6: alertas que fecharam sozinhos (a condição melhorou) desde o último passo.
     const open = new Set(summary.alerts.map((a) => `${a.building}:${a.id}`));
@@ -346,6 +390,7 @@ class PoliticsSimulatorService {
   static async _pending(db, season, s, now) {
     const model = modelOf(s);
     if (s.state.month < targetMonth(seasonDates(season), now, model.months)) return true;
+    if (model.MARKET && (await SimStorage.countUnappliedWins(db, s.id)) > 0) return true;
     if (!model.LEGISLATIVE) return false;
     return (await SimStorage.countDueProposals(db, s.id, { queued: Legis.QUEUED, cutoff: tickDay(now).cutoff })) > 0;
   }
@@ -503,6 +548,7 @@ class PoliticsSimulatorService {
           pending_results: !!s.pending_results,
         },
         buildings: Sectors.cityBuildings(s.snapshot, s.state, s.decisions, model),
+        market_projects: model.MARKET ? Market.cityProjects(s.state) : [],
         last_tick: s.last_tick || null,
       };
     });
@@ -757,6 +803,257 @@ class PoliticsSimulatorService {
       }
     }
     return done;
+  }
+
+  // ─── Mercado de empresas (fatia A7) ───────────────────────────────────────
+
+  /** Cria os 24 projetos da temporada na primeira vez (idempotente). Só modelos com MARKET. */
+  static async _ensureMarket(db, season) {
+    const model = Rules.modelFor(season.model_version);
+    if (!model.MARKET) return;
+    if ((await SimStorage.countMarket(db, season.id)) > 0) return;
+    const start = new Date(season.starts_at);
+    const end = new Date(season.ends_at);
+    const days = Math.round((end - start) / 86400000);
+    const p = localParts(start);
+    const at = (d) => { const t = localMidnight(p.y, p.m, d); return t > end ? end : t; };
+    const rows = Market.seasonProjects(season.id, days, model.MARKET).map((x) => ({ ...x, opens_at: at(x.open_day), closes_at: at(x.close_day) }));
+    await SimStorage.ensureMarket(db, season.id, rows);
+  }
+
+  /** Fatores, nota sem pacote e convite de uma sessão para um projeto. */
+  static _baseFit(s, spec, model) {
+    const base = { ...BASE_OFFER, land: !!spec.needs_land };
+    const factors = Market.cityFactors(s.snapshot, s.state, spec, base);
+    const ev = Market.evaluate(spec, factors, base, { market: model.MARKET });
+    return { invited: Market.invites(spec, factors, model.MARKET), ev };
+  }
+
+  /**
+   * GET /me/market — os projetos da temporada com critérios e pesos públicos,
+   * a compatibilidade da cidade (sem pacote), o convite, a própria
+   * candidatura e, depois da resolução, os municípios contemplados (sem as
+   * ofertas: elas são privadas). E os projetos já ganhos, com a fase.
+   */
+  static async market(user, { now = new Date() } = {}) {
+    return runWithLogs(log, "market", () => ({ id_user: user?.id_user }), async () => {
+      const season = await SimStorage.ensureSeason(pool, seasonOf(now), Rules.CURRENT);
+      let out = null;
+      const session = await this._withSession(season, user.id_user, now, async (s, client) => {
+        const model = modelOf(s);
+        const head = { model_version: s.model_version, season_id: s.season_id, month: s.state.month, months: model.months };
+        if (!model.MARKET) { out = { ...head, market_available: false, projects: [], my_projects: [], legal: null, limits: null }; return s; }
+        await this._ensureMarket(client, season);
+        const projects = await SimStorage.listProjects(client, season.id);
+        const mine = new Map((await SimStorage.listBids(client, { sessionId: s.id })).map((b) => [String(b.project_id), b]));
+        out = {
+          ...head,
+          market_available: true,
+          legal: model.MARKET.legal,
+          limits: { max_open_bids: model.MARKET.maxOpenBids, max_revisions: model.MARKET.maxRevisions },
+          projects: projects.map((p) => {
+            const fit = this._baseFit(s, p.spec, model);
+            const my = mine.get(String(p.id));
+            return {
+              id: String(p.id), key: p.key, type: { key: p.type, label: p.spec.label }, sector: p.sector, sector_label: Market.SECTOR_LABEL[p.sector],
+              building: p.spec.building, company: p.spec.company, capex_cents: p.spec.capex_cents, jobs: p.spec.jobs, jobs_build: p.spec.jobs_build,
+              demands: p.spec.demands, months: p.spec.months, tax_year_cents: p.spec.tax_year_cents, externalities: p.spec.externalities,
+              needs_land: p.spec.needs_land, slots: p.slots, window: windowOf(p, now), criteria: p.spec.criteria,
+              fit: { score: fit.ev.score, fit: fit.ev.fit, compatible: fit.ev.compatible, eliminated: fit.ev.eliminated, missing: fit.ev.missing, factors: fit.ev.factors },
+              invited: fit.invited,
+              invitation: fit.invited ? { message: `A ${p.spec.company.name} vê ${s.snapshot.nome} como candidata compatível e convida a cidade a apresentar proposta. O convite não garante a vaga.` } : null,
+              bids_count: p.bids_count,
+              my_bid: my ? bidView(my) : null,
+              result: p.status === "resolved" ? p.resolution : null,
+            };
+          }),
+          my_projects: Market.cityProjects(s.state),
+        };
+        return s;
+      });
+      if (!session) return { error: "Inscreva-se na temporada primeiro.", statusCode: 404 };
+      return out;
+    });
+  }
+
+  /**
+   * POST /me/market/bids — candidatura (prospecção ativa) ou revisão da
+   * própria, com a janela aberta. Validada por cargo (só tributo municipal)
+   * e orçamento (infraestrutura ≤ caixa disponível). A empresa responde na
+   * hora com a nota e uma mensagem/contraproposta; o resultado sai só na
+   * meia-noite do fecho da janela. `client_key` = idempotência.
+   */
+  static async bid(user, body = {}, { now = new Date() } = {}) {
+    return runWithLogs(log, "marketBid", () => ({ id_user: user?.id_user }), async () => {
+      const season = await SimStorage.ensureSeason(pool, seasonOf(now), Rules.CURRENT);
+      let out = null;
+      const fail = (error, statusCode, code) => { out = { error, statusCode, ...(code ? { code } : {}) }; };
+      const session = await this._withSession(season, user.id_user, now, async (s, client) => {
+        const model = modelOf(s);
+        if (!model.MARKET) { fail("O mercado de empresas começa nas temporadas do modelo 2027.2.", 409, "mercado_indisponivel_no_modelo"); return s; }
+        if (s.state.month >= model.months) { fail("A temporada já terminou para esta cidade.", 409); return s; }
+        const key = body.client_key == null ? null : String(body.client_key);
+        if (key != null && !/^[\w-]{1,64}$/.test(key)) { fail("client_key inválida (até 64 letras, números, _ ou -).", 400); return s; }
+        if (key) {
+          const ex = await SimStorage.bidByClientKey(client, s.id, key);
+          if (ex) { out = { bid: bidView(ex), idempotent: true }; return s; }
+        }
+        if (!/^\d{1,18}$/.test(String(body.project_id ?? ""))) { fail("project_id inválido.", 400); return s; }
+        await this._ensureMarket(client, season);
+        const p = await SimStorage.getProject(client, String(body.project_id));
+        if (!p || p.season_id !== s.season_id) { fail("Projeto não encontrado nesta temporada.", 404); return s; }
+        const w = windowOf(p, now);
+        if (w.status === "em_breve") { fail("A janela de candidatura deste projeto ainda não abriu.", 409, "janela_nao_abriu"); return s; }
+        if (w.status === "encerrada") { fail("A janela de candidatura deste projeto já fechou.", 409, "janela_fechada"); return s; }
+        const v = Market.validateOffer(body.offer, p.spec, model.MARKET);
+        if (v.error) { fail(v.error, 400, v.code); return s; }
+        const cap = Legis.capacity(s.snapshot, s.state, model);
+        if (v.offer.infra_cents > cap.available_cents) {
+          fail("A infraestrutura oferecida passa do caixa disponível (caixa + crédito − reservado).", 409, "sem_caixa"); return s;
+        }
+        const prev = await SimStorage.bidOf(client, s.id, p.id);
+        if (prev && prev.status === "submitted" && prev.revision >= model.MARKET.maxRevisions) {
+          fail(`Cada candidatura aceita até ${model.MARKET.maxRevisions} versões.`, 409, "limite_revisoes"); return s;
+        }
+        if ((!prev || prev.status !== "submitted") && (await SimStorage.countOpenBids(client, s.id)) >= model.MARKET.maxOpenBids) {
+          fail(`No máximo ${model.MARKET.maxOpenBids} candidaturas em disputa ao mesmo tempo.`, 409, "limite_candidaturas"); return s;
+        }
+        const { invited } = this._baseFit(s, p.spec, model);
+        const factorsFor = (o) => Market.cityFactors(s.snapshot, s.state, p.spec, o);
+        const evaluation = { ...Market.evaluate(p.spec, factorsFor(v.offer), v.offer, { invited, market: model.MARKET }), cost: v.cost, month: s.state.month };
+        const feedback = Market.feedback(p.spec, evaluation, v.offer, factorsFor, model.MARKET);
+        const at = now.toISOString();
+        let row;
+        if (prev) {
+          row = await SimStorage.updateBid(client, prev.id, {
+            status: "submitted", offer: v.offer, evaluation, feedback, invited, requires_law: v.requires_law,
+            revision: prev.revision + 1, submitted_at: at,
+          });
+        } else {
+          row = await SimStorage.insertBid(client, {
+            projectId: p.id, sessionId: s.id, cod: s.cod_municipio, offer: v.offer, evaluation, feedback, invited,
+            requiresLaw: v.requires_law, clientKey: key, at,
+          });
+        }
+        out = { bid: bidView(row) };
+        return s;
+      }, { write: true });
+      if (!session) return { error: "Inscreva-se na temporada primeiro.", statusCode: 404 };
+      return out;
+    });
+  }
+
+  /** POST /me/market/bids/:id/withdraw — retira a candidatura enquanto a janela está aberta. */
+  static async withdrawBid(user, id, { now = new Date() } = {}) {
+    if (!/^\d{1,18}$/.test(String(id))) return { error: "id inválido.", statusCode: 400 };
+    return runWithLogs(log, "marketWithdraw", () => ({ id_user: user?.id_user }), async () => {
+      const season = await SimStorage.ensureSeason(pool, seasonOf(now), Rules.CURRENT);
+      let out = null;
+      const session = await this._withSession(season, user.id_user, now, async (s, client) => {
+        const b = await SimStorage.getBid(client, s.id, String(id));
+        if (!b) { out = { error: "Candidatura não encontrada.", statusCode: 404 }; return s; }
+        const p = await SimStorage.getProject(client, b.project_id);
+        if (b.status !== "submitted" || windowOf(p, now).status !== "aberta") {
+          out = { error: "Só dá para retirar candidatura em disputa, com a janela aberta.", statusCode: 409, code: "transicao_invalida" }; return s;
+        }
+        const row = await SimStorage.updateBid(client, b.id, { ...b, status: "withdrawn" });
+        out = { bid: bidView(row) };
+        return s;
+      }, { write: true });
+      if (!session) return { error: "Inscreva-se na temporada primeiro.", statusCode: 404 };
+      return out;
+    });
+  }
+
+  /**
+   * RESOLUÇÃO (fase do tique, antes das sessões): cada projeto com a janela
+   * fechada, na própria transação e TRAVADO (lock por projeto; outra
+   * instância pula). Fila = compatíveis por nota desc, desempate
+   * sha256(semente:id) asc. Cada candidata passa pelos portões do dia:
+   * temporada em curso, um município por projeto, caixa (infraestrutura ≤
+   * disponível − o já ganho e não incorporado) e Câmara (renúncia acumulada ≤
+   * teto da receita própria, quando a oferta exige lei). Caiu num portão =
+   * `frustrated` com o motivo, e a vaga vai para a próxima (reclassificação).
+   * O banco ainda garante uma instalação por vaga (índice único parcial).
+   */
+  static async _resolveMarket(now) {
+    let resolved = 0;
+    for (const id of await SimStorage.dueProjectIds(pool, now)) {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const p = await SimStorage.lockProject(client, id);
+        if (!p) { await client.query("ROLLBACK"); continue; }
+        const season = await SimStorage.getSeason(client, p.season_id);
+        const model = Rules.modelFor(season.model_version);
+        const M = model.MARKET;
+        const bids = await SimStorage.listBids(client, { projectId: p.id, status: ["submitted"] });
+        const queue = Market.rankBids(p, bids);
+        const winners = [];
+        const takenCod = new Set();
+        let reclassified = 0;
+        const settled = new Set();
+        for (const b of queue) {
+          if (winners.length >= p.slots) break;
+          const s = await SimStorage.sessionById(client, b.session_id);
+          let reason = null;
+          if (!s || s.state.month >= Rules.modelFor(s.model_version).months) reason = "temporada_encerrada";
+          else if (takenCod.has(Number(b.cod_municipio))) reason = "municipio_ja_contemplado";
+          else {
+            const pend = await SimStorage.unappliedWins(client, s.id);
+            const pendInfra = pend.reduce((a, w) => a + (w.offer.infra_cents || 0), 0);
+            const cap = Legis.capacity(s.snapshot, s.state, model);
+            if (b.offer.infra_cents > cap.available_cents - pendInfra) reason = "sem_caixa";
+            else if (b.requires_law) {
+              const pendRen = pend.reduce((a, w) => a + Market.renunciaYear(w.project_spec, w.offer, M), 0);
+              const total = Market.committedRenunciaCents(s.state, M) + pendRen + Market.renunciaYear(p.spec, b.offer, M);
+              if (total > Math.round(s.snapshot.own * 100 * (M.renunciaMaxPctOwn / 100))) reason = "renuncia_sem_compensacao";
+            }
+          }
+          settled.add(b.id);
+          if (reason) { reclassified += 1; await SimStorage.settleBid(client, b.id, { status: "frustrated", reason }); continue; }
+          const slot = winners.length + 1;
+          await SimStorage.settleBid(client, b.id, { status: "won", slot, reason: "vaga" });
+          takenCod.add(Number(b.cod_municipio));
+          winners.push({ slot, score: b.evaluation.score, municipio: { cod: s.cod_municipio, nome: s.snapshot.nome, uf: s.snapshot.uf } });
+        }
+        for (const b of bids) {
+          if (settled.has(b.id)) continue;
+          await SimStorage.settleBid(client, b.id, { status: "lost", reason: b.evaluation?.compatible ? "nota_menor" : "incompativel" });
+        }
+        await SimStorage.resolveProject(client, p.id, {
+          resolved_at: now.toISOString(), slots: p.slots, filled: winners.length, candidates: bids.length,
+          compatible: queue.length, reclassified, winners,
+          rule: "compatíveis por nota (desempate sha256(semente:id) asc); portões no dia: temporada, município, caixa, Câmara (renúncia)",
+        });
+        await client.query("COMMIT");
+        resolved += 1;
+        log.info("market.resolve", { project: p.key, slots: p.slots, candidates: bids.length, filled: winners.length, reclassified });
+      } catch (err) {
+        await client.query("ROLLBACK").catch(() => {});
+        log.warn("market.resolve.fail", { id, error: err.message });
+      } finally {
+        client.release();
+      }
+    }
+    return resolved;
+  }
+
+  /** Incorpora os projetos ganhos na sessão travada (começam no mês seguinte). */
+  static async _applyWins(client, s) {
+    if (!modelOf(s).MARKET) return [];
+    const wins = await SimStorage.unappliedWins(client, s.id);
+    if (!wins.length) return [];
+    const state = { ...s.state, market: { projects: [...(s.state.market?.projects || [])] } };
+    const out = [];
+    for (const w of wins) {
+      const rec = Market.awardRecord({ id: w.project_id, key: w.project_key, spec: w.project_spec }, w, state.month);
+      state.market.projects.push(rec);
+      await SimStorage.markApplied(client, w.id, state.month);
+      out.push({ id: rec.id, key: rec.key, label: rec.label, company: rec.company.name, building: rec.building });
+    }
+    s._state = state;
+    return out;
   }
 
   static startClock() {

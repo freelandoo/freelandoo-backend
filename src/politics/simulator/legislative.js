@@ -216,6 +216,8 @@ function reservedCents(snapshot, state, model) {
     const paid = Math.min(def.setupMonths, Math.max(0, state.month - p.start + 1));
     r += Math.round(((def.setup * (def.setupMonths - paid)) / def.setupMonths) * snapshot.pop * 100);
   }
+  // A7: infraestrutura prometida às empresas que ainda vai sair do caixa.
+  for (const p of state.market?.projects || []) r += Math.max(0, (p.offer.infra_cents || 0) - (p.paid_infra_cents || 0));
   return r;
 }
 

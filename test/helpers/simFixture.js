@@ -26,7 +26,7 @@ function fakeStatus(over = {}) {
     areas: [
       { key: "educacao", indicators: [
         ind("edu.ideb_ai", 5.5, "yellow", "higher", 6, 5, "index"),
-        ind("edu.ideb_af", 4.6, "yellow", "higher", 5.5, 4.5, "index"),
+        ind("edu.ideb_af", over.ideb_af ?? 4.6, "yellow", "higher", 5.5, 4.5, "index"),
         ind("edu.evasao", 3, "yellow", "lower", 2, 5),
         ind("edu.creches", 30, "red", "higher", 50, 35),
         none("edu.gasto", 120e6),
@@ -41,6 +41,7 @@ function fakeStatus(over = {}) {
       { key: "saneamento", indicators: [
         ind("san.esgoto", over.esgoto === undefined ? 70 : over.esgoto, over.esgoto === null ? "gray" : "yellow", "higher", 90, 60),
         ind("san.tratamento", 50, "red", "higher", 90, 60),
+        ...(over.agua != null ? [ind("san.agua", over.agua, "yellow", "higher", 95, 80)] : []),
         none("san.gasto", 10e6),
       ] },
       { key: "economia", indicators: [none("pop", 100000, "people"), ind("eco.emprego_formal", 25, "yellow", "higher", 30, 15)] },
