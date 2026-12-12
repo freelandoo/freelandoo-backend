@@ -6,11 +6,16 @@
 // Por município da escola:
 //   edu.creche_matriculas  = QT_MAT_INF_CRE de todas as redes (pública e privada)
 //   edu.matriculas_municipais = QT_MAT_BAS da rede municipal (TP_DEPENDENCIA 3)
+//     + escolas privadas em parceria com a prefeitura (TP_PODER_PUBLICO_PARCERIA
+//     1 municipal ou 3 municipal e estadual): é a creche conveniada que a
+//     prefeitura paga, e o gasto dela está na função 12 do município.
 // Cidade sem nenhuma escola com o campo preenchido fica sem dado; cidade com
 // escola e zero matrícula tem 0 (é dado).
 
 const ZIP_URL = (year) => `https://download.inep.gov.br/dados_abertos/microdados_censo_escolar_${year}.zip`;
 const MUNICIPAL = "3";
+const PRIVADA = "4";
+const PARCERIA_PREFEITURA = new Set(["1", "3"]);
 
 /** Recebe as linhas do CSV (a 1ª é o cabeçalho) e soma por município (código de 7 dígitos). */
 function aggregateSchools(lines) {
@@ -21,7 +26,7 @@ function aggregateSchools(lines) {
     if (!line) continue;
     const f = line.split(";");
     if (!col) {
-      col = Object.fromEntries(["NU_ANO_CENSO", "CO_MUNICIPIO", "TP_DEPENDENCIA", "QT_MAT_INF_CRE", "QT_MAT_BAS"].map((n) => [n, f.indexOf(n)]));
+      col = Object.fromEntries(["NU_ANO_CENSO", "CO_MUNICIPIO", "TP_DEPENDENCIA", "TP_PODER_PUBLICO_PARCERIA", "QT_MAT_INF_CRE", "QT_MAT_BAS"].map((n) => [n, f.indexOf(n)]));
       if (Object.values(col).some((i) => i < 0)) throw new Error("Censo Escolar: cabeçalho sem as colunas esperadas");
       continue;
     }
@@ -32,7 +37,9 @@ function aggregateSchools(lines) {
     const bas = f[col.QT_MAT_BAS];
     const a = acc.get(cod) || { creche: null, municipal: null };
     if (cre !== "" && cre != null) a.creche = (a.creche || 0) + Number(cre);
-    if (f[col.TP_DEPENDENCIA] === MUNICIPAL && bas !== "" && bas != null) a.municipal = (a.municipal || 0) + Number(bas);
+    const dep = f[col.TP_DEPENDENCIA];
+    const daPrefeitura = dep === MUNICIPAL || (dep === PRIVADA && PARCERIA_PREFEITURA.has(f[col.TP_PODER_PUBLICO_PARCERIA]));
+    if (daPrefeitura && bas !== "" && bas != null) a.municipal = (a.municipal || 0) + Number(bas);
     acc.set(cod, a);
   }
   if (!year) throw new Error("Censo Escolar: ano do censo não encontrado");

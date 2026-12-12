@@ -116,6 +116,7 @@ function crossDerive(obs) {
   per("sau.leitos_n", "pop", "sau.disponibilidade", 1000);
   per("edu.creche_matriculas", "edu.pop_0a3", "edu.creches", 100);
   per("edu.gasto", "edu.matriculas_municipais", "edu.gasto_aluno");
+  per("san.drsai_n", "pop", "san.internacoes", 100000);
   out.push(...vitalRates(obs));
   return out;
 }

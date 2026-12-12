@@ -81,11 +81,11 @@ const SOURCES = Object.freeze({
     note: "Microdados anuais por escola (sem API), importados por script: matrículas em creche (todas as redes) e da rede municipal, por município da escola.",
   },
   datasus: {
-    name: "DATASUS / Ministério da Saúde",
-    url: "https://datasus.saude.gov.br",
-    frequency: "anual",
-    status: "pending",
-    note: "Internações (SIH). Atenção básica vem da API do Ministério (datasus_aps). Mortalidade infantil e homicídios vêm do SIM/SINASC (datasus_sim) e leitos do CNES (datasus_cnes).",
+    name: "DATASUS — SIH/SUS (internações)",
+    url: "https://datasus.saude.gov.br/transferencia-de-arquivos/",
+    frequency: "mensal (importado por ano)",
+    status: "active",
+    note: "AIH reduzida (RD) dos 27 estados, por município de residência do paciente, importada por script. Atenção básica vem da API do Ministério (datasus_aps), mortalidade infantil e homicídios do SIM/SINASC (datasus_sim) e leitos do CNES (datasus_cnes).",
   },
   datasus_sim: {
     name: "DATASUS — SIM (óbitos) e SINASC (nascidos vivos)",
@@ -240,15 +240,15 @@ const INDICATORS = Object.freeze([
   I("edu.pop_0a3", "educacao", "Crianças de 0 a 3 anos", "people", "ibge_sidra", {
     method: "Censo 2022, SIDRA tabela 9514 (menos de 1 ano, 1, 2 e 3 anos).",
   }),
-  I("edu.matriculas_municipais", "educacao", "Matrículas da rede municipal", "count", "inep_censo", {
-    method: "Censo Escolar, QT_MAT_BAS das escolas municipais (todas as etapas da educação básica).",
+  I("edu.matriculas_municipais", "educacao", "Matrículas pagas pela prefeitura", "count", "inep_censo", {
+    method: "Censo Escolar, QT_MAT_BAS das escolas municipais e das privadas em parceria com a prefeitura (creches conveniadas), todas as etapas da educação básica.",
   }),
   I("edu.gasto", "educacao", "Gasto total em educação", "brl", "siconfi", {
     method: "DCA Anexo I-E, função 12, despesas liquidadas (exceto intraorçamentárias).",
   }),
   I("edu.gasto_aluno", "educacao", "Investimento por aluno", "brl", "inep_censo", {
     derived: true,
-    method: "Gasto em educação (SICONFI, função 12) ÷ matrículas da rede municipal (Censo Escolar do mesmo ano ou do anterior mais próximo).",
+    method: "Gasto em educação (SICONFI, função 12) ÷ matrículas da rede municipal e das conveniadas com a prefeitura (Censo Escolar do mesmo ano ou do anterior mais próximo).",
   }),
 
   // ─── Saúde ────────────────────────────────────────────────────────────────
@@ -275,6 +275,13 @@ const INDICATORS = Object.freeze([
   }),
   I("sau.internacoes_evitaveis", "saude", "Internações evitáveis (ICSAP)", "pct", "datasus", {
     direction: "lower", rule: { green: 20, yellow: 30 },
+    method: "Internações SUS por condições sensíveis à atenção primária (lista brasileira, Portaria SAS/MS 221/2008) ÷ todas as internações SUS sem os partos, por município de residência, ano de processamento.",
+  }),
+  I("sau.internacoes_sus_n", "saude", "Internações SUS (sem partos)", "count", "datasus", {
+    method: "SIH/SUS, AIH normal, por município de residência.",
+  }),
+  I("sau.icsap_n", "saude", "Internações evitáveis (ICSAP)", "count", "datasus", {
+    method: "SIH/SUS, diagnóstico principal na lista da Portaria SAS/MS 221/2008.",
   }),
   I("sau.gasto", "saude", "Gasto total em saúde", "brl", "siconfi", {
     method: "DCA Anexo I-E, função 10, despesas liquidadas.",
@@ -314,7 +321,13 @@ const INDICATORS = Object.freeze([
     direction: "higher", rule: { green: 98, yellow: 90 },
     method: "Censo 2022, SIDRA 6892 (coletado).",
   }),
-  I("san.internacoes", "saneamento", "Internações por doenças ligadas ao saneamento", "index", "datasus", { direction: "lower" }),
+  I("san.internacoes", "saneamento", "Internações por doenças ligadas ao saneamento (por 100 mil hab.)", "index", "datasus", {
+    direction: "lower", derived: true,
+    method: "Internações SUS por doenças relacionadas ao saneamento ambiental inadequado (DRSAI: diarreias, dengue, leptospirose, esquistossomose, verminoses…; classificação da Funasa usada pelo IBGE) ÷ população × 100.000, por município de residência. Sem meta oficial: aparece sem cor.",
+  }),
+  I("san.drsai_n", "saneamento", "Internações por doenças ligadas ao saneamento", "count", "datasus", {
+    method: "SIH/SUS, diagnóstico principal na lista DRSAI.",
+  }),
   I("san.gasto", "saneamento", "Gasto em saneamento", "brl", "siconfi", {
     method: "DCA Anexo I-E, função 17, liquidado.",
   }),

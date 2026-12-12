@@ -432,15 +432,17 @@ test("SINISA: IES2003 do ano de referência; 'Não calculado' é sem dado", () =
   ]);
 });
 
-test("Censo Escolar: creche de todas as redes, rede municipal só TP_DEPENDENCIA 3; cobertura no crossDerive", () => {
+test("Censo Escolar: creche de todas as redes, rede municipal + conveniadas da prefeitura; cobertura no crossDerive", () => {
   const C = require("../../src/integrations/politics/inepCenso");
   const { crossDerive } = require("../../src/utils/politicsStatus");
   const agg = C.aggregateSchools([
-    "NU_ANO_CENSO;CO_MUNICIPIO;TP_DEPENDENCIA;QT_MAT_INF_CRE;QT_MAT_BAS",
-    "2024;3550308;3;100;400",
-    "2024;3550308;4;50;300",
-    "2024;3550308;2;;200",
-    "2024;1100015;4;;",
+    "NU_ANO_CENSO;CO_MUNICIPIO;TP_DEPENDENCIA;TP_PODER_PUBLICO_PARCERIA;QT_MAT_INF_CRE;QT_MAT_BAS",
+    "2024;3550308;3;;100;300",
+    "2024;3550308;4;1;30;100",
+    "2024;3550308;4;2;10;50",
+    "2024;3550308;4;0;10;300",
+    "2024;3550308;2;;;200",
+    "2024;1100015;4;0;;",
   ]);
   assert.equal(agg.year, 2024);
   assert.deepEqual(C.toObservations(agg).map((o) => [o.cod, o.key, o.value]), [
@@ -472,4 +474,21 @@ test("SICONFI: conta ausente em anexo ENTREGUE é zero; anexo não entregue é s
   assert.equal(get(rows, "spend.subsidios_cultura"), 0);
   const none = deriveFiscal({ ic: [ic("TotalReceitas", 1000)], id: [], ie: [], rgf: [] });
   assert.equal(get(none, "spend.subsidios_empresas"), null);
+});
+
+test("SIH: ICSAP pela Portaria 221/2008 (prefixo e subcategoria), DRSAI e partos fora do denominador", () => {
+  const S = require("../../src/integrations/politics/sih");
+  const { crossDerive } = require("../../src/utils/politicsStatus");
+  assert.ok(S.ICSAP("J181") && S.ICSAP("J153") && S.ICSAP("I119") && S.ICSAP("N390") && S.ICSAP("K922") && S.ICSAP("A170"));
+  assert.ok(!S.ICSAP("J189") && !S.ICSAP("J156") && !S.ICSAP("N391") && !S.ICSAP("K923") && !S.ICSAP("G001"));
+  assert.ok(S.DRSAI("A09") && S.DRSAI("A97") && S.DRSAI("A279") && S.DRSAI("B83") && !S.DRSAI("B84"));
+  assert.ok(S.PARTO("O800") && !S.PARTO("O23"));
+  const acc = new Map([["355030", { total: 200, icsap: 30, drsai: 12 }]]);
+  const obs = S.toObservations(2025, acc, [3550308, 1100015]);
+  const v = (cod, key) => obs.find((o) => o.cod === cod && o.key === key)?.value;
+  assert.equal(v(3550308, "sau.internacoes_evitaveis"), 15);
+  assert.equal(v(1100015, "sau.icsap_n"), 0);
+  assert.equal(v(1100015, "sau.internacoes_evitaveis"), undefined);
+  const d = crossDerive([{ key: "san.drsai_n", year: 2025, value: 12 }, { key: "pop", year: 2025, value: 24000 }]);
+  assert.equal(d.find((o) => o.key === "san.internacoes").value, 50);
 });
