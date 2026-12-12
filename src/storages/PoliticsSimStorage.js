@@ -2,7 +2,8 @@
 // Simulador de Governo (mig 751): temporada e sessão do jogador. Só SQL.
 
 const SESSION_COLS = `id, season_id, id_user, level, cod_municipio, seed, model_version,
-  snapshot, state, decisions, month, score::float8 AS score, gross::float8 AS gross, audit_hash, created_at, updated_at`;
+  snapshot, state, decisions, month, score::float8 AS score, gross::float8 AS gross, audit_hash,
+  last_tick_date::text AS last_tick_date, last_tick, created_at, updated_at`;
 
 const PROPOSAL_COLS = `id::text AS id, session_id::text AS session_id, kind, sector, number, code, status, changes, revisions,
   amendment, opinion, trail, cost_initial_cents::text AS cost_initial_cents, cost_monthly_cents::text AS cost_monthly_cents,
@@ -117,15 +118,82 @@ module.exports = {
    * Sessões que o relógio precisa empurrar: da temporada atual atrás do
    * mês-alvo, ou de temporada já encerrada que não chegou aos 48 meses.
    */
-  async dueSessionIds(db, { seasonId, target, months, limit }) {
+  async dueSessionIds(db, { seasonId, target, months, limit, queued, cutoff, skip = [] }) {
+    // Devida = mês atrás do alvo (temporada atual) ou do fim (temporadas
+    // encerradas: fecha antes da nova), ou proposta protocolada antes da
+    // meia-noite de hoje esperando voto. As encerradas vêm primeiro.
     const r = await db.query(
-      `SELECT id FROM public.tb_pol_sim_session
-        WHERE (season_id = $1 AND month < $2) OR (season_id < $1 AND month < $3)
-        ORDER BY season_id, month, id
+      `SELECT s.id FROM public.tb_pol_sim_session s
+        WHERE ((s.season_id = $1 AND s.month < $2) OR (s.season_id < $1 AND s.month < $3)
+               OR EXISTS (SELECT 1 FROM public.tb_pol_sim_proposal p
+                           WHERE p.session_id = s.id AND p.status = ANY($5::text[]) AND p.submitted_at < $6))
+          AND NOT (s.id = ANY($7::bigint[]))
+        ORDER BY s.season_id, s.id
         LIMIT $4`,
-      [seasonId, target, months, limit]
+      [seasonId, target, months, limit, queued, cutoff, skip]
     );
     return r.rows.map((x) => x.id);
+  },
+
+  async countDueProposals(db, sessionId, { queued, cutoff }) {
+    const r = await db.query(
+      `SELECT COUNT(*)::int AS n FROM public.tb_pol_sim_proposal
+        WHERE session_id = $1 AND status = ANY($2::text[]) AND submitted_at < $3`,
+      [sessionId, queued, cutoff]
+    );
+    return r.rows[0].n;
+  },
+
+  async saveTick(db, id, tickDate, summary) {
+    await db.query(
+      `UPDATE public.tb_pol_sim_session SET last_tick_date = $2, last_tick = $3, updated_at = NOW() WHERE id = $1`,
+      [id, tickDate, summary]
+    );
+  },
+
+  // ─── Tique da meia-noite (mig 755) ────────────────────────────────────────
+  /** Cria o lote do dia (idempotente) e tenta pegar o lease. Ocupado = null. */
+  async acquireTickRun(db, { seasonId, tickDate, owner, leaseSeconds }) {
+    await db.query(
+      `INSERT INTO public.tb_pol_sim_tick_run (season_id, tick_date) VALUES ($1, $2)
+       ON CONFLICT (season_id, tick_date) DO NOTHING`,
+      [seasonId, tickDate]
+    );
+    const r = await db.query(
+      `UPDATE public.tb_pol_sim_tick_run
+          SET lease_owner = $3, lease_until = NOW() + make_interval(secs => $4::int), attempts = attempts + 1, updated_at = NOW()
+        WHERE season_id = $1 AND tick_date = $2
+          AND (lease_until IS NULL OR lease_until < NOW() OR lease_owner = $3)
+        RETURNING id, season_id, tick_date::text AS tick_date, status, phase, counts, attempts`,
+      [seasonId, tickDate, owner, leaseSeconds]
+    );
+    return r.rows[0] || null;
+  },
+
+  /** Renova o lease e grava o progresso; perdeu o lease = false. */
+  async touchTickRun(db, id, owner, { leaseSeconds, phase, status, counts, error = null, release = false }) {
+    const r = await db.query(
+      `UPDATE public.tb_pol_sim_tick_run
+          SET phase = COALESCE($3::text, phase), status = COALESCE($4::text, status), counts = COALESCE($5::jsonb, counts),
+              last_error = $6::text,
+              lease_until = CASE WHEN $7::boolean THEN NULL ELSE NOW() + make_interval(secs => $8::int) END,
+              lease_owner = CASE WHEN $7::boolean THEN NULL ELSE lease_owner END,
+              finished_at = CASE WHEN $4::text = 'done' AND finished_at IS NULL THEN NOW() ELSE finished_at END,
+              updated_at = NOW()
+        WHERE id = $1 AND lease_owner = $2
+        RETURNING id`,
+      [id, owner, phase || null, status || null, counts || null, error, release, leaseSeconds]
+    );
+    return r.rowCount > 0;
+  },
+
+  async getTickRun(db, seasonId, tickDate) {
+    const r = await db.query(
+      `SELECT season_id, tick_date::text AS tick_date, status, phase, counts, attempts, last_error IS NOT NULL AS had_error,
+              started_at, finished_at FROM public.tb_pol_sim_tick_run WHERE season_id = $1 AND tick_date = $2`,
+      [seasonId, tickDate]
+    );
+    return r.rows[0] || null;
   },
 
   /** Trava UMA sessão; ocupada por outra requisição = null (fica para o próximo tique). */

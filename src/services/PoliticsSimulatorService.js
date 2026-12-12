@@ -3,10 +3,13 @@
 //
 // O motor (`politics/simulator/engine.js`) é puro; aqui fica só o que toca o
 // banco: inscrever, alcançar o mês da temporada e guardar decisões.
-// O relógio é PREGUIÇOSO e idempotente: ler ou decidir leva a sessão até o
-// mês-alvo da temporada (linha travada com FOR UPDATE; mês já jogado não roda
-// de novo). O tique (`tick`, a cada 10 min) faz o mesmo para quem não abre o
-// jogo e fecha as temporadas encerradas.
+// O TIQUE DA MEIA-NOITE (fatia A5) é quem anda o jogo: por sessão, congela e
+// vota o protocolado até ontem, executa, avança a economia até o mês-alvo e
+// anota os alertas; depois o ranking e a publicação. Lote do dia em
+// tb_pol_sim_tick_run (mig 755) com lease. LER não mexe em nada: enquanto o
+// tique não passou pela sessão, as leituras mostram `pending_results: true`.
+// ESCREVER (inscrever, decidir, propor, protocolar) roda antes o mesmo passo
+// idempotente, para a ação cair no dia certo sem corrida.
 
 const pool = require("../databases");
 const PoliticsStorage = require("../storages/PoliticsStorage");
@@ -16,7 +19,7 @@ const Engine = require("../politics/simulator/engine");
 const Rules = require("../politics/simulator/rules");
 const Sectors = require("../politics/simulator/sectors");
 const Legis = require("../politics/simulator/legislative");
-const { seasonOf, targetMonth, localDayIndex } = require("../politics/simulator/season");
+const { seasonOf, targetMonth, localDayIndex, localParts, localMidnight } = require("../politics/simulator/season");
 const { createLogger, runWithLogs } = require("../utils/logger");
 
 const log = createLogger("PoliticsSimulatorService");
@@ -24,6 +27,9 @@ const log = createLogger("PoliticsSimulatorService");
 const UFS = new Set("AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO".split(" "));
 const SEASON_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 const RANK_CACHE_MS = 60_000;
+const TICK_LEASE_S = 180;
+const TICK_DEADLINE_H = 2; // prazo de processamento: 02:00 de São Paulo
+const TICK_OWNER = `${process.env.RAILWAY_REPLICA_ID || require("node:os").hostname()}:${process.pid}`;
 const rankCache = new Map(); // chave da consulta → { at, rows }
 
 /** Valida os filtros do ranking. Devolve { error } ou a consulta normalizada. */
@@ -94,6 +100,30 @@ function seasonDates(season) {
   return { startsAt: new Date(season.starts_at), endsAt: new Date(season.ends_at) };
 }
 
+/** Soma as contagens desta passada às já gravadas no lote do dia. */
+function mergeCounts(prev = {}, add = {}) {
+  const out = { ...prev };
+  for (const k of ["advanced", "closed", "touched", "voted", "locked", "failed"]) out[k] = (Number(prev[k]) || 0) + (Number(add[k]) || 0);
+  out.passes = (Number(prev.passes) || 0) + 1;
+  return out;
+}
+
+/** Dia civil de São Paulo ("AAAA-MM-DD") e a meia-noite que o abriu (corte do protocolo). */
+function tickDay(now) {
+  const p = localParts(now);
+  const date = `${p.y}-${String(p.m + 1).padStart(2, "0")}-${String(p.d).padStart(2, "0")}`;
+  return { date, cutoff: localMidnight(p.y, p.m, p.d) };
+}
+
+/** Alertas do dia (aviso/crítico), um por prédio + id. */
+function tickAlerts(s) {
+  const out = [];
+  for (const b of Sectors.cityBuildings(s.snapshot, s.state, s.decisions, modelOf(s))) {
+    for (const a of b.alerts || []) if (a.severity !== "info") out.push({ building: b.id, id: a.id, severity: a.severity, title: a.title });
+  }
+  return out;
+}
+
 function view(season, session, now) {
   const model = modelOf(session);
   const result = Engine.scoreState(session.snapshot, session.state, model);
@@ -118,6 +148,8 @@ function view(season, session, now) {
       programs: session.state.programs,
       pending_event: pending,
       events: session.state.events,
+      pending_results: !!session.pending_results,
+      last_tick: session.last_tick || null,
       penalties: session.state.penalties,
       economy: { pib_index: session.state.pibIdx, trend_index: session.state.trendIdx },
       result,
@@ -156,6 +188,7 @@ class PoliticsSimulatorService {
         seasonId: season.id, idUser: user.id_user, cod: snapshot.cod, seed, modelVersion: season.model_version,
         snapshot, state, decisions: Engine.defaultDecisions(snapshot), month: 0,
       });
+      await this._withSession(season, user.id_user, now, (x) => x, { write: true });
       return this.me(user, { now });
     });
   }
@@ -192,7 +225,7 @@ class PoliticsSimulatorService {
         }
         await SimStorage.saveDecisions(client, s.id, v.decisions);
         return { ...s, decisions: v.decisions };
-      });
+      }, { write: true });
       if (!session) return { error: "Inscreva-se na temporada primeiro.", statusCode: 404 };
       if (invalid) return invalid;
       return view(season, session, now);
@@ -200,63 +233,155 @@ class PoliticsSimulatorService {
   }
 
   /**
-   * O RELÓGIO (a cada 10 min, advisory lock próprio): empurra as sessões da
-   * temporada atual até o mês-alvo e FECHA as das temporadas encerradas
-   * (48 meses + nota final). Uma transação por sessão; linha ocupada fica
-   * para o próximo tique. Teto de tempo para não segurar o processo.
+   * O TIQUE DA MEIA-NOITE (fatia A5). Roda a cada 10 min; o lote é por dia de
+   * São Paulo (`tb_pol_sim_tick_run`, chave única temporada × dia) e só uma
+   * instância o processa por vez (lease na própria linha; vencido, outra
+   * retoma). Fases: `sessoes` (por sessão, uma transação: congelar → votar →
+   * executar → economia → alertas; as das temporadas encerradas fecham
+   * primeiro) → `ranking` → `publicado`. Sessão que falha ou está ocupada
+   * fica para a próxima passada e o lote não publica até ela passar (não
+   * inventa resultado). Repetir o tique não refaz nada: o passo é idempotente
+   * pelo estado (mês alcançado, proposta já votada).
    */
-  static async tick({ now = new Date(), limit = 500, budgetMs = 60_000 } = {}) {
-    const client = await pool.connect();
-    let locked = false;
-    const out = { advanced: 0, closed: 0, skipped: 0 };
+  static async tick({ now = new Date(), limit = 200, budgetMs = 60_000, owner = TICK_OWNER } = {}) {
+    const out = { advanced: 0, closed: 0, touched: 0, voted: 0, locked: 0, failed: 0, busy: false, published: false };
+    let run = null;
     try {
-      const r = await client.query(`SELECT pg_try_advisory_lock(hashtext('politics_simulator_clock')) AS ok`);
-      locked = !!r.rows[0]?.ok;
-      if (!locked) return out;
-      const season = await SimStorage.ensureSeason(client, seasonOf(now), Rules.CURRENT);
+      const season = await SimStorage.ensureSeason(pool, seasonOf(now), Rules.CURRENT);
+      const day = tickDay(now);
+      run = await SimStorage.acquireTickRun(pool, { seasonId: season.id, tickDate: day.date, owner, leaseSeconds: TICK_LEASE_S });
+      if (!run) { out.busy = true; return out; }
       const months = Rules.modelFor(season.model_version).months;
       const target = targetMonth(seasonDates(season), now, months);
-      const ids = await SimStorage.dueSessionIds(client, { seasonId: season.id, target, months, limit });
+      const skip = [];
       const t0 = Date.now();
-      for (const id of ids) {
-        if (Date.now() - t0 > budgetMs) break;
-        const res = await this._advanceById(id, season.id, target, now);
-        out[res] += 1;
+      let more = true;
+      while (more && Date.now() - t0 <= budgetMs) {
+        const ids = await SimStorage.dueSessionIds(pool, {
+          seasonId: season.id, target, months, limit, queued: Legis.QUEUED, cutoff: day.cutoff, skip,
+        });
+        if (!ids.length) { more = false; break; }
+        for (const id of ids) {
+          if (Date.now() - t0 > budgetMs) break;
+          const res = await this._processById(id, season.id, target, now);
+          if (res.kind === "locked" || res.kind === "failed") skip.push(id);
+          out[res.kind] += 1;
+          out.voted += res.voted || 0;
+        }
+        const ok = await SimStorage.touchTickRun(pool, run.id, owner, { leaseSeconds: TICK_LEASE_S, counts: mergeCounts(run.counts, out) });
+        if (!ok) { out.busy = true; return out; } // outra instância assumiu
       }
-      if (ids.length) log.info("clock.tick", { season: season.id, target, ...out });
+      const pending = more || skip.length > 0;
+      if (!pending && run.status !== "done") {
+        await SimStorage.touchTickRun(pool, run.id, owner, { leaseSeconds: TICK_LEASE_S, phase: "ranking", counts: mergeCounts(run.counts, out) });
+        rankCache.clear();
+        await SimStorage.touchTickRun(pool, run.id, owner, { leaseSeconds: TICK_LEASE_S, phase: "publicado", status: "done", counts: mergeCounts(run.counts, out) });
+        out.published = true;
+      }
+      if (out.advanced || out.closed || out.voted || out.failed || out.published) log.info("tick.run", { season: season.id, date: day.date, target, ...out });
       return out;
     } catch (e) {
-      log.error("clock.fail", { error: e.message });
+      log.error("tick.fail", { error: e.message });
+      if (run) await SimStorage.touchTickRun(pool, run.id, owner, { leaseSeconds: TICK_LEASE_S, error: e.message.slice(0, 500) }).catch(() => {});
       return out;
     } finally {
-      if (locked) await client.query(`SELECT pg_advisory_unlock(hashtext('politics_simulator_clock'))`).catch(() => {});
-      client.release();
+      if (run && !out.busy) await SimStorage.touchTickRun(pool, run.id, owner, { leaseSeconds: TICK_LEASE_S, release: true }).catch(() => {});
     }
   }
 
-  static async _advanceById(id, currentSeasonId, target, now = new Date()) {
+  /** Uma sessão do lote, na sua própria transação. */
+  static async _processById(id, currentSeasonId, target, now) {
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
       const s = await SimStorage.lockSessionById(client, id);
-      if (!s) { await client.query("ROLLBACK"); return "skipped"; }
+      if (!s) { await client.query("ROLLBACK"); return { kind: "locked" }; }
       const closing = s.season_id !== currentSeasonId;
-      const goal = closing ? modelOf(s).months : target;
-      if (s.state.month >= goal) { await client.query("ROLLBACK"); return "skipped"; }
-      const voted = await this._legislate(client, s, now);
-      const done = advance(voted, goal);
-      await this._save(client, done);
-      await this._complete(client, done, now);
-      if (closing) await this._legislate(client, done, now);
+      const done = await this._step(client, s, now, closing ? modelOf(s).months : target, { closing });
       await client.query("COMMIT");
-      return closing ? "closed" : "advanced";
+      const t = done.last_tick;
+      const voted = t ? t.voted.length : 0;
+      return { kind: closing ? "closed" : (t && t.to_month > t.from_month ? "advanced" : "touched"), voted };
     } catch (err) {
       await client.query("ROLLBACK").catch(() => {});
-      log.warn("clock.session.fail", { id, error: err.message });
-      return "skipped";
+      log.warn("tick.session.fail", { id, error: err.message });
+      return { kind: "failed" };
     } finally {
       client.release();
     }
+  }
+
+  /**
+   * O PASSO de uma sessão já travada: congelar + votar (o protocolado antes
+   * de hoje) → economia até `goal` → executar (implantações vencidas) →
+   * alertas → resumo do dia. Idempotente: sem nada devido, não grava nada.
+   */
+  static async _step(client, s, now, goal, { closing = false } = {}) {
+    const from = s.state.month;
+    let x = await this._legislate(client, s, now);
+    const voted = x._voted || [];
+    delete x._voted;
+    let completed = [];
+    if (x.state.month < goal) {
+      x = advance(x, goal);
+      await this._save(client, x);
+      completed = await this._complete(client, x, now);
+    }
+    if (closing) { x = await this._legislate(client, x, now); delete x._voted; }
+    if (x.state.month === from && !voted.length && !completed.length) return x;
+    const day = tickDay(now);
+    const summary = {
+      date: day.date, at: now.toISOString(), from_month: from, to_month: x.state.month,
+      voted, completed, alerts: tickAlerts(x), closed: closing || x.state.month >= modelOf(x).months,
+    };
+    await SimStorage.saveTick(client, x.id, day.date, summary);
+    return { ...x, last_tick: summary, last_tick_date: day.date };
+  }
+
+  /** A sessão espera o tique de hoje? (mês atrás do alvo ou proposta protocolada antes de hoje sem voto) */
+  static async _pending(db, season, s, now) {
+    const model = modelOf(s);
+    if (s.state.month < targetMonth(seasonDates(season), now, model.months)) return true;
+    if (!model.LEGISLATIVE) return false;
+    return (await SimStorage.countDueProposals(db, s.id, { queued: Legis.QUEUED, cutoff: tickDay(now).cutoff })) > 0;
+  }
+
+  /**
+   * GET /simulator/tick — o lote de hoje: aguardando | processando | publicado,
+   * fase, contagens e o prazo (02:00 de SP). Passou do prazo sem publicar =
+   * `late: true` (a tela mostra "resultados pendentes", nunca um número inventado).
+   */
+  static async tickStatus({ now = new Date() } = {}) {
+    const season = await SimStorage.ensureSeason(pool, seasonOf(now), Rules.CURRENT);
+    const day = tickDay(now);
+    const run = await SimStorage.getTickRun(pool, season.id, day.date);
+    const deadline = new Date(day.cutoff.getTime() + TICK_DEADLINE_H * 3600_000);
+    const status = !run ? "aguardando" : run.status === "done" ? "publicado" : "processando";
+    return {
+      season_id: season.id, date: day.date, status, phase: run ? run.phase : null,
+      started_at: run ? run.started_at : null, finished_at: run ? run.finished_at : null,
+      deadline_at: deadline.toISOString(), late: status !== "publicado" && now > deadline,
+      counts: run ? run.counts : {},
+    };
+  }
+
+  /**
+   * MODO LABORATÓRIO: relógio acelerado, um tique por dia a partir de `from`
+   * (00:05 de SP), por `days` dias. Só fora de produção e com
+   * POLITICS_SIM_LAB=1 (testes e calibração); nunca no Railway.
+   */
+  static async lab({ from, days = 1, ticksPerDay = 1 } = {}) {
+    if (process.env.POLITICS_SIM_LAB !== "1" || process.env.NODE_ENV === "production") {
+      return { error: "Modo laboratório desligado (POLITICS_SIM_LAB=1, fora de produção).", statusCode: 403 };
+    }
+    const start = new Date(from);
+    const p = localParts(start);
+    const log2 = [];
+    for (let k = 0; k < days; k++) {
+      const t = new Date(localMidnight(p.y, p.m, p.d + k).getTime() + 5 * 60_000);
+      for (let i = 0; i < ticksPerDay; i++) log2.push({ at: t.toISOString(), ...(await this.tick({ now: t, budgetMs: 600_000 })) });
+    }
+    return { ticks: log2 };
   }
 
   static async _save(client, s) {
@@ -312,7 +437,7 @@ class PoliticsSimulatorService {
         s = await this._withSession(season, user.id_user, now, (x) => x);
       } else {
         const found = await SimStorage.getSession(pool, season.id, user.id_user);
-        if (found && found.state.month < modelOf(found).months) await this._advanceById(found.id, current.id, 0, now);
+        if (found && found.state.month < modelOf(found).months) await this._processById(found.id, current.id, 0, now); // mesmo passo do tique (idempotente)
         s = found && (await SimStorage.getSession(pool, season.id, user.id_user));
       }
       if (!s) return { error: "Você não jogou esta temporada.", statusCode: 404 };
@@ -371,9 +496,10 @@ class PoliticsSimulatorService {
           rank: pos ? pos.nacional : null,
           xp: 0,
           level: 1,
-          pending_results: false,
+          pending_results: !!s.pending_results,
         },
         buildings: Sectors.cityBuildings(s.snapshot, s.state, s.decisions, model),
+        last_tick: s.last_tick || null,
       };
     });
   }
@@ -395,8 +521,8 @@ class PoliticsSimulatorService {
   }
 
   /**
-   * POST /me/preview — projeção contrafactual SEM commit: nada é gravado além
-   * do relógio (que anda sozinho em qualquer leitura). Horizonte padrão 12
+   * POST /me/preview — projeção contrafactual SEM commit: nada é gravado.
+   * Parte do último mês processado pelo tique. Horizonte padrão 12
    * meses, até o fim da temporada.
    */
   static async preview(user, body = {}, { now = new Date() } = {}) {
@@ -478,7 +604,7 @@ class PoliticsSimulatorService {
         if (decisions !== s.decisions) await SimStorage.saveDecisions(client, s.id, decisions);
         out = { proposal: proposalView(row) };
         return { ...s, decisions };
-      });
+      }, { write: true });
       if (!session) return { error: "Inscreva-se na temporada primeiro.", statusCode: 404 };
       return out;
     });
@@ -556,14 +682,14 @@ class PoliticsSimulatorService {
         await SimStorage.updateProposal(client, p);
         out = { proposal: proposalView(p) };
         return s;
-      });
+      }, { write: true });
       if (!session) return { error: "Inscreva-se na temporada primeiro.", statusCode: 404 };
       return out;
     });
   }
 
   /**
-   * A VOTAÇÃO da meia-noite (preguiçosa, idempotente): na sessão já travada,
+   * A VOTAÇÃO da meia-noite (fase do tique, idempotente): na sessão já travada,
    * congela e vota o que foi protocolado ANTES do dia de hoje em São Paulo,
    * na ordem de protocolo, e aplica o aprovado às decisões (vale do mês
    * seguinte). Roda antes de avançar o mês. Fim da temporada: o que esperava
@@ -611,18 +737,22 @@ class PoliticsSimulatorService {
     const decisions = r.decisions;
     if (Legis.canonical(decisions) !== Legis.canonical(s.decisions)) await SimStorage.saveDecisions(client, s.id, decisions);
     log.info("legislative.vote", { session: s.id, month, voted: r.results.length, approved: r.results.filter((x) => x.result === "approved").length });
-    return { ...s, decisions };
+    const voted = r.results.map((res) => ({ id: String(res.id), code: due.find((x) => x.id === res.id).code, result: res.result }));
+    return { ...s, decisions, _voted: voted };
   }
 
   /** executing → completed quando passa o prazo de implantação da proposta. */
   static async _complete(client, s, now) {
-    if (!modelOf(s).LEGISLATIVE) return;
+    if (!modelOf(s).LEGISLATIVE) return [];
     const at = now.toISOString();
+    const done = [];
     for (const p of await SimStorage.listProposals(client, s.id, { status: ["executing"] })) {
       if (p.executed_month != null && s.state.month >= p.executed_month - 1 + p.duration_months) {
         await SimStorage.updateProposal(client, Legis.transition(p, "completed", { at, month: s.state.month }));
+        done.push({ id: String(p.id), code: p.code });
       }
     }
+    return done;
   }
 
   static startClock() {
@@ -635,21 +765,22 @@ class PoliticsSimulatorService {
   }
 
   /**
-   * Trava a sessão, alcança o mês-alvo, grava o progresso e roda `fn`
-   * na mesma transação. Sem sessão = null.
+   * LER (padrão): só lê e marca `pending_results` se o tique de hoje ainda não
+   * passou por ela. ESCREVER (`write: true`): trava a linha, roda antes o
+   * passo do tique (mesmo código, idempotente) e depois `fn`, na mesma
+   * transação. Sem sessão = null.
    */
-  static async _withSession(season, idUser, now, fn) {
+  static async _withSession(season, idUser, now, fn, { write = false } = {}) {
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
-      let s = await SimStorage.getSession(client, season.id, idUser, { forUpdate: true });
+      let s = await SimStorage.getSession(client, season.id, idUser, { forUpdate: write });
       if (!s) { await client.query("ROLLBACK"); return null; }
-      s = await this._legislate(client, s, now);
-      const target = targetMonth(seasonDates(season), now, modelOf(s).months);
-      if (s.state.month < target) {
-        s = advance(s, target);
-        await this._save(client, s);
-        await this._complete(client, s, now);
+      if (write) {
+        s = await this._step(client, s, now, targetMonth(seasonDates(season), now, modelOf(s).months));
+        s.pending_results = false;
+      } else {
+        s.pending_results = await this._pending(client, season, s, now);
       }
       s = await fn(s, client);
       await client.query("COMMIT");
@@ -663,5 +794,5 @@ class PoliticsSimulatorService {
   }
 }
 
-PoliticsSimulatorService._internal = { advance, decisionsFor, modelOf, rankingQuery };
+PoliticsSimulatorService._internal = { advance, decisionsFor, modelOf, rankingQuery, tickDay, mergeCounts };
 module.exports = PoliticsSimulatorService;

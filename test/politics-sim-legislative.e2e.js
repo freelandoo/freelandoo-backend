@@ -6,7 +6,7 @@
 // Ciclo: saúde → PL com documento → protocolo → voto na meia-noite → execução;
 // piso rejeitado; duas propostas na mesma verba; emenda só com aceite; ato na
 // hora; PUT /me/decisions fechado no 2027.2; idempotência por client_key;
-// replay (a 2ª leitura não vota de novo) e isolamento entre jogadores.
+// replay (o 2º tique não vota de novo) e isolamento entre jogadores.
 
 require("dotenv").config();
 
@@ -36,7 +36,7 @@ async function check(name, fn) {
   const pool = require("../src/databases");
   const db = new Client({ connectionString: DB_URL });
   await db.connect();
-  for (const f of ["752_politica_sim3d_flag.sql", "753_politica_sim_ranking.sql", "754_politica_sim_proposal.sql"]) {
+  for (const f of ["752_politica_sim3d_flag.sql", "753_politica_sim_ranking.sql", "754_politica_sim_proposal.sql", "755_politica_sim_tick_run.sql"]) {
     await db.query(fs.readFileSync(path.join(__dirname, "../src/databases/migrations", f), "utf8"));
   }
   const stamp = Date.now();
@@ -75,6 +75,8 @@ async function check(name, fn) {
   const decisionsOf = async (idUser) =>
     (await db.query(`SELECT decisions FROM tb_pol_sim_session WHERE id_user = $1 AND season_id = $2`, [idUser, cur])).rows[0].decisions;
   const U = (id) => ({ id_user: id });
+  // A5: quem vota é o tique da meia-noite (01:00 de SP do dia d); ler não vota.
+  const midnight = (d) => Svc.tick({ now: day(d, 4) });
 
   try {
     const a = await mkUser("a");
@@ -113,6 +115,9 @@ async function check(name, fn) {
       assert.strictEqual((await Svc.proposalAction(U(a), pl.id, "submit", { now: day(10) })).statusCode, 409);
     });
     await check("meia-noite: frozen → validating → approved → executing, decisão aplicada, parecer estruturado", async () => {
+      const before = (await Svc.proposals(U(a), {}, { now: day(11, 3) })).items.find((x) => x.id === pl.id);
+      assert.strictEqual(before.status, "submitted", "ler antes do tique não vota");
+      await midnight(11);
       const l = await Svc.proposals(U(a), {}, { now: day(11) });
       const p = l.items.find((x) => x.id === pl.id);
       assert.ok(["executing", "completed"].includes(p.status), JSON.stringify(p.opinion && p.opinion.reasons));
@@ -122,8 +127,10 @@ async function check(name, fn) {
       assert.ok(p.executed_month > 0);
       assert.deepStrictEqual((await decisionsOf(a)).actions, ["contratar_medicos"]);
     });
-    await check("replay: nova leitura não vota de novo (trilha e parecer iguais)", async () => {
+    await check("replay: novo tique não vota de novo (trilha e parecer iguais)", async () => {
+      await midnight(11);
       const x = (await Svc.proposals(U(a), {}, { now: day(11, 20) })).items.find((i) => i.id === pl.id);
+      await midnight(12);
       const y = (await Svc.proposals(U(a), {}, { now: day(12) })).items.find((i) => i.id === pl.id);
       assert.strictEqual(x.opinion.hash, y.opinion.hash);
       assert.ok(["executing", "completed"].includes(y.status));
@@ -139,19 +146,21 @@ async function check(name, fn) {
       const r = await Svc.propose(U(c), { kind: "orcamento", sector: "saude", changes: { shares: { saude: 5 } } }, { now: day(10) });
       assert.ok(!r.error, r.error);
       await Svc.proposalAction(U(c), r.proposal.id, "submit", { now: day(10) });
+      await midnight(11);
       const p = (await Svc.proposals(U(c), { status: "rejected" }, { now: day(11) })).items.find((x) => x.id === r.proposal.id);
       assert.ok(p, "rejeitada");
       assert.ok(p.opinion.gates.some((g) => g.code === "piso_saude" && !g.ok));
       assert.ok(p.opinion.reasons.length > 0);
     });
     await check("duas propostas na mesma verba: só a primeira passa (sem dupla contagem)", async () => {
-      await Svc.city(U(b), { now: day(10) }); // relógio no mês-alvo; o caixa é fixado depois
+      await midnight(10); // tique leva b ao mês-alvo; o caixa é fixado depois
       await db.query(`UPDATE tb_pol_sim_session SET state = jsonb_set(state, '{cashCents}', '-600000000'::jsonb) WHERE id_user = $1 AND season_id = $2`, [b, cur]);
       assert.strictEqual((await Svc.proposals(U(b), {}, { now: day(10) })).reserve.available_cents, 900_000_000);
       const p1 = (await Svc.propose(U(b), { kind: "pl", sector: "saude", changes: { actions: ["ampliar_leitos"] } }, { now: day(10) })).proposal;
       const p2 = (await Svc.propose(U(b), { kind: "pl", sector: "educacao", changes: { programs: ["creche_mutirao"] } }, { now: day(10) })).proposal;
       await Svc.proposalAction(U(b), p1.id, "submit", { now: day(10, 16) });
       await Svc.proposalAction(U(b), p2.id, "submit", { now: day(10, 17) });
+      await midnight(11);
       const items = (await Svc.proposals(U(b), {}, { now: day(11) })).items;
       assert.strictEqual(items.find((x) => x.id === p1.id).status, "executing", JSON.stringify(items.find((x) => x.id === p1.id).opinion.reasons));
       const r2 = items.find((x) => x.id === p2.id);
@@ -171,6 +180,7 @@ async function check(name, fn) {
     await check("imposto alto: emenda pela metade; não entra sem aceite; aceite = nova revisão e novo voto", async () => {
       const r = (await Svc.propose(U(c), { kind: "pl", sector: "administracao", changes: { taxDelta: 20 } }, { now: day(13) })).proposal;
       await Svc.proposalAction(U(c), r.id, "submit", { now: day(13) });
+      await midnight(14);
       let p = (await Svc.proposals(U(c), {}, { now: day(14) })).items.find((x) => x.id === r.id);
       assert.strictEqual(p.status, "amended", JSON.stringify(p.opinion.score));
       assert.strictEqual(p.amendment.changes.taxDelta, 10);
@@ -180,6 +190,7 @@ async function check(name, fn) {
       assert.strictEqual(p.revision, 2);
       assert.notStrictEqual(p.document_hash, r.document_hash);
       assert.strictEqual((await decisionsOf(c)).taxDelta, 0, "aceite ainda não executa");
+      await midnight(15);
       p = (await Svc.proposals(U(c), {}, { now: day(15) })).items.find((x) => x.id === r.id);
       assert.ok(["executing", "completed"].includes(p.status));
       assert.strictEqual((await decisionsOf(c)).taxDelta, 10);

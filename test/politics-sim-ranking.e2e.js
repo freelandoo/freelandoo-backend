@@ -35,7 +35,7 @@ async function check(name, fn) {
   const pool = require("../src/databases");
   const db = new Client({ connectionString: DB_URL });
   await db.connect();
-  for (const f of ["752_politica_sim3d_flag.sql", "753_politica_sim_ranking.sql"]) {
+  for (const f of ["752_politica_sim3d_flag.sql", "753_politica_sim_ranking.sql", "754_politica_sim_proposal.sql", "755_politica_sim_tick_run.sql"]) {
     await db.query(fs.readFileSync(path.join(__dirname, "../src/databases/migrations", f), "utf8"));
   }
   const stamp = Date.now();
