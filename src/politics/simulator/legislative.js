@@ -231,10 +231,15 @@ function capacity(snapshot, state, model) {
 
 /**
  * Documento fictício por template. Imutável: uma emenda gera nova revisão.
- * `meta` = { code, number, seasonId, month, municipio:{cod,nome,uf}, revision, amendmentOf? }.
+ * `meta` = { code, number, seasonId, month, municipio:{cod,nome,uf}, revision, amendmentOf?, office? }.
+ * `office` (A11, de regional.officeOf) troca a casa, o cargo do autor, o nome do
+ * ato e o tributo da esfera; sem ele = prefeitura (como antes).
  */
 function buildDocument(kind, sector, c, cost, meta) {
-  const info = KIND_INFO[kind];
+  const office = meta.office || null;
+  const info = kind === "ato" && office ? { ...KIND_INFO.ato, label: office.ato.label } : KIND_INFO[kind];
+  const tributo = office ? office.tributo : { label: "IPTU/ISS", texto: "das alíquotas de IPTU e ISS" };
+  const atoNoun = office ? office.ato.noun : "portaria";
   const brl = (cents) => `R$ ${(cents / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   const parts = [];
   const artigos = [];
@@ -244,8 +249,8 @@ function buildDocument(kind, sector, c, cost, meta) {
     art(`A dotação de ${e.label} passa de ${e.from}% para ${e.to}% da receita corrente, ${e.delta_monthly_cents >= 0 ? "acréscimo" : "redução"} de ${brl(Math.abs(e.delta_monthly_cents))} por mês.`);
   }
   if (cost.tax) {
-    parts.push(`fixa o ajuste de IPTU/ISS em ${cost.tax.to > 0 ? "+" : ""}${cost.tax.to}%`);
-    art(`O ajuste das alíquotas de IPTU e ISS passa de ${cost.tax.from}% para ${cost.tax.to}% em relação ao retrato inicial.`);
+    parts.push(`fixa o ajuste de ${tributo.label} em ${cost.tax.to > 0 ? "+" : ""}${cost.tax.to}%`);
+    art(`O ajuste ${tributo.texto} passa de ${cost.tax.from}% para ${cost.tax.to}% em relação ao retrato inicial.`);
   }
   const on = cost.items.filter((i) => !i.off);
   const off = cost.items.filter((i) => i.off);
@@ -257,7 +262,7 @@ function buildDocument(kind, sector, c, cost, meta) {
     parts.push(`encerra ${off.map((i) => i.label.toLowerCase()).join("; ")}`);
     for (const i of off) art(`Fica encerrado(a): ${i.label}, com economia de ${brl(Math.abs(i.cost_recurring_cents))} por mês.`);
   }
-  art(kind === "ato" ? "Esta portaria entra em vigor no mês simulado seguinte." : "Esta lei entra em vigor no mês simulado seguinte ao da aprovação.");
+  art(kind === "ato" ? `${atoNoun === "decreto" ? "Este decreto" : "Esta portaria"} entra em vigor no mês simulado seguinte.` : "Esta lei entra em vigor no mês simulado seguinte ao da aprovação.");
   const ementa = `${parts.join("; ").replace(/^./, (x) => x.toUpperCase())}.`;
   const justificativa = `${info.label} do setor de ${SECTOR_LABEL[sector] || sector}. Custo de implantação total ${brl(cost.cost_initial_cents)}`
     + ` e efeito no caixa de ${cost.cost_monthly_cents >= 0 ? "−" : "+"}${brl(Math.abs(cost.cost_monthly_cents))} por mês. Os efeitos são graduais e`
@@ -269,8 +274,8 @@ function buildDocument(kind, sector, c, cost, meta) {
     numero: meta.number,
     revisao: meta.revision || 1,
     ...(meta.amendmentOf ? { emenda_de: meta.amendmentOf } : {}),
-    casa: kind === "ato" ? null : "Câmara Municipal (simulação)",
-    autor: { cargo: "Prefeito(a) virtual", municipio: meta.municipio },
+    casa: kind === "ato" ? null : office ? office.casa : "Câmara Municipal (simulação)",
+    autor: { cargo: office ? office.cargo : "Prefeito(a) virtual", municipio: meta.municipio, ...(office && office.ente ? { ente: office.ente } : {}) },
     temporada: meta.seasonId,
     mes_simulado: meta.month,
     setor: sector,

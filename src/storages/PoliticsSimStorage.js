@@ -3,7 +3,7 @@
 
 const XP_COLS = `id, id_user, session_id, season_id, kind, code, xp, dedup_key, month, meta, created_at`;
 const PROMO_COLS = `id, season_id, for_season, category, status, id_user, session_id, position, score::float8 AS score, skipped_ineligible, rule, note, created_at`;
-const SESSION_COLS = `id, season_id, id_user, level, cod_municipio, seed, model_version,
+const SESSION_COLS = `id, season_id, id_user, level, cod_municipio, role, cod_ente, seed, model_version,
   snapshot, state, decisions, month, score::float8 AS score, gross::float8 AS gross, audit_hash,
   last_tick_date::text AS last_tick_date, last_tick, created_at, updated_at`;
 
@@ -47,10 +47,10 @@ module.exports = {
   async insertSession(db, s) {
     await db.query(
       `INSERT INTO public.tb_pol_sim_session
-         (season_id, id_user, level, cod_municipio, seed, model_version, snapshot, state, decisions, month)
-       VALUES ($1, $2, 1, $3, $4, $5, $6, $7, $8, $9)
+         (season_id, id_user, level, cod_municipio, seed, model_version, snapshot, state, decisions, month, role, cod_ente)
+       VALUES ($1, $2, 1, $3, $4, $5, $6, $7, $8, $9, $10, $11)
        ON CONFLICT (season_id, id_user) DO NOTHING`,
-      [s.seasonId, s.idUser, s.cod, s.seed, s.modelVersion, s.snapshot, s.state, s.decisions, s.month]
+      [s.seasonId, s.idUser, s.cod, s.seed, s.modelVersion, s.snapshot, s.state, s.decisions, s.month, s.role || "prefeito", s.codEnte ?? null]
     );
     return this.getSession(db, s.seasonId, s.idUser);
   },
@@ -79,10 +79,10 @@ module.exports = {
    * público: nota → gross (nota antes das penalidades) → audit_hash menor → id.
    * Só dado público: nome/avatar do perfil-conta e a cidade.
    */
-  async ranking(db, { seasonId, uf = null, cod = null, limit = 50, offset = 0 }) {
+  async ranking(db, { seasonId, uf = null, cod = null, role = "prefeito", limit = 50, offset = 0 }) {
     const r = await db.query(
       `SELECT s.id, s.month, s.score::float8 AS score, s.gross::float8 AS gross, s.audit_hash, s.model_version,
-              m.cod_municipio, m.nome, m.uf, u.username, ap.display_name, ap.avatar_url
+              m.cod_municipio, m.nome, m.uf, s.role, s.cod_ente, s.snapshot->>'nome' AS ente_nome, u.username, ap.display_name, ap.avatar_url
          FROM public.tb_pol_sim_session s
          JOIN public.tb_ibge_municipio m ON m.cod_municipio = s.cod_municipio
          JOIN public.tb_user u ON u.id_user = s.id_user
@@ -91,12 +91,12 @@ module.exports = {
             WHERE p.id_user = s.id_user AND p.is_user_account = TRUE AND p.deleted_at IS NULL
             LIMIT 1
          ) ap ON TRUE
-        WHERE s.season_id = $1 AND s.score IS NOT NULL
+        WHERE s.season_id = $1 AND s.score IS NOT NULL AND s.role = $6
           AND ($2::text IS NULL OR m.uf = $2::text)
           AND ($3::int IS NULL OR s.cod_municipio = $3::int)
         ORDER BY s.score DESC, s.gross DESC NULLS LAST, s.audit_hash ASC, s.id ASC
         LIMIT $4 OFFSET $5`,
-      [seasonId, uf, cod, limit + 1, offset]
+      [seasonId, uf, cod, limit + 1, offset, role]
     );
     return r.rows;
   },
@@ -109,6 +109,7 @@ module.exports = {
            FROM public.tb_pol_sim_session s
            JOIN public.tb_ibge_municipio m ON m.cod_municipio = s.cod_municipio
           WHERE s.season_id = $1 AND s.score IS NOT NULL
+            AND s.role = (SELECT role FROM public.tb_pol_sim_session WHERE id = $2)
        ), me AS (SELECT * FROM b WHERE id = $2),
        ranked AS (
          SELECT b.id,
@@ -789,15 +790,15 @@ module.exports = {
   },
 
   /** As sessões da temporada na ordem do ranking (A2), com o que o snapshot precisa. */
-  async rankingRows(db, seasonId) {
+  async rankingRows(db, seasonId, role = "prefeito") {
     const r = await db.query(
       `SELECT s.id AS session_id, s.id_user, s.month, s.score::float8 AS score, s.gross::float8 AS gross, s.audit_hash,
-              s.model_version, s.cod_municipio, m.uf
+              s.model_version, s.cod_municipio, m.uf, s.role, s.cod_ente
          FROM public.tb_pol_sim_session s
          JOIN public.tb_ibge_municipio m ON m.cod_municipio = s.cod_municipio
-        WHERE s.season_id = $1 AND s.score IS NOT NULL
+        WHERE s.season_id = $1 AND s.score IS NOT NULL AND s.role = $2
         ORDER BY s.score DESC, s.gross DESC NULLS LAST, s.audit_hash ASC, s.id ASC`,
-      [seasonId]
+      [seasonId, role]
     );
     return r.rows;
   },
@@ -866,7 +867,7 @@ module.exports = {
   /** Mandatos do usuário (todas as temporadas), mais novos primeiro. */
   async sessionsOfUser(db, idUser, { limit = 24 } = {}) {
     const r = await db.query(
-      `SELECT s.id, s.season_id, s.cod_municipio, s.model_version, s.month, s.score::float8 AS score, s.gross::float8 AS gross,
+      `SELECT s.id, s.season_id, s.cod_municipio, s.role, s.cod_ente, s.model_version, s.month, s.score::float8 AS score, s.gross::float8 AS gross,
               s.audit_hash, s.snapshot, s.state->'penalties' AS penalties, s.state->'cashCents' AS cash_cents,
               se.starts_at, se.ends_at
          FROM public.tb_pol_sim_session s JOIN public.tb_pol_sim_season se ON se.id = s.season_id
@@ -902,6 +903,56 @@ module.exports = {
       [c.token, c.id_user, c.kind, c.ref, c.payload]
     );
     return r.rows[0] || null;
+  },
+
+  // ─── A11: retrato fiscal de estados e da União (SICONFI do próprio ente) ───
+  async enteFiscal(db, cod) {
+    const r = await db.query(
+      `SELECT indicator_key AS key, period AS year, value::float8 AS value, source_ref, fetched_at
+         FROM public.tb_pol_sim_ente_fiscal WHERE cod_ente = $1`,
+      [cod]
+    );
+    return r.rows;
+  },
+
+  async enteFetch(db, cod) {
+    const r = await db.query(`SELECT cod_ente, fetched_at, ok, error, populacao::float8 AS populacao, pop_year, year FROM public.tb_pol_sim_ente_fetch WHERE cod_ente = $1`, [cod]);
+    return r.rows[0] || null;
+  },
+
+  async enteFetches(db) {
+    const r = await db.query(`SELECT cod_ente, fetched_at, ok, error, populacao::float8 AS populacao, pop_year, year FROM public.tb_pol_sim_ente_fetch`);
+    return r.rows;
+  },
+
+  /** A observação mais recente de cada chave pedida, em todos os entes já buscados (seletor de UF). */
+  async enteFiscalMany(db, keys) {
+    const r = await db.query(
+      `SELECT DISTINCT ON (cod_ente, indicator_key) cod_ente, indicator_key AS key, period AS year, value::float8 AS value
+         FROM public.tb_pol_sim_ente_fiscal WHERE indicator_key = ANY($1::text[])
+        ORDER BY cod_ente, indicator_key, period DESC`,
+      [keys]
+    );
+    return r.rows;
+  },
+
+  async saveEnte(db, cod, { observations = [], ok, error = null, populacao = null, popYear = null, year = null }) {
+    for (const o of observations) {
+      await db.query(
+        `INSERT INTO public.tb_pol_sim_ente_fiscal (cod_ente, indicator_key, period, value, source_ref, fetched_at)
+         VALUES ($1, $2, $3, $4, $5, NOW())
+         ON CONFLICT (cod_ente, indicator_key, period) DO UPDATE SET value = EXCLUDED.value, source_ref = EXCLUDED.source_ref, fetched_at = NOW()`,
+        [cod, o.key, o.year, o.value, o.source_ref || null]
+      );
+    }
+    await db.query(
+      `INSERT INTO public.tb_pol_sim_ente_fetch (cod_ente, fetched_at, ok, error, populacao, pop_year, year)
+       VALUES ($1, NOW(), $2, $3, $4, $5, $6)
+       ON CONFLICT (cod_ente) DO UPDATE SET fetched_at = NOW(), ok = EXCLUDED.ok, error = EXCLUDED.error,
+         populacao = COALESCE(EXCLUDED.populacao, tb_pol_sim_ente_fetch.populacao), pop_year = COALESCE(EXCLUDED.pop_year, tb_pol_sim_ente_fetch.pop_year),
+         year = COALESCE(EXCLUDED.year, tb_pol_sim_ente_fetch.year)`,
+      [cod, ok, error, populacao, popYear, year]
+    );
   },
 
   async saveDecisions(db, id, decisions) {

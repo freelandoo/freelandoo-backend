@@ -24,6 +24,8 @@ const Population = require("../politics/simulator/population");
 const Press = require("../politics/simulator/press");
 const Ethics = require("../politics/simulator/ethics");
 const Career = require("../politics/simulator/career");
+const Regional = require("../politics/simulator/regional");
+const siconfi = require("../integrations/politics/siconfi");
 const { seasonOf, targetMonth, localDayIndex, localParts, localMidnight } = require("../politics/simulator/season");
 const { createLogger, runWithLogs } = require("../utils/logger");
 
@@ -36,6 +38,41 @@ const TICK_LEASE_S = 180;
 const TICK_DEADLINE_H = 2; // prazo de processamento: 02:00 de São Paulo
 const TICK_OWNER = `${process.env.RAILWAY_REPLICA_ID || require("node:os").hostname()}:${process.pid}`;
 const rankCache = new Map(); // chave da consulta → { at, rows }
+const ENTE_STALE_MS = 30 * 86_400_000; // retrato estadual/federal: SICONFI do ente, revisto a cada 30 dias
+const ENTE_RETRY_MS = 3_600_000;       // falhou: tenta de novo depois de 1 h
+const enteInflight = new Map();        // cod → Promise (uma busca por ente de cada vez)
+const ROLE_RE = /^(prefeito|governador|presidente)$/;
+
+/** O cargo da sessão (A11): esfera, casa legislativa, tributo e o ente governado. */
+function officeOf(s) {
+  const role = s.role || "prefeito";
+  const ente = role === "prefeito"
+    ? { cod: s.cod_municipio, uf: s.snapshot.uf, nome: s.snapshot.nome, esfera: "M" }
+    : Regional.enteOf(s.cod_ente);
+  return Regional.officeOf(role, ente);
+}
+
+/** Matriz pública de competências por cargo (o que cada esfera NÃO decide, com rótulo). */
+function competences(model) {
+  const label = (list, key) => { const x = (list || []).find((i) => i.key === key); return (x && (x.label || x.name)) || key; };
+  const areas = Object.fromEntries(require("../politics/simulator/contracts").LEVELS.map((l) => [l.key, l.competences]));
+  return Regional.ROLE_ORDER.map((role) => {
+    const o = Regional.officeOf(role, role === "governador" ? Regional.UF_BY_SIGLA.get("SP") : role === "presidente" ? Regional.UNIAO : null);
+    return {
+      role, label: o.label, esfera: o.esfera, areas: areas[role] || [],
+      casa: role === "governador" ? "Assembleia Legislativa do estado (no DF, Câmara Legislativa)" : o.casa,
+      ato: o.ato.label, tributo: o.tributo.label, market: o.market, restricoes: o.restricoes,
+      forbidden_actions: o.forbidden.actions.map((k) => ({ key: k, label: label(model.ACTIONS, k) })),
+      forbidden_programs: o.forbidden.programs.map((k) => ({ key: k, label: label(model.PROGRAMS, k) })),
+      ...(role === "governador" ? { df: "O DF acumula as competências de estado e de município (CF art. 32 §1º): nada bloqueado; tributo ICMS, IPVA, ISS e IPTU." } : {}),
+    };
+  });
+}
+
+const enteView = (e) => e && ({ cod: e.cod, uf: e.uf, nome: e.nome, label: Regional.enteName(e), esfera: e.esfera });
+
+const officeView = (o) => ({ role: o.role, label: o.label, esfera: o.esfera, ente: o.ente, casa: o.casa, autor: o.cargo,
+  ato: o.ato.label, tributo: o.tributo.label, market: o.market, restricoes: o.restricoes, selo: Regional.SELO });
 
 /** Valida os filtros do ranking. Devolve { error } ou a consulta normalizada. */
 function rankingQuery(q = {}, currentSeasonId) {
@@ -53,9 +90,11 @@ function rankingQuery(q = {}, currentSeasonId) {
     cod = Number(q.ibge);
     if (!Number.isInteger(cod) || cod < 1000000 || cod > 9999999) return { error: "ibge inválido (7 dígitos).", statusCode: 400 };
   }
+  const role = q.role == null || q.role === "" ? "prefeito" : String(q.role);
+  if (!ROLE_RE.test(role)) return { error: "role inválido (prefeito, governador ou presidente).", statusCode: 400 };
   const limit = Math.min(100, Math.max(1, Number.parseInt(q.limit, 10) || 50));
   const page = Math.min(1000, Math.max(1, Number.parseInt(q.page, 10) || 1));
-  return { scope, season, uf, cod, limit, page, offset: (page - 1) * limit };
+  return { scope, season, uf, cod, role, limit, page, offset: (page - 1) * limit };
 }
 
 /** O modelo congelado da sessão (rulesVersion da temporada em que ela nasceu). */
@@ -224,6 +263,8 @@ function view(season, session, now) {
       id: session.id,
       cod_municipio: session.cod_municipio,
       municipio: { nome: session.snapshot.nome, uf: session.snapshot.uf },
+      role: session.role || "prefeito",
+      office: officeView(officeOf(session)),
       month: session.state.month,
       target_month: targetMonth(seasonDates(season), now, model.months),
       months: model.months,
@@ -280,14 +321,23 @@ class PoliticsSimulatorService {
       population: Rules.modelFor(Rules.CURRENT).POPULATION || null,
       ethics: Rules.modelFor(Rules.CURRENT).ETHICS ? { ...Rules.modelFor(Rules.CURRENT).ETHICS, templates: Ethics.TEMPLATES, options: Ethics.OPTIONS,
         cosmetics: Ethics.COSMETICS, rules: ethicsRules(Rules.modelFor(Rules.CURRENT).ETHICS) } : null,
-      career: Rules.modelFor(Rules.CURRENT).CAREER ? { ...Rules.modelFor(Rules.CURRENT).CAREER, rules: Career.rules(Rules.modelFor(Rules.CURRENT).CAREER) } : null };
+      career: Rules.modelFor(Rules.CURRENT).CAREER ? { ...Rules.modelFor(Rules.CURRENT).CAREER, rules: Career.rules(Rules.modelFor(Rules.CURRENT).CAREER) } : null,
+      regional: { ...Regional.rules(), competences: competences(Rules.modelFor(Rules.CURRENT)) } };
   }
 
-  static async enroll(user, { now = new Date() } = {}) {
+  static async enroll(user, body = {}, { now = new Date() } = {}) {
+    if (body instanceof Date || (body && body.now && !("role" in body))) { now = body.now || body; body = {}; }
     return runWithLogs(log, "enroll", () => ({ id_user: user?.id_user }), async () => {
       const season = await SimStorage.ensureSeason(pool, seasonOf(now), Rules.CURRENT);
       const existing = await SimStorage.getSession(pool, season.id, user.id_user);
       if (existing) return this.me(user, { now });
+
+      const asked = body && body.role != null ? String(body.role) : null;
+      if (asked != null && !ROLE_RE.test(asked)) return { error: "role inválido (prefeito, governador ou presidente).", statusCode: 400, code: "role_invalido" };
+      const rf = await this._roleOf(pool, season, user.id_user);
+      const role = asked || rf.role;
+      if (!rf.available.includes(role)) return { error: `O cargo ${role} não está disponível para você nesta temporada.`, statusCode: 403, code: "cargo_indisponivel", available: rf.available };
+      if (role !== "prefeito") return this._enrollOffice(user, season, role, rf, now);
 
       const { residence } = await PoliticsStorage.cityOfUser(pool, user.id_user);
       if (!residence) {
@@ -317,7 +367,9 @@ class PoliticsSimulatorService {
       const session = await this._withSession(season, user.id_user, now, (s) => s);
       if (!session) {
         const { residence } = await PoliticsStorage.cityOfUser(pool, user.id_user);
-        return { season, session: null, can_enroll: !!residence, starting_municipio: residence };
+        const rf = await this._roleOf(pool, season, user.id_user);
+        return { season, session: null, can_enroll: !!residence || rf.role !== "prefeito", starting_municipio: residence,
+          role: { default: rf.role, available: rf.available, granted: rf.granted, ente: rf.ente } };
       }
       return view(season, session, now);
     });
@@ -854,16 +906,23 @@ class PoliticsSimulatorService {
       try {
         await client.query("BEGIN");
         if (!(await SimStorage.lockSeasonClose(client, season.id))) { await client.query("ROLLBACK"); continue; }
-        const rows = await SimStorage.rankingRows(client, season.id);
+        // A11: um ranking congelado por cargo (categoria), cada um com a própria posição/total.
+        const byRole = {};
+        for (const role of Regional.ROLE_ORDER) byRole[role] = await SimStorage.rankingRows(client, season.id, role);
+        const rows = Object.values(byRole).flat();
         const acc = await SimStorage.accountabilityOfUsers(client, [...new Set(rows.map((r) => r.id_user))]);
         const byUser = {};
         for (const a of acc) (byUser[a.id_user] = byUser[a.id_user] || []).push(a);
-        const snap = rows.map((r, i) => {
-          const final = r.month >= model.months;
-          const el = Career.eligibility(byUser[r.id_user], season.id);
-          return { ...r, season_id: season.id, position: i + 1, total: rows.length, final, eligible: final && el.eligible,
-            ineligible: !el.eligible ? el : final ? null : { eligible: false, reason: "mandato_incompleto" } };
-        });
+        const snaps = {};
+        for (const [role, list] of Object.entries(byRole)) {
+          snaps[role] = list.map((r, i) => {
+            const final = r.month >= model.months;
+            const el = Career.eligibility(byUser[r.id_user], season.id);
+            return { ...r, season_id: season.id, category: role, position: i + 1, total: list.length, final, eligible: final && el.eligible,
+              ineligible: !el.eligible ? el : final ? null : { eligible: false, reason: "mandato_incompleto" } };
+          });
+        }
+        const snap = Object.values(snaps).flat();
         for (const r of snap) await SimStorage.insertSnapshotRow(client, r);
         const promos = [];
         if (model.CAREER) {
@@ -873,15 +932,19 @@ class PoliticsSimulatorService {
               await SimStorage.insertXp(client, r.id_user, { ...a, session_id: r.session_id, season_id: season.id });
             }
           }
-          const gov = Career.promote(snap, { category: "governador", season: season.id });
+          const gov = Career.promote(snaps.prefeito, { category: "governador", season: season.id });
           const g = await SimStorage.insertPromotion(client, { ...gov, note: gov.status === "promovido" ? null : "Nenhum prefeito elegível: o cargo segue NPC." });
           if (g && gov.status === "promovido") {
             await SimStorage.addTitle(client, gov.id_user, { key: `governador:${gov.for_season}`, role: "governador", season: gov.for_season, from_season: season.id, label: `Promovido(a) a governador(a) para a temporada ${gov.for_season}` });
           }
           promos.push(gov);
-          // Governadores jogáveis chegam na A11: até lá, nenhum elegível e o presidente segue NPC.
-          const pres = Career.promote([], { category: "presidente", season: season.id });
-          await SimStorage.insertPromotion(client, { ...pres, note: "Ainda não há governadores jogando (cargo na A11): a Presidência segue NPC." });
+          // A11: o top 1 ELEGÍVEL de governadores vira presidente (mesma regra de desempate e de elegibilidade).
+          const pres = Career.promote(snaps.governador, { category: "presidente", season: season.id });
+          const pr = await SimStorage.insertPromotion(client, { ...pres, note: pres.status === "promovido" ? null
+            : snaps.governador.length ? "Nenhum governador elegível: a Presidência segue NPC." : "Nenhum governador jogou esta temporada: a Presidência segue NPC." });
+          if (pr && pres.status === "promovido") {
+            await SimStorage.addTitle(client, pres.id_user, { key: `presidente:${pres.for_season}`, role: "presidente", season: pres.for_season, from_season: season.id, label: `Promovido(a) a presidente para a temporada ${pres.for_season}` });
+          }
           promos.push(pres);
         }
         await SimStorage.markSeasonClosed(client, season.id);
@@ -897,6 +960,151 @@ class PoliticsSimulatorService {
       }
     }
     return done;
+  }
+
+  // ─── A11: governador e presidente ─────────────────────────────────────────
+  /** Cargo do usuário numa temporada (promoção para ela ou cargo da anterior) e o ente que governaria. */
+  static async _roleOf(db, season, idUser) {
+    if (!Rules.modelFor(season.model_version).CAREER) return { role: "prefeito", granted: null, available: ["prefeito"], ente: null, origin: null, prev_session: null };
+    const promos = (await SimStorage.promotionsFor(db, { forSeason: season.id, idUser })).filter((p) => p.status === "promovido");
+    const prev = await SimStorage.getSession(db, Career.seasonAdd(season.id, -1), idUser);
+    const rf = Regional.roleFor({ promos, prev });
+    const origin = prev ? prev.cod_municipio : null;
+    const ente = rf.role === "prefeito" ? null : Regional.enteFor(rf.role, origin);
+    return { ...rf, origin, prev_session: prev ? prev.id : null, ente: enteView(ente) };
+  }
+
+  /** Inscrição como governador(a) ou presidente: retrato do SICONFI do próprio ente. */
+  static async _enrollOffice(user, season, role, rf, now) {
+    let origin = rf.origin;
+    if (!origin) {
+      const { residence } = await PoliticsStorage.cityOfUser(pool, user.id_user);
+      origin = residence ? residence.cod_municipio : null;
+    }
+    const ente = Regional.enteFor(role, origin);
+    if (!ente) return { error: "Sem cidade de origem para definir o estado governado.", statusCode: 409, code: "sem_cidade" };
+    const model = Rules.modelFor(season.model_version);
+    const data = await this._enteData(ente.cod, { now });
+    if (data.error) return data;
+    const status = Regional.statusFromEnte({ ente, obs: data.obs, populacao: data.fetch?.populacao, popYear: data.fetch?.pop_year,
+      popRef: ente.cod === 1 ? "SICONFI /entes: soma das 27 UFs (população IBGE)" : null, rules: await PoliticsStorage.activeRules(pool) });
+    const snapshot = Engine.snapshotFromStatus(status, model);
+    const gap = Regional.essentialGap(snapshot);
+    if (gap) return gap;
+    snapshot.ente = enteView(ente);
+    snapshot.assignment = {
+      role, by: rf.granted ? rf.granted.by : null, origin_cod_municipio: origin, from_session: rf.prev_session,
+      rule: role === "presidente" ? "União (Governo Federal)" : "UF da cidade de origem (a do mandato que promoveu)",
+    };
+    snapshot.data_year = data.fetch?.year ?? null;
+    const seed = Engine.seedFor(season.id, snapshot.cod);
+    const state = Engine.initState(snapshot, seed, model);
+    await SimStorage.insertSession(pool, {
+      seasonId: season.id, idUser: user.id_user, cod: origin, seed, modelVersion: season.model_version,
+      snapshot, state, decisions: Engine.defaultDecisions(snapshot), month: 0, role, codEnte: ente.cod,
+    });
+    await this._withSession(season, user.id_user, now, (x) => x, { write: true });
+    return this.me(user, { now });
+  }
+
+  /** Retrato fiscal do ente (cache em tb_pol_sim_ente_*; SICONFI quando vencido, uma busca por ente de cada vez). */
+  static async _enteData(cod, { now = new Date(), refresh = true } = {}) {
+    let f = await SimStorage.enteFetch(pool, cod);
+    // Idade do cache no relógio REAL (o dado oficial envelhece no mundo, não no jogo).
+    const age = f ? Date.now() - new Date(f.fetched_at).getTime() : Infinity;
+    const stale = !f || (f.ok ? age > ENTE_STALE_MS : age > ENTE_RETRY_MS);
+    if (refresh && stale) {
+      if (!enteInflight.has(cod)) enteInflight.set(cod, this._refreshEnte(cod, now).finally(() => enteInflight.delete(cod)));
+      await enteInflight.get(cod);
+      f = await SimStorage.enteFetch(pool, cod);
+    }
+    const obs = await SimStorage.enteFiscal(pool, cod);
+    if (!obs.length && f && !f.ok && f.error !== "sem DCA entregue") {
+      return { error: "O SICONFI não respondeu para este ente agora. Tente de novo mais tarde.", statusCode: 503, code: "siconfi_indisponivel", fetch: f, obs };
+    }
+    return { fetch: f, obs };
+  }
+
+  static async _refreshEnte(cod, now) {
+    try {
+      const [res, entes] = await Promise.all([siconfi.fetchEnte(cod, { now }), siconfi.fetchEntes().catch(() => [])]);
+      const ufs = entes.filter((e) => e.esfera !== "U");
+      // A linha da União no cadastro do SICONFI não traz a população do país: soma das 27 UFs.
+      const pop = cod === 1 ? (ufs.length === 27 ? ufs.reduce((a, e) => a + (e.populacao || 0), 0) : null) : entes.find((e) => e.cod === cod)?.populacao ?? null;
+      await SimStorage.saveEnte(pool, cod, { observations: res ? res.observations : [], ok: !!res, error: res ? null : "sem DCA entregue",
+        populacao: pop, popYear: entes[0]?.year ?? null, year: res ? res.year : null });
+    } catch (err) {
+      log.warn("ente.fetch.fail", { cod, error: err.message });
+      await SimStorage.saveEnte(pool, cod, { ok: false, error: err.message }).catch(() => {});
+    }
+  }
+
+  /**
+   * GET /me/region?uf= — panorama regional: o ente do cargo (UF do governador, União
+   * do presidente, UF da cidade do prefeito), o seletor das 27 UFs (o presidente
+   * troca os DADOS, não a geometria), a matriz de competências e a cobertura.
+   * Só leitura: mudar algo continua sendo pela proposta da própria instância.
+   */
+  static async region(user, query = {}, { now = new Date() } = {}) {
+    return runWithLogs(log, "region", () => ({ id_user: user?.id_user }), async () => {
+      const season = await SimStorage.ensureSeason(pool, seasonOf(now), Rules.CURRENT);
+      const model = Rules.modelFor(season.model_version);
+      const s = await SimStorage.getSession(pool, season.id, user.id_user);
+      let role;
+      let own;
+      let office;
+      if (s) {
+        office = officeOf(s);
+        role = office.role;
+        own = role === "prefeito" ? Regional.ufOfMunicipio(s.cod_municipio) : Regional.enteOf(s.cod_ente);
+      } else {
+        const rf = await this._roleOf(pool, season, user.id_user);
+        role = rf.role;
+        own = rf.ente ? Regional.enteOf(rf.ente.cod) : null;
+        if (!own) {
+          const { residence } = await PoliticsStorage.cityOfUser(pool, user.id_user);
+          own = residence ? Regional.ufOfMunicipio(residence.cod_municipio) : null;
+        }
+        office = Regional.officeOf(role, role === "prefeito" ? null : own);
+      }
+      let selected = own || Regional.UNIAO;
+      if (query.uf != null && query.uf !== "") {
+        const sig = String(query.uf).toUpperCase();
+        const e = sig === "BR" ? Regional.UNIAO : Regional.UF_BY_SIGLA.get(sig);
+        if (!e) return { error: "uf inválida (sigla de UF ou BR).", statusCode: 400 };
+        selected = e;
+      }
+      const data = await this._enteData(selected.cod, { now });
+      const status = data.error ? null : Regional.statusFromEnte({ ente: selected, obs: data.obs, populacao: data.fetch?.populacao,
+        popYear: data.fetch?.pop_year, popRef: selected.cod === 1 ? "SICONFI /entes: soma das 27 UFs (população IBGE)" : null,
+        rules: await PoliticsStorage.activeRules(pool) });
+      const [fetches, many] = await Promise.all([SimStorage.enteFetches(pool), SimStorage.enteFiscalMany(pool, ["fis.receita_total", "fis.resultado", "fis.pessoal_rcl"])]);
+      const fBy = new Map(fetches.map((x) => [x.cod_ente, x]));
+      const vBy = {};
+      for (const m of many) (vBy[m.cod_ente] = vBy[m.cod_ente] || {})[m.key] = { value: m.value, period: m.year };
+      const ufs = Regional.UFS.map((u) => {
+        const f = fBy.get(u.cod);
+        const v = vBy[u.cod] || null;
+        return { cod: u.cod, uf: u.uf, nome: u.nome, regiao: u.regiao, status: v ? "ok" : f && !f.ok ? "sem_dados" : "nao_carregado",
+          populacao: f?.populacao ?? null, receita_total: v?.["fis.receita_total"] || null, resultado: v?.["fis.resultado"] || null,
+          pessoal_rcl: v?.["fis.pessoal_rcl"] || null, origin: v ? "oficial" : null, color: v ? undefined : "gray" };
+      });
+      const governs = role !== "prefeito" && own && selected.cod === own.cod;
+      return {
+        selo: Regional.SELO,
+        disclaimer: "Simulação. Os números do painel são oficiais (SICONFI e IBGE do próprio ente); cargos, decisões e resultados são fictícios. O mapa é simbólico: cidades, rodovias e polos não são geográficos nem prometem localização real.",
+        season: season.id, model_version: season.model_version, role, role_label: Regional.ROLE_LABEL[role],
+        office: officeView(office), own_ente: enteView(own),
+        selected: { ...Regional.panorama(selected, status, { fetchedAt: data.fetch?.fetched_at ?? null, year: data.fetch?.year ?? null }),
+          status: data.error ? "indisponivel" : data.obs.length ? "ok" : "sem_dados", ...(data.error ? { error: { code: data.code, message: data.error } } : {}),
+          governs, can_act: !!governs },
+        selector: { enabled: role === "presidente", note: role === "presidente" ? "Trocar a UF muda os dados do painel, não a cena." : "Painel só de leitura: o seletor de UF é da Presidência.", ufs },
+        coverage: s && role !== "prefeito" ? Regional.coverage(s.snapshot, modelOf(s)) : null,
+        mutations: { allowed: !!s, scope: office.esfera, note: "Mudanças só pela proposta da própria instância, no Legislativo do cargo." },
+        competences: competences(model),
+        rules: Regional.rules(),
+      };
+    });
   }
 
   /** Quem ocupa governador e presidente numa temporada (jogador promovido ou NPC). */
@@ -936,9 +1144,10 @@ class PoliticsSimulatorService {
       const snap = await SimStorage.snapshotOfSession(db, x.id);
       const sources = [...new Set(Object.values(x.snapshot.meta || {}).map((m) => m.source).filter(Boolean))].sort();
       out.push({
-        session_id: x.id, season_id: x.season_id, role: "prefeito", role_label: Career.ROLES.prefeito,
+        session_id: x.id, season_id: x.season_id, role: x.role || "prefeito", role_label: Career.ROLES[x.role || "prefeito"],
         period: { starts_at: x.starts_at, ends_at: x.ends_at, months: model.months },
         municipio: { cod: x.cod_municipio, nome: x.snapshot.nome, uf: x.snapshot.uf },
+        ...(x.role && x.role !== "prefeito" ? { ente: x.snapshot.ente || null } : {}),
         model_version: x.model_version, final: x.month >= model.months, month: x.month,
         initial: { populacao: x.snapshot.pop ?? null, receita_anual: x.snapshot.receita ?? null, origin: "oficial" },
         result: {
@@ -962,10 +1171,15 @@ class PoliticsSimulatorService {
     const promos = (await SimStorage.promotionsFor(db, { idUser })).filter((p) => p.status === "promovido");
     const next = promos.find((p) => p.for_season > cur) || null;
     const current = promos.find((p) => p.for_season === cur) || null;
+    // A11: o cargo jogável é o da sessão da temporada atual (ou o que a inscrição daria).
+    const curSeason = await SimStorage.getSeason(db, cur);
+    const sess = await SimStorage.getSession(db, cur, idUser);
+    const role = sess ? sess.role || "prefeito" : curSeason && Rules.modelFor(curSeason.model_version).CAREER
+      ? (await this._roleOf(db, curSeason, idUser)).role : "prefeito";
     return {
       ...lv, visibility: car.visibility, titles: car.titles || [],
-      role: "prefeito", role_label: Career.ROLES.prefeito,
-      // Cargo conquistado (o jogo de governador chega na A11: até lá o mandato jogável segue municipal).
+      role, role_label: Career.ROLES[role],
+      // Cargo conquistado para a temporada atual (granted) e para uma futura (next).
       granted_role: current ? { role: current.category, season: current.for_season, from_season: current.season_id } : null,
       next_role: next ? { role: next.category, season: next.for_season, from_season: next.season_id } : null,
       mandates_done: await SimStorage.countMandatesDone(db, idUser),
@@ -1147,23 +1361,24 @@ class PoliticsSimulatorService {
   static async ranking(query, { now = new Date() } = {}) {
     const q = rankingQuery(query, seasonOf(now).id);
     if (q.error) return q;
-    const key = JSON.stringify([q.season, q.uf, q.cod, q.limit, q.offset]);
+    const key = JSON.stringify([q.season, q.uf, q.cod, q.role, q.limit, q.offset]);
     const hit = rankCache.get(key);
     let rows;
     if (hit && Date.now() - hit.at < RANK_CACHE_MS) rows = hit.rows;
     else {
-      rows = await SimStorage.ranking(pool, { seasonId: q.season, uf: q.uf, cod: q.cod, limit: q.limit, offset: q.offset });
+      rows = await SimStorage.ranking(pool, { seasonId: q.season, uf: q.uf, cod: q.cod, role: q.role, limit: q.limit, offset: q.offset });
       if (rankCache.size > 500) rankCache.clear();
       rankCache.set(key, { at: Date.now(), rows });
     }
     const hasMore = rows.length > q.limit;
     return {
-      season: q.season, scope: q.scope, uf: q.uf, ibge: q.cod, page: q.page, limit: q.limit, has_more: hasMore,
+      season: q.season, scope: q.scope, role: q.role, uf: q.uf, ibge: q.cod, page: q.page, limit: q.limit, has_more: hasMore,
       tiebreak: ["score desc", "gross desc", "audit_hash asc"],
       items: rows.slice(0, q.limit).map((r, i) => ({
         position: q.offset + i + 1,
         score: r.score, gross: r.gross, month: r.month, model_version: r.model_version, audit_hash: r.audit_hash,
         municipio: { cod: r.cod_municipio, nome: r.nome, uf: r.uf },
+        ...(r.role && r.role !== "prefeito" ? { ente: { cod: r.cod_ente, nome: r.ente_nome, uf: r.cod_ente === 1 ? "BR" : r.uf } } : {}),
         player: { username: r.username, display_name: r.display_name || r.username, avatar_url: r.avatar_url || null },
       })),
     };
@@ -1243,9 +1458,11 @@ class PoliticsSimulatorService {
         session: {
           id: s.id, cod_municipio: s.cod_municipio, municipio: { nome: s.snapshot.nome, uf: s.snapshot.uf },
           season_id: season.id, model_version: s.model_version,
+          role: s.role || "prefeito", office: officeView(officeOf(s)),
+          ...(s.role && s.role !== "prefeito" ? { ente: s.snapshot.ente || null, coverage: Regional.coverage(s.snapshot, model) } : {}),
         },
         hud: {
-          role: "prefeito",
+          role: s.role || "prefeito",
           month: s.state.month,
           monthsTotal: model.months,
           treasury_cents: s.state.cashCents ?? null,
@@ -1275,6 +1492,12 @@ class PoliticsSimulatorService {
       if (!s) return { error: "Inscreva-se na temporada primeiro.", statusCode: 404 };
       const model = modelOf(s);
       const out = { month: s.state.month, model_version: s.model_version, ...Sectors.sectorPanel(sector, s.snapshot, s.state, s.decisions, model) };
+      // A11: o que não é da esfera do cargo aparece bloqueado, com o motivo (nunca some).
+      const office = officeOf(s);
+      out.role = office.role;
+      if (Array.isArray(out.actions)) {
+        out.actions = out.actions.map((a) => { const c = Regional.allows(office, "action", a.key); return { ...a, competence: c }; });
+      }
       // A8: a praça traz os eventos (abertos e recentes); a imprensa, a última manchete.
       if (sector === "lazer") {
         const [openEv, recent] = model.POPULATION
@@ -1321,6 +1544,8 @@ class PoliticsSimulatorService {
       if (left <= 0) return { error: "A temporada já terminou para esta cidade.", statusCode: 409 };
       const asked = body.months == null ? 12 : Number.parseInt(body.months, 10);
       if (!Number.isInteger(asked) || asked < 1 || asked > model.months) return { error: `months deve ser inteiro de 1 a ${model.months}.`, statusCode: 400 };
+      const comp = Regional.competenceCheck(officeOf(s), changes);
+      if (comp) return comp;
       const p = Engine.project(s.snapshot, s.state, s.decisions, changes, { months: Math.min(asked, left), model });
       if (p.error) return { error: p.error, statusCode: 400 };
       return { model_version: s.model_version, ...p };
@@ -1350,6 +1575,10 @@ class PoliticsSimulatorService {
         }
         const kind = String(body.kind || "");
         const sector = String(body.sector || "");
+        // A11: competência antes de tudo (o que não é da esfera nem chega a virar documento).
+        const office = officeOf(s);
+        const comp = Regional.competenceCheck(office, body.changes && typeof body.changes === "object" ? body.changes : {});
+        if (comp) { out = comp; return s; }
         const n = Legis.normalizeChanges(kind, sector, body.changes, model);
         if (n.error) { out = { error: n.error, statusCode: n.statusCode || 400, ...(n.code ? { code: n.code } : {}) }; return s; }
         const at = now.toISOString();
@@ -1359,10 +1588,12 @@ class PoliticsSimulatorService {
           await SimStorage.updateProposal(client, Legis.transition(old, "cancelled", { at, month, note: "substituida" }));
         }
         const number = await SimStorage.nextProposalNumber(client, s.id, kind);
-        const code = `${Legis.KIND_INFO[kind].prefix} nº ${number}/${s.season_id}`;
+        const prefix = kind === "ato" ? office.ato.prefix : Legis.KIND_INFO[kind].prefix;
+        const code = `${prefix} nº ${number}/${s.season_id}`;
         const cost = Legis.costs(s.snapshot, s.state, s.decisions, n.changes, model);
         const document = Legis.buildDocument(kind, sector, n.changes, cost, {
           code, number, seasonId: s.season_id, month, municipio: { cod: s.cod_municipio, nome: s.snapshot.nome, uf: s.snapshot.uf }, revision: 1,
+          office: office.role === "prefeito" ? null : office,
         });
         let p = { kind, status: "generated", trail: [{ from: null, to: "generated", at, month }] };
         let decisions = s.decisions;
@@ -1513,6 +1744,7 @@ class PoliticsSimulatorService {
           code: `${p.code}-E`, number: p.number, seasonId: s.season_id, month,
           municipio: { cod: s.cod_municipio, nome: s.snapshot.nome, uf: s.snapshot.uf },
           revision: (last ? last.revision : 1) + 1, amendmentOf: p.code,
+          office: (s.role || "prefeito") === "prefeito" ? null : officeOf(s),
         });
         p.amendment = { changes: res.amendment, document, hash: Legis.documentHash(document), proposed_at: at };
       }
@@ -1577,6 +1809,10 @@ class PoliticsSimulatorService {
         const model = modelOf(s);
         const head = { model_version: s.model_version, season_id: s.season_id, month: s.state.month, months: model.months };
         if (!model.MARKET) { out = { ...head, market_available: false, projects: [], my_projects: [], legal: null, limits: null }; return s; }
+        if (!officeOf(s).market) {
+          out = { ...head, market_available: false, reason: "mercado_indisponivel_no_cargo", note: "O leilão de projetos de empresas é municipal: governador(a) e presidente não disputam vagas.", projects: [], my_projects: [], legal: null, limits: null };
+          return s;
+        }
         await this._ensureMarket(client, season);
         const projects = await SimStorage.listProjects(client, season.id);
         const mine = new Map((await SimStorage.listBids(client, { sessionId: s.id })).map((b) => [String(b.project_id), b]));
@@ -1625,6 +1861,7 @@ class PoliticsSimulatorService {
       const session = await this._withSession(season, user.id_user, now, async (s, client) => {
         const model = modelOf(s);
         if (!model.MARKET) { fail("O mercado de empresas começa nas temporadas do modelo 2027.2.", 409, "mercado_indisponivel_no_modelo"); return s; }
+        if (!officeOf(s).market) { fail("O leilão de projetos de empresas é municipal: este cargo não disputa vagas.", 409, "mercado_indisponivel_no_cargo"); return s; }
         if (s.state.month >= model.months) { fail("A temporada já terminou para esta cidade.", 409); return s; }
         const key = body.client_key == null ? null : String(body.client_key);
         if (key != null && !/^[\w-]{1,64}$/.test(key)) { fail("client_key inválida (até 64 letras, números, _ ou -).", 400); return s; }
