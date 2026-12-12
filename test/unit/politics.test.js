@@ -141,9 +141,9 @@ test("radar: emenda por categoria é 'sem evidência', nunca presumida", () => {
   assert.equal(shows.emendas.reason, "sem_evidencia");
   assert.equal(s.amendments.pct_das_transferencias_uniao, 12.5);
   assert.equal(s.amendments.pct_da_receita, 2);
-  const gab = s.spending.items.find((i) => i.key === "spend.gabinetes");
-  assert.equal(gab.available, false);
-  assert.equal(gab.value, null);
+  const ev = s.spending.items.find((i) => i.key === "spend.eventos");
+  assert.equal(ev.available, false);
+  assert.equal(ev.value, null);
 });
 
 test("derivações entre fontes usam a população do ano (ou do anterior mais próximo)", () => {
@@ -524,4 +524,52 @@ test("CAGED: por competência, MOV + FOR − EXC; cabeçalho com acento; cidade 
     [3550308, "eco.admissoes", 1], [3550308, "eco.demissoes", 2],
     [1100015, "eco.admissoes", 0], [1100015, "eco.demissoes", 0],
   ]);
+});
+
+test("MUNIC: aba pelo nome; gabinetes = só comissionados (contagem, ano próprio, sem % da receita)", () => {
+  const M = require("../../src/integrations/politics/munic");
+  const { buildStatus } = require("../../src/utils/politicsStatus");
+  const rows = [["CodMun", "UF", "MREH011", "MREH013"], [3550308, "SP", 100, 5693], [1100015, "RO", 1, "-"]];
+  assert.deepEqual(M.parseComissionados(rows, 2024).map((o) => [o.cod, o.key, o.year, o.value]), [[3550308, "spend.gabinetes", 2024, 5693]]);
+  const st = buildStatus({
+    observations: [{ key: "spend.gabinetes", year: 2024, value: 5693 }, { key: "fis.receita_total", year: 2025, value: 1e9 }],
+    rules: {},
+  });
+  const g = st.spending.items.find((i) => i.key === "spend.gabinetes");
+  assert.equal(g.unit, "people");
+  assert.equal(g.value, 5693);
+  assert.equal(g.year, 2024);
+  assert.equal(g.pct_receita, null);
+  assert.equal(st.spending.items.find((i) => i.key === "spend.saude").unit, "brl");
+  const inc = st.spending.items.find((i) => i.key === "spend.incentivos_fiscais");
+  assert.equal(inc.source.status, "no_national_source");
+});
+
+test("xlsx: escolhe a aba pelo nome via workbook.xml + rels", () => {
+  const zlib = require("zlib");
+  const { readXlsx } = require("../../src/integrations/politics/xlsx");
+  // zip mínimo com entradas "deflate" (método 8)
+  const entries = {
+    "xl/workbook.xml": '<workbook><sheets><sheet name="Dicionário" sheetId="1" r:id="rId1"/><sheet name="Recursos humanos" sheetId="2" r:id="rId2"/></sheets></workbook>',
+    "xl/_rels/workbook.xml.rels": '<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="worksheets/sheet2.xml"/></Relationships>',
+    "xl/worksheets/sheet1.xml": '<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>dic</t></is></c></row></sheetData></worksheet>',
+    "xl/worksheets/sheet2.xml": '<worksheet><sheetData><row r="1"><c r="A1"><v>42</v></c></row></sheetData></worksheet>',
+  };
+  const parts = [], central = [];
+  let off = 0;
+  for (const [name, text] of Object.entries(entries)) {
+    const raw = Buffer.from(text), comp = zlib.deflateRawSync(raw), nb = Buffer.from(name);
+    const lh = Buffer.alloc(30);
+    lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(8, 8); lh.writeUInt32LE(comp.length, 18); lh.writeUInt32LE(raw.length, 22); lh.writeUInt16LE(nb.length, 26);
+    const ch = Buffer.alloc(46);
+    ch.writeUInt32LE(0x02014b50, 0); ch.writeUInt16LE(8, 10); ch.writeUInt32LE(comp.length, 20); ch.writeUInt32LE(raw.length, 24); ch.writeUInt16LE(nb.length, 28); ch.writeUInt32LE(off, 42);
+    parts.push(lh, nb, comp); central.push(ch, nb);
+    off += 30 + nb.length + comp.length;
+  }
+  const cd = Buffer.concat(central), eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0); eocd.writeUInt16LE(4, 8); eocd.writeUInt16LE(4, 10); eocd.writeUInt32LE(cd.length, 12); eocd.writeUInt32LE(off, 16);
+  const buf = Buffer.concat([...parts, cd, eocd]);
+  assert.deepEqual(readXlsx(buf, { sheet: "Recursos humanos" }), [[42]]);
+  assert.deepEqual(readXlsx(buf), [["dic"]]);
+  assert.throws(() => readXlsx(buf, { sheet: "Nada" }), /não encontrada/);
 });

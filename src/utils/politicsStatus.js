@@ -241,13 +241,33 @@ function buildStatus({ observations, rules, live = {} }) {
 function buildSpending(obs) {
   const rec = latestByKey(obs).get("fis.receita_total");
   const year = rec ? rec.year : null;
+  const latestAll = latestByKey(obs);
   const items = SPENDING.map((s) => {
     const src = s.match ? SOURCES.siconfi : SOURCES[s.source];
+    if (s.unit && s.unit !== "brl") {
+      // Linha que não é dinheiro (ex.: contagem de comissionados da MUNIC):
+      // ano próprio, sem % da receita, sem barra.
+      const cur = latestAll.get(s.key) || null;
+      return {
+        key: s.key,
+        label: s.label,
+        unit: s.unit,
+        value: cur ? cur.value : null,
+        year: cur ? cur.year : null,
+        pct_receita: null,
+        emendas: { value: null, reason: "sem_evidencia" },
+        outras_fontes: { value: null, reason: "sem_evidencia" },
+        available: src?.status === "active",
+        note: s.note || null,
+        source: src ? { name: src.name, status: src.status, url: src.url } : null,
+      };
+    }
     const row = year != null ? (obs || []).find((o) => o.key === s.key && Number(o.year) === year) : null;
     const value = row && row.value != null ? Number(row.value) : null;
     return {
       key: s.key,
       label: s.label,
+      unit: "brl",
       value,
       pct_receita: value != null && rec ? pct(value, rec.value) : null,
       // ⚠️ Nunca presumir que foi emenda: a DCA não liga despesa a emenda.

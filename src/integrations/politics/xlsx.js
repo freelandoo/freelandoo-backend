@@ -55,9 +55,32 @@ function colIndex(ref) {
   return n - 1;
 }
 
-/** Linhas da 1ª planilha: array de arrays. */
-function readXlsx(buf) {
-  const files = unzip(buf, (n) => n === "xl/sharedStrings.xml" || /^xl\/worksheets\/sheet1\.xml$/.test(n));
+/**
+ * Caminho da aba pelo NOME (xl/workbook.xml → r:id → xl/_rels/workbook.xml.rels).
+ * Só abre os dois XML pequenos: a aba em si sai na 2ª passada.
+ */
+function sheetPath(buf, name) {
+  const meta = unzip(buf, (n) => n === "xl/workbook.xml" || n === "xl/_rels/workbook.xml.rels");
+  const wb = meta.get("xl/workbook.xml")?.toString("utf8") || "";
+  const rels = meta.get("xl/_rels/workbook.xml.rels")?.toString("utf8") || "";
+  let rid = null;
+  for (const m of wb.matchAll(/<sheet\b([^>]*)\/?>/g)) {
+    const nm = /\bname="([^"]*)"/.exec(m[1]);
+    if (nm && decode(nm[1]) === name) rid = (/\br:id="([^"]*)"/.exec(m[1]) || [])[1];
+  }
+  if (!rid) throw new Error(`xlsx: aba "${name}" não encontrada`);
+  for (const m of rels.matchAll(/<Relationship\b([^>]*)\/?>/g)) {
+    if ((/\bId="([^"]*)"/.exec(m[1]) || [])[1] !== rid) continue;
+    const target = (/\bTarget="([^"]*)"/.exec(m[1]) || [])[1] || "";
+    return target.startsWith("/") ? target.slice(1) : `xl/${target}`;
+  }
+  throw new Error(`xlsx: relação ${rid} da aba "${name}" não encontrada`);
+}
+
+/** Linhas de uma planilha (a 1ª, ou a aba `opts.sheet` pelo nome): array de arrays. */
+function readXlsx(buf, opts = {}) {
+  const path = opts.sheet ? sheetPath(buf, opts.sheet) : "xl/worksheets/sheet1.xml";
+  const files = unzip(buf, (n) => n === "xl/sharedStrings.xml" || n === path);
   const shared = [];
   const ss = files.get("xl/sharedStrings.xml");
   if (ss) {
@@ -68,8 +91,8 @@ function readXlsx(buf) {
       shared.push(decode(t));
     }
   }
-  const sheet = files.get("xl/worksheets/sheet1.xml");
-  if (!sheet) throw new Error("xlsx: sheet1 ausente");
+  const sheet = files.get(path);
+  if (!sheet) throw new Error(`xlsx: ${path} ausente`);
   const xml = sheet.toString("utf8");
   const rows = [];
   for (const rm of xml.matchAll(/<row\b[^>]*?(?:\/>|>([\s\S]*?)<\/row>)/g)) {
@@ -102,4 +125,4 @@ function readXlsx(buf) {
   return rows;
 }
 
-module.exports = { readXlsx, unzip, colIndex };
+module.exports = { readXlsx, sheetPath, unzip, colIndex };
