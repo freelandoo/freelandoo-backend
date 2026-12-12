@@ -183,8 +183,9 @@ test("simulador: temporada = mês do calendário em Brasília, 48 meses espalhad
   assert.equal(s.endsAt.toISOString(), "2027-01-01T03:00:00.000Z");
   assert.equal(targetMonth(s, new Date("2026-11-30T00:00:00Z")), 0);
   assert.equal(targetMonth(s, s.startsAt), 0);
+  // corte à meia-noite: no meio do dia 16 passaram 15 meias-noites → floor(48·15/31)
   const half = new Date((s.startsAt.getTime() + s.endsAt.getTime()) / 2);
-  assert.equal(targetMonth(s, half), 24);
+  assert.equal(targetMonth(s, half), 23);
   assert.equal(targetMonth(s, s.endsAt), 48);
   assert.equal(targetMonth(seasonOf(new Date("2027-02-10T12:00:00Z")), new Date("2027-03-05T00:00:00Z")), 48);
 });
@@ -201,7 +202,7 @@ test("simulador: alcançar o mês é idempotente e a resposta ao imprevisto vale
   }
   assert.ok(firstEvent, "achou semente com imprevisto");
   const ev = MODEL.EVENTS.find((e) => e.key === firstEvent.key);
-  const session = { snapshot: s, state: E.initState(s, seed), decisions: E.defaultDecisions(s) };
+  const session = { model_version: MODEL.VERSION, snapshot: s, state: E.initState(s, seed), decisions: E.defaultDecisions(s) };
   const atEvent = _internal.advance(session, firstEvent.month);
   assert.equal(atEvent.state.pending.key, ev.key);
   const choice = ev.options[1].key;
@@ -225,4 +226,66 @@ test("simulador: o selo não depende da ordem das chaves (JSONB reordena)", () =
     return v;
   };
   assert.equal(E.scoreState(s, shuffle(r.state)).auditHash, r.result.auditHash);
+});
+
+test("rulesVersion: a sessão joga até o fim com o modelo da temporada dela, não com o atual", () => {
+  const Rules = require("../../src/politics/simulator/rules");
+  const { _internal } = require("../../src/services/PoliticsSimulatorService");
+  const s = snap();
+  const old = { ...MODEL, VERSION: "teste.0", ECONOMY: { ...MODEL.ECONOMY, trend: 0.01 } };
+  const orig = Rules.modelFor;
+  Rules.modelFor = (v) => (v === "teste.0" ? old : orig(v));
+  try {
+    const base = { snapshot: s, state: E.initState(s, 7), decisions: E.defaultDecisions(s) };
+    const a = _internal.advance({ ...base, model_version: "teste.0" }, 12);
+    const b = _internal.advance({ ...base, model_version: MODEL.VERSION }, 12);
+    assert.notEqual(a.state.trendIdx, b.state.trendIdx, "cada sessão usou o seu modelo");
+    assert.equal(b.state.trendIdx, E.simulate(s, { seed: 7, months: 12 }).state.trendIdx);
+  } finally {
+    Rules.modelFor = orig;
+  }
+  assert.throws(() => _internal.advance({ snapshot: s, state: E.initState(s, 7), decisions: E.defaultDecisions(s), model_version: "2099.9" }, 1), /modelo desconhecido/);
+});
+
+test("isolamento: cada jogador só lê e decide a PRÓPRIA sessão", async () => {
+  const pool = require("../../src/databases");
+  const SimStorage = require("../../src/storages/PoliticsSimStorage");
+  const PoliticsStorage = require("../../src/storages/PoliticsStorage");
+  const Svc = require("../../src/services/PoliticsSimulatorService");
+  const s = snap();
+  const now = new Date("2027-01-10T15:00:00Z");
+  const rows = new Map(); // "season|user" → sessão
+  const mk = (id, user, seed) => ({
+    id, season_id: "2027-01", id_user: user, cod_municipio: s.cod, seed, model_version: MODEL.VERSION,
+    snapshot: s, state: E.initState(s, seed), decisions: E.defaultDecisions(s), month: 0,
+  });
+  rows.set("2027-01|A", mk(1, "A", 11));
+  rows.set("2027-01|B", mk(2, "B", 22));
+  const touched = [];
+  const fakeClient = { query: async () => ({ rows: [] }), release() {} };
+  const saved = { origConnect: pool.connect, origCity: PoliticsStorage.cityOfUser, ...SimStorage };
+  PoliticsStorage.cityOfUser = async () => ({ residence: null });
+  pool.connect = async () => fakeClient;
+  SimStorage.ensureSeason = async (_db, season) => ({ id: season.id, starts_at: season.startsAt, ends_at: season.endsAt, model_version: MODEL.VERSION });
+  SimStorage.getSession = async (_db, seasonId, idUser) => { touched.push(idUser); return rows.get(`${seasonId}|${idUser}`) || null; };
+  SimStorage.saveProgress = async (_db, id, p) => { for (const r of rows.values()) if (r.id === id) Object.assign(r, { state: p.state, month: p.month }); };
+  SimStorage.saveDecisions = async (_db, id, d) => { for (const r of rows.values()) if (r.id === id) r.decisions = d; };
+  try {
+    const a = await Svc.me({ id_user: "A" }, { now });
+    assert.equal(a.session.id, 1);
+    const bBefore = JSON.stringify(rows.get("2027-01|B").decisions);
+    const env = Object.keys(a.session.decisions.envelopes || {})[0];
+    const body = JSON.parse(JSON.stringify(a.session.decisions));
+    if (env) body.envelopes[env] = Math.max(0, body.envelopes[env] - 0.5);
+    const r = await Svc.decide({ id_user: "A" }, body, { now });
+    assert.ok(!r.error, r.error);
+    assert.equal(JSON.stringify(rows.get("2027-01|B").decisions), bBefore, "decisão de A não toca B");
+    const c = await Svc.me({ id_user: "C" }, { now }).catch((e) => ({ thrown: e.message }));
+    assert.equal(c.session, null, "quem não se inscreveu não vê sessão de ninguém");
+    assert.ok(touched.every((u) => u === "A" || u === "C"), "só consultou as sessões de quem pediu");
+  } finally {
+    pool.connect = saved.origConnect;
+    PoliticsStorage.cityOfUser = saved.origCity;
+    Object.assign(SimStorage, { ensureSeason: saved.ensureSeason, getSession: saved.getSession, saveProgress: saved.saveProgress, saveDecisions: saved.saveDecisions });
+  }
 });
