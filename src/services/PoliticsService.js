@@ -20,6 +20,8 @@ const transparencia = require("../integrations/politics/transparencia");
 const aps = require("../integrations/politics/aps");
 const segurancaEstadual = require("../integrations/politics/segurancaEstadual");
 const Simulator = require("../politics/simulator/contracts");
+const SimEngine = require("../politics/simulator/engine");
+const SimModel = require("../politics/simulator/model");
 const { createLogger, runWithLogs } = require("../utils/logger");
 
 const log = createLogger("PoliticsService");
@@ -316,6 +318,7 @@ class PoliticsService {
       levels: Simulator.LEVELS,
       promotion: Simulator.PROMOTION,
       score_components: Simulator.SCORE_COMPONENTS,
+      model_version: SimModel.VERSION,
       starting_municipio: residence,
       rules: [
         "Todo jogador começa no município onde mora.",
@@ -326,6 +329,36 @@ class PoliticsService {
         "A classificação do jogo não comprova competência na gestão pública real.",
       ],
     };
+  }
+
+  /**
+   * Prévia do motor: 48 meses de uma cidade real "sem mexer em nada" (o
+   * orçamento do retrato). Só leitura: não grava nada, nem no observatório.
+   */
+  static async simulatorPreview(rawCod) {
+    return runWithLogs(log, "simulatorPreview", () => ({ cod: rawCod }), async () => {
+      const status = await this.getMunicipio(rawCod);
+      if (status.error) return status;
+      const snapshot = SimEngine.snapshotFromStatus(status);
+      if (snapshot.error) return { error: snapshot.error, statusCode: 422 };
+      const seed = SimEngine.seedFor("preview", snapshot.cod);
+      const run = SimEngine.simulate(snapshot, { seed });
+      if (run.error) return { error: run.error, statusCode: 500 };
+      const indicators = Object.entries(snapshot.indicators).map(([key, i]) => ({
+        key, start: i.value, end: run.state.values[key], color: i.color, direction: i.direction,
+      }));
+      return {
+        model_version: SimModel.VERSION,
+        municipio: status.municipio,
+        months: run.state.month,
+        budget: snapshot.base,
+        indicators,
+        events: run.state.events,
+        penalties: run.state.penalties,
+        result: run.result,
+        notice: "Prévia sem decisões do jogador: o orçamento do retrato mantido por 4 anos simulados. Não é previsão da cidade real.",
+      };
+    });
   }
 
   // ─── Admin ─────────────────────────────────────────────────────────────────

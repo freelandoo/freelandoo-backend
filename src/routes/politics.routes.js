@@ -32,6 +32,7 @@ router.get("/municipios/:ibge", rateLimit.politics, send((req) => PoliticsServic
 router.get("/ranking", rateLimit.politics, send((req) => PoliticsService.ranking(req.query)));
 router.get("/sources", send(() => PoliticsService.sources()));
 router.get("/simulator", optionalAuthMiddleware, send((req) => PoliticsService.simulator(req.user)));
+router.get("/simulator/preview/:ibge", rateLimit.politics, send((req) => PoliticsService.simulatorPreview(req.params.ibge)));
 
 router.get("/admin/rules", ...admin, send(() => PoliticsService.listRules()));
 router.put("/admin/rules/:key", ...admin, send((req) => PoliticsService.setRule(req.user, req.params.key, req.body || {})));

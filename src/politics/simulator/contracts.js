@@ -1,10 +1,9 @@
 // src/politics/simulator/contracts.js
 // "Freelandoo — Simulador de Governo": os CONTRATOS da etapa futura.
 //
-// ⚠️ NÃO HÁ MOTOR AQUI, e não há tabela no banco (o pedido proíbe tabela vazia
-// e infraestrutura para cumprir lista). Este arquivo fixa as formas e as
-// regras que o motor vai ter que respeitar, para a comunidade e o front já
-// nascerem falando a mesma língua. Spec §4 Q17.
+// Este arquivo fixa as formas e as regras; o motor puro do nível 1 está em
+// `engine.js` e os números dele em `model.js` (versão do modelo). Ainda não
+// há tabela no banco (temporada e sessão chegam na fatia 2). Spec §4 Q17.
 //
 // Três invariantes que o motor herda:
 //   1. DADO OFICIAL É SÓ LEITURA. O estado inicial é um RETRATO copiado de
