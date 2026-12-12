@@ -1,6 +1,8 @@
 // src/storages/PoliticsSimStorage.js
 // Simulador de Governo (mig 751): temporada e sessão do jogador. Só SQL.
 
+const XP_COLS = `id, id_user, session_id, season_id, kind, code, xp, dedup_key, month, meta, created_at`;
+const PROMO_COLS = `id, season_id, for_season, category, status, id_user, session_id, position, score::float8 AS score, skipped_ineligible, rule, note, created_at`;
 const SESSION_COLS = `id, season_id, id_user, level, cod_municipio, seed, model_version,
   snapshot, state, decisions, month, score::float8 AS score, gross::float8 AS gross, audit_hash,
   last_tick_date::text AS last_tick_date, last_tick, created_at, updated_at`;
@@ -651,6 +653,255 @@ module.exports = {
       [idUser, limit]
     );
     return r.rows;
+  },
+
+  // ─── Carreira (mig 759, A10) ───────────────────────────────────────────────
+  /** Lança XP (idempotente por usuário × chave). Repetido = null. */
+  async insertXp(db, idUser, e) {
+    const r = await db.query(
+      `INSERT INTO public.tb_pol_sim_xp (id_user, session_id, season_id, kind, code, xp, dedup_key, month, meta)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+       ON CONFLICT (id_user, dedup_key) DO NOTHING
+       RETURNING ${XP_COLS}`,
+      [idUser, e.session_id ?? null, e.season_id, e.kind, e.code, e.xp, e.dedup_key, e.month ?? null, e.meta || {}]
+    );
+    return r.rows[0] || null;
+  },
+
+  /** Quantos marcos de cada código o usuário já tem na temporada (para o teto). */
+  async xpSeasonCounts(db, idUser, seasonId) {
+    const r = await db.query(
+      `SELECT code, COUNT(*)::int AS n FROM public.tb_pol_sim_xp WHERE id_user = $1 AND season_id = $2 AND kind = 'marco' GROUP BY code`,
+      [idUser, seasonId]
+    );
+    return Object.fromEntries(r.rows.map((x) => [x.code, x.n]));
+  },
+
+  async xpTotal(db, idUser) {
+    const r = await db.query(`SELECT COALESCE(SUM(xp), 0)::int AS xp FROM public.tb_pol_sim_xp WHERE id_user = $1`, [idUser]);
+    return r.rows[0].xp;
+  },
+
+  async listXp(db, idUser, { limit = 30, kinds = null } = {}) {
+    const r = await db.query(
+      `SELECT ${XP_COLS} FROM public.tb_pol_sim_xp WHERE id_user = $1 AND ($3::text[] IS NULL OR kind = ANY($3::text[]))
+        ORDER BY id DESC LIMIT $2`,
+      [idUser, limit, kinds]
+    );
+    return r.rows;
+  },
+
+  /** Mandatos concluídos (marco mandato_concluido) do usuário. */
+  async countMandatesDone(db, idUser) {
+    const r = await db.query(`SELECT COUNT(*)::int AS n FROM public.tb_pol_sim_xp WHERE id_user = $1 AND code = 'mandato_concluido'`, [idUser]);
+    return r.rows[0].n;
+  },
+
+  /** Dilemas respondidos/aceitos da sessão (para a conquista "mão limpa"). */
+  async dilemmaCounts(db, sessionId) {
+    const r = await db.query(
+      `SELECT COUNT(*) FILTER (WHERE status IN ('recusado','comunicado','aceito'))::int AS answered,
+              COUNT(*) FILTER (WHERE status = 'aceito')::int AS accepted
+         FROM public.tb_pol_sim_dilemma WHERE session_id = $1`,
+      [sessionId]
+    );
+    return r.rows[0];
+  },
+
+  async getCareer(db, idUser) {
+    const r = await db.query(`SELECT id_user, visibility, titles, updated_at FROM public.tb_pol_sim_career WHERE id_user = $1`, [idUser]);
+    return r.rows[0] || null;
+  },
+
+  async setCareerVisibility(db, idUser, visibility) {
+    const r = await db.query(
+      `INSERT INTO public.tb_pol_sim_career (id_user, visibility) VALUES ($1, $2)
+       ON CONFLICT (id_user) DO UPDATE SET visibility = EXCLUDED.visibility, updated_at = NOW()
+       RETURNING id_user, visibility, titles, updated_at`,
+      [idUser, visibility]
+    );
+    return r.rows[0];
+  },
+
+  /** Acrescenta um título histórico (idempotente pela chave `key`). */
+  async addTitle(db, idUser, title) {
+    await db.query(
+      `INSERT INTO public.tb_pol_sim_career (id_user, titles) VALUES ($1, jsonb_build_array($2::jsonb))
+       ON CONFLICT (id_user) DO UPDATE SET
+         titles = CASE WHEN EXISTS (SELECT 1 FROM jsonb_array_elements(tb_pol_sim_career.titles) t WHERE t->>'key' = $2::jsonb->>'key')
+                       THEN tb_pol_sim_career.titles ELSE tb_pol_sim_career.titles || jsonb_build_array($2::jsonb) END,
+         updated_at = NOW()`,
+      [idUser, JSON.stringify(title)]
+    );
+  },
+
+  async userById(db, idUser) {
+    const r = await db.query(
+      `SELECT u.id_user, u.username, ap.display_name, ap.avatar_url
+         FROM public.tb_user u
+         LEFT JOIN LATERAL (
+           SELECT p.display_name, p.avatar_url FROM public.tb_profile p
+            WHERE p.id_user = u.id_user AND p.is_user_account = TRUE AND p.deleted_at IS NULL LIMIT 1
+         ) ap ON TRUE
+        WHERE u.id_user = $1`,
+      [idUser]
+    );
+    return r.rows[0] || null;
+  },
+
+  async userByUsername(db, username) {
+    const r = await db.query(
+      `SELECT u.id_user, u.username, ap.display_name, ap.avatar_url
+         FROM public.tb_user u
+         LEFT JOIN LATERAL (
+           SELECT p.display_name, p.avatar_url FROM public.tb_profile p
+            WHERE p.id_user = u.id_user AND p.is_user_account = TRUE AND p.deleted_at IS NULL LIMIT 1
+         ) ap ON TRUE
+        WHERE LOWER(u.username) = LOWER($1) LIMIT 1`,
+      [username]
+    );
+    return r.rows[0] || null;
+  },
+
+  /** Temporadas que já acabaram e cuja carreira ainda não fechou (mais antigas primeiro). */
+  async seasonsToClose(db, now) {
+    const r = await db.query(
+      `SELECT id, starts_at, ends_at, model_version FROM public.tb_pol_sim_season
+        WHERE ends_at <= $1 AND closed_at IS NULL ORDER BY id`,
+      [now]
+    );
+    return r.rows;
+  },
+
+  async countUnfinished(db, seasonId, months) {
+    const r = await db.query(`SELECT COUNT(*)::int AS n FROM public.tb_pol_sim_session WHERE season_id = $1 AND month < $2`, [seasonId, months]);
+    return r.rows[0].n;
+  },
+
+  /** Trava o fecho de uma temporada (uma instância por vez). false = ocupada ou já fechada. */
+  async lockSeasonClose(db, seasonId) {
+    const r = await db.query(`SELECT id, closed_at FROM public.tb_pol_sim_season WHERE id = $1 FOR UPDATE SKIP LOCKED`, [seasonId]);
+    return !!(r.rows[0] && !r.rows[0].closed_at);
+  },
+
+  async markSeasonClosed(db, seasonId) {
+    await db.query(`UPDATE public.tb_pol_sim_season SET closed_at = NOW() WHERE id = $1 AND closed_at IS NULL`, [seasonId]);
+  },
+
+  /** As sessões da temporada na ordem do ranking (A2), com o que o snapshot precisa. */
+  async rankingRows(db, seasonId) {
+    const r = await db.query(
+      `SELECT s.id AS session_id, s.id_user, s.month, s.score::float8 AS score, s.gross::float8 AS gross, s.audit_hash,
+              s.model_version, s.cod_municipio, m.uf
+         FROM public.tb_pol_sim_session s
+         JOIN public.tb_ibge_municipio m ON m.cod_municipio = s.cod_municipio
+        WHERE s.season_id = $1 AND s.score IS NOT NULL
+        ORDER BY s.score DESC, s.gross DESC NULLS LAST, s.audit_hash ASC, s.id ASC`,
+      [seasonId]
+    );
+    return r.rows;
+  },
+
+  /** Registros de responsabilização de vários usuários (para a elegibilidade). */
+  async accountabilityOfUsers(db, idUsers) {
+    if (!idUsers.length) return [];
+    const r = await db.query(
+      `SELECT id, id_user, season_id, status, sanctions FROM public.tb_pol_sim_accountability
+        WHERE id_user = ANY($1::uuid[]) AND status = 'responsabilizado'`,
+      [idUsers]
+    );
+    return r.rows;
+  },
+
+  async insertSnapshotRow(db, row) {
+    await db.query(
+      `INSERT INTO public.tb_pol_sim_ranking_snapshot
+         (season_id, session_id, id_user, category, position, total, score, gross, audit_hash, cod_municipio, uf, model_version, month, final, eligible, ineligible)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+       ON CONFLICT (season_id, session_id) DO NOTHING`,
+      [row.season_id, row.session_id, row.id_user, row.category || "prefeito", row.position, row.total, row.score, row.gross, row.audit_hash,
+        row.cod_municipio, row.uf, row.model_version, row.month, row.final, row.eligible, row.ineligible || null]
+    );
+  },
+
+  async snapshotRows(db, seasonId, { limit = 200 } = {}) {
+    const r = await db.query(
+      `SELECT season_id, session_id, id_user, category, position, total, score::float8 AS score, gross::float8 AS gross, audit_hash,
+              cod_municipio, uf, model_version, month, final, eligible, ineligible
+         FROM public.tb_pol_sim_ranking_snapshot WHERE season_id = $1 ORDER BY position LIMIT $2`,
+      [seasonId, limit]
+    );
+    return r.rows;
+  },
+
+  async snapshotOfSession(db, sessionId) {
+    const r = await db.query(
+      `SELECT season_id, position, total, score::float8 AS score, eligible, ineligible FROM public.tb_pol_sim_ranking_snapshot WHERE session_id = $1`,
+      [sessionId]
+    );
+    return r.rows[0] || null;
+  },
+
+  /** Grava a promoção (única por temporada × categoria). Repetida = null. */
+  async insertPromotion(db, p) {
+    const r = await db.query(
+      `INSERT INTO public.tb_pol_sim_promotion (season_id, for_season, category, status, id_user, session_id, position, score, skipped_ineligible, rule, note)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+       ON CONFLICT (season_id, category) DO NOTHING RETURNING ${PROMO_COLS}`,
+      [p.season, p.for_season, p.category, p.status, p.id_user, p.session_id, p.position, p.score, p.skipped_ineligible || 0, p.rule || {}, p.note || null]
+    );
+    return r.rows[0] || null;
+  },
+
+  async promotionsFor(db, { forSeason = null, idUser = null, seasonId = null }) {
+    const r = await db.query(
+      `SELECT ${PROMO_COLS} FROM public.tb_pol_sim_promotion
+        WHERE ($1::text IS NULL OR for_season = $1) AND ($2::uuid IS NULL OR id_user = $2) AND ($3::text IS NULL OR season_id = $3)
+        ORDER BY season_id DESC, category`,
+      [forSeason, idUser, seasonId]
+    );
+    return r.rows;
+  },
+
+  /** Mandatos do usuário (todas as temporadas), mais novos primeiro. */
+  async sessionsOfUser(db, idUser, { limit = 24 } = {}) {
+    const r = await db.query(
+      `SELECT s.id, s.season_id, s.cod_municipio, s.model_version, s.month, s.score::float8 AS score, s.gross::float8 AS gross,
+              s.audit_hash, s.snapshot, s.state->'penalties' AS penalties, s.state->'cashCents' AS cash_cents,
+              se.starts_at, se.ends_at
+         FROM public.tb_pol_sim_session s JOIN public.tb_pol_sim_season se ON se.id = s.season_id
+        WHERE s.id_user = $1 ORDER BY s.season_id DESC LIMIT $2`,
+      [idUser, limit]
+    );
+    return r.rows;
+  },
+
+  /** Propostas aprovadas/executadas de várias sessões (as "decisões principais"). */
+  async mainDecisions(db, sessionIds, perSession = 5) {
+    if (!sessionIds.length) return [];
+    const r = await db.query(
+      `SELECT session_id, id, code, kind, sector, status, executed_month FROM (
+         SELECT p.*, ROW_NUMBER() OVER (PARTITION BY p.session_id ORDER BY p.id) AS rn
+           FROM public.tb_pol_sim_proposal p
+          WHERE p.session_id = ANY($1::bigint[]) AND p.status IN ('executing','completed','approved','accepted')
+       ) x WHERE rn <= $2 ORDER BY session_id, id`,
+      [sessionIds, perSession]
+    );
+    return r.rows;
+  },
+
+  async getShareCard(db, token) {
+    const r = await db.query(`SELECT token, id_user, kind, ref, payload, created_at FROM public.tb_pol_sim_share_card WHERE token = $1`, [token]);
+    return r.rows[0] || null;
+  },
+
+  async insertShareCard(db, c) {
+    const r = await db.query(
+      `INSERT INTO public.tb_pol_sim_share_card (token, id_user, kind, ref, payload) VALUES ($1,$2,$3,$4,$5)
+       ON CONFLICT (id_user, kind, ref) DO NOTHING RETURNING token, id_user, kind, ref, payload, created_at`,
+      [c.token, c.id_user, c.kind, c.ref, c.payload]
+    );
+    return r.rows[0] || null;
   },
 
   async saveDecisions(db, id, decisions) {

@@ -23,6 +23,7 @@ const Market = require("../politics/simulator/market");
 const Population = require("../politics/simulator/population");
 const Press = require("../politics/simulator/press");
 const Ethics = require("../politics/simulator/ethics");
+const Career = require("../politics/simulator/career");
 const { seasonOf, targetMonth, localDayIndex, localParts, localMidnight } = require("../politics/simulator/season");
 const { createLogger, runWithLogs } = require("../utils/logger");
 
@@ -107,7 +108,7 @@ function seasonDates(season) {
 /** Soma as contagens desta passada às já gravadas no lote do dia. */
 function mergeCounts(prev = {}, add = {}) {
   const out = { ...prev };
-  for (const k of ["advanced", "closed", "touched", "voted", "locked", "failed", "resolved"]) out[k] = (Number(prev[k]) || 0) + (Number(add[k]) || 0);
+  for (const k of ["advanced", "closed", "touched", "voted", "locked", "failed", "resolved", "seasons_closed"]) out[k] = (Number(prev[k]) || 0) + (Number(add[k]) || 0);
   out.passes = (Number(prev.passes) || 0) + 1;
   return out;
 }
@@ -245,6 +246,15 @@ function view(season, session, now) {
 }
 
 /** O mercado na tabela pública do modelo (A7): setores, tipos, catálogo fictício e regras legais. */
+/** Parâmetros da carreira: a carreira é do USUÁRIO, então vale a do modelo atual. */
+function careerModel() {
+  return Rules.modelFor(Rules.CURRENT).CAREER;
+}
+
+const xpView = (e) => ({ id: e.id, kind: e.kind, code: e.code, xp: e.xp, season_id: e.season_id, month: e.month, label: e.meta?.label || null, meta: e.meta, created_at: e.created_at });
+const promoView = (p) => p && ({ id: p.id, season_id: p.season_id, for_season: p.for_season, category: p.category, status: p.status,
+  position: p.position, score: p.score, skipped_ineligible: p.skipped_ineligible, rule: p.rule, note: p.note, created_at: p.created_at });
+
 function marketModel(model) {
   if (!model.MARKET) return null;
   return {
@@ -269,7 +279,8 @@ class PoliticsSimulatorService {
       actions: ACTIONS || [], sectors: SECTORS || {}, legislative: LEGISLATIVE || null, market: marketModel(Rules.modelFor(Rules.CURRENT)),
       population: Rules.modelFor(Rules.CURRENT).POPULATION || null,
       ethics: Rules.modelFor(Rules.CURRENT).ETHICS ? { ...Rules.modelFor(Rules.CURRENT).ETHICS, templates: Ethics.TEMPLATES, options: Ethics.OPTIONS,
-        cosmetics: Ethics.COSMETICS, rules: ethicsRules(Rules.modelFor(Rules.CURRENT).ETHICS) } : null };
+        cosmetics: Ethics.COSMETICS, rules: ethicsRules(Rules.modelFor(Rules.CURRENT).ETHICS) } : null,
+      career: Rules.modelFor(Rules.CURRENT).CAREER ? { ...Rules.modelFor(Rules.CURRENT).CAREER, rules: Career.rules(Rules.modelFor(Rules.CURRENT).CAREER) } : null };
   }
 
   static async enroll(user, { now = new Date() } = {}) {
@@ -384,6 +395,8 @@ class PoliticsSimulatorService {
       if (!pending && run.status !== "done") {
         await SimStorage.touchTickRun(pool, run.id, owner, { leaseSeconds: TICK_LEASE_S, phase: "ranking", counts: mergeCounts(run.counts, out) });
         rankCache.clear();
+        // A10: temporadas encerradas → ranking congelado, conquistas de colocação e promoção.
+        out.seasons_closed = (await this._closeSeasons(now)).length;
         await SimStorage.touchTickRun(pool, run.id, owner, { leaseSeconds: TICK_LEASE_S, phase: "publicado", status: "done", counts: mergeCounts(run.counts, out) });
         out.published = true;
       }
@@ -474,6 +487,8 @@ class PoliticsSimulatorService {
       };
       summary.news = { date: day.date, headline: p.edition.headline.title };
     }
+    // A10: XP por marco validado (chave única + teto por temporada) e conquistas.
+    if (modelOf(x).CAREER) summary.career = await this._career(client, x, { from, voted, completed, won, resolved: summary.resolved });
     await SimStorage.saveTick(client, x.id, day.date, summary);
     return { ...x, last_tick: summary, last_tick_date: day.date };
   }
@@ -786,6 +801,291 @@ class PoliticsSimulatorService {
     });
   }
 
+  // ─── Carreira (fatia A10) ──────────────────────────────────────────────────
+  /**
+   * O passo da carreira (dentro da transação do tique): marcos do dia com
+   * teto por temporada e chave única por usuário, e as conquistas que eles
+   * destravam. Reprocessar não duplica nada (ON CONFLICT na chave).
+   */
+  static async _career(client, s, { from, voted = [], completed = [], won = [], resolved = [] }) {
+    const model = modelOf(s);
+    const C = model.CAREER;
+    const to = s.state.month;
+    const season = s.season_id;
+    const cand = Career.stepMilestones({ season, from, to, months: model.months, voted, completed, resolved, won }, C);
+    const counts = await SimStorage.xpSeasonCounts(client, s.id_user, season);
+    const items = [];
+    for (const m of Career.capMilestones(cand, counts, C)) {
+      const row = await SimStorage.insertXp(client, s.id_user, { ...m, session_id: s.id, season_id: season });
+      if (row) items.push(row);
+    }
+    const closedNow = from < model.months && to >= model.months;
+    const ach = Career.stepAchievements({
+      season, to, closedNow,
+      approvedLaw: voted.some((v) => v.result === "approved"),
+      wonProject: won.length > 0,
+      mandatesDone: closedNow ? await SimStorage.countMandatesDone(client, s.id_user) : 0,
+      cashCents: s.state.cashCents ?? null,
+      fiscalPenalties: s.state.penalties?.total || 0,
+      score: closedNow ? Engine.scoreState(s.snapshot, s.state, model).score : null,
+      dilemmas: closedNow && model.ETHICS ? await SimStorage.dilemmaCounts(client, s.id) : null,
+    }, C);
+    for (const a of ach) {
+      const row = await SimStorage.insertXp(client, s.id_user, { ...a, session_id: s.id, season_id: season });
+      if (row) items.push(row);
+    }
+    const lv = Career.levelOf(await SimStorage.xpTotal(client, s.id_user), C);
+    return { xp_gained: items.reduce((t, r) => t + r.xp, 0), items: items.map((r) => ({ kind: r.kind, code: r.code, xp: r.xp, label: r.meta?.label || null })), xp: lv.xp, level: lv.level };
+  }
+
+  /**
+   * Fecho da carreira das temporadas encerradas (fase `ranking` do tique),
+   * só quando todas as sessões chegaram ao último mês: congela o ranking
+   * (snapshot reproduzível), dá as conquistas de colocação e grava a
+   * promoção (top 1 nacional ELEGÍVEL; única por temporada × categoria).
+   * Uma transação por temporada; `closed_at` impede refazer.
+   */
+  static async _closeSeasons(now) {
+    const done = [];
+    for (const season of await SimStorage.seasonsToClose(pool, now)) {
+      const model = Rules.modelFor(season.model_version);
+      if (await SimStorage.countUnfinished(pool, season.id, model.months)) continue;
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        if (!(await SimStorage.lockSeasonClose(client, season.id))) { await client.query("ROLLBACK"); continue; }
+        const rows = await SimStorage.rankingRows(client, season.id);
+        const acc = await SimStorage.accountabilityOfUsers(client, [...new Set(rows.map((r) => r.id_user))]);
+        const byUser = {};
+        for (const a of acc) (byUser[a.id_user] = byUser[a.id_user] || []).push(a);
+        const snap = rows.map((r, i) => {
+          const final = r.month >= model.months;
+          const el = Career.eligibility(byUser[r.id_user], season.id);
+          return { ...r, season_id: season.id, position: i + 1, total: rows.length, final, eligible: final && el.eligible,
+            ineligible: !el.eligible ? el : final ? null : { eligible: false, reason: "mandato_incompleto" } };
+        });
+        for (const r of snap) await SimStorage.insertSnapshotRow(client, r);
+        const promos = [];
+        if (model.CAREER) {
+          for (const r of snap) {
+            if (!r.final) continue;
+            for (const a of Career.placementAchievements({ season: season.id, position: r.position, total: r.total, months: model.months }, model.CAREER)) {
+              await SimStorage.insertXp(client, r.id_user, { ...a, session_id: r.session_id, season_id: season.id });
+            }
+          }
+          const gov = Career.promote(snap, { category: "governador", season: season.id });
+          const g = await SimStorage.insertPromotion(client, { ...gov, note: gov.status === "promovido" ? null : "Nenhum prefeito elegível: o cargo segue NPC." });
+          if (g && gov.status === "promovido") {
+            await SimStorage.addTitle(client, gov.id_user, { key: `governador:${gov.for_season}`, role: "governador", season: gov.for_season, from_season: season.id, label: `Promovido(a) a governador(a) para a temporada ${gov.for_season}` });
+          }
+          promos.push(gov);
+          // Governadores jogáveis chegam na A11: até lá, nenhum elegível e o presidente segue NPC.
+          const pres = Career.promote([], { category: "presidente", season: season.id });
+          await SimStorage.insertPromotion(client, { ...pres, note: "Ainda não há governadores jogando (cargo na A11): a Presidência segue NPC." });
+          promos.push(pres);
+        }
+        await SimStorage.markSeasonClosed(client, season.id);
+        await client.query("COMMIT");
+        log.info("season.close", { season: season.id, sessions: rows.length, promotions: promos.map((p) => `${p.category}:${p.status}`) });
+        done.push(season.id);
+      } catch (err) {
+        await client.query("ROLLBACK").catch(() => {});
+        log.warn("season.close.fail", { season: season.id, error: err.message });
+        throw err;
+      } finally {
+        client.release();
+      }
+    }
+    return done;
+  }
+
+  /** Quem ocupa governador e presidente numa temporada (jogador promovido ou NPC). */
+  static async _offices(db, seasonId) {
+    const promos = await SimStorage.promotionsFor(db, { forSeason: seasonId });
+    const holder = async (role) => {
+      const p = promos.find((x) => x.category === role && x.status === "promovido");
+      if (!p) return { ...Career.npcHolder(role, seasonId), from_season: Career.seasonAdd(seasonId, -1) };
+      const car = await SimStorage.getCareer(db, p.id_user);
+      const u = car && car.visibility === "privado" ? null : await SimStorage.userById(db, p.id_user);
+      return {
+        npc: false, role, label: Career.ROLES[role], season: seasonId, from_season: p.season_id, position: p.position, score: p.score, selo: Career.SELO,
+        player: u ? { username: u.username, display_name: u.display_name || u.username, avatar_url: u.avatar_url || null } : { private: true },
+      };
+    };
+    return { season: seasonId, selo: Career.SELO, disclaimer: Career.DISCLAIMER, governador: await holder("governador"), presidente: await holder("presidente") };
+  }
+
+  /** GET /offices?season= (público): cargos da temporada e a promoção que os definiu. */
+  static async offices(query = {}, { now = new Date() } = {}) {
+    const seasonId = query.season || seasonOf(now).id;
+    if (!SEASON_RE.test(seasonId)) return { error: "season inválida (AAAA-MM).", statusCode: 400 };
+    const out = await this._offices(pool, seasonId);
+    const prev = Career.seasonAdd(seasonId, -1);
+    out.promotions = (await SimStorage.promotionsFor(pool, { seasonId: prev })).map(promoView);
+    out.rules = Career.rules(careerModel()).promotion;
+    return out;
+  }
+
+  /** Histórico de mandatos do usuário: dados iniciais e finais, fontes, período, cargo, decisões principais. */
+  static async _mandates(db, idUser) {
+    const sess = await SimStorage.sessionsOfUser(db, idUser);
+    const decisions = await SimStorage.mainDecisions(db, sess.map((x) => x.id));
+    const out = [];
+    for (const x of sess) {
+      const model = Rules.modelFor(x.model_version);
+      const snap = await SimStorage.snapshotOfSession(db, x.id);
+      const sources = [...new Set(Object.values(x.snapshot.meta || {}).map((m) => m.source).filter(Boolean))].sort();
+      out.push({
+        session_id: x.id, season_id: x.season_id, role: "prefeito", role_label: Career.ROLES.prefeito,
+        period: { starts_at: x.starts_at, ends_at: x.ends_at, months: model.months },
+        municipio: { cod: x.cod_municipio, nome: x.snapshot.nome, uf: x.snapshot.uf },
+        model_version: x.model_version, final: x.month >= model.months, month: x.month,
+        initial: { populacao: x.snapshot.pop ?? null, receita_anual: x.snapshot.receita ?? null, origin: "oficial" },
+        result: {
+          score: x.score, gross: x.gross, audit_hash: x.audit_hash, cash_cents: x.cash_cents == null ? null : Number(x.cash_cents),
+          penalties: x.penalties?.total ?? null, origin: "simulado",
+          position: snap ? snap.position : null, total: snap ? snap.total : null, eligible: snap ? snap.eligible : null,
+        },
+        sources,
+        decisions: decisions.filter((d) => String(d.session_id) === String(x.id)).map((d) => ({ id: String(d.id), code: d.code, kind: d.kind, sector: d.sector, status: d.status })),
+        selo: Career.SELO,
+      });
+    }
+    return out;
+  }
+
+  static async _careerProfile(db, idUser, now) {
+    const C = careerModel();
+    const lv = Career.levelOf(await SimStorage.xpTotal(db, idUser), C);
+    const car = (await SimStorage.getCareer(db, idUser)) || { visibility: "publico", titles: [] };
+    const cur = seasonOf(now).id;
+    const promos = (await SimStorage.promotionsFor(db, { idUser })).filter((p) => p.status === "promovido");
+    const next = promos.find((p) => p.for_season > cur) || null;
+    const current = promos.find((p) => p.for_season === cur) || null;
+    return {
+      ...lv, visibility: car.visibility, titles: car.titles || [],
+      role: "prefeito", role_label: Career.ROLES.prefeito,
+      // Cargo conquistado (o jogo de governador chega na A11: até lá o mandato jogável segue municipal).
+      granted_role: current ? { role: current.category, season: current.for_season, from_season: current.season_id } : null,
+      next_role: next ? { role: next.category, season: next.for_season, from_season: next.season_id } : null,
+      mandates_done: await SimStorage.countMandatesDone(db, idUser),
+      promotions: promos.map(promoView),
+    };
+  }
+
+  /** GET /me/career — perfil de carreira, conquistas, XP recente, histórico de mandatos e regras. */
+  static async career(user, { now = new Date() } = {}) {
+    return runWithLogs(log, "career", () => ({ id_user: user?.id_user }), async () => {
+      const C = careerModel();
+      const season = await SimStorage.ensureSeason(pool, seasonOf(now), Rules.CURRENT);
+      const s = await SimStorage.getSession(pool, season.id, user.id_user);
+      const profile = await this._careerProfile(pool, user.id_user, now);
+      const earned = await SimStorage.listXp(pool, user.id_user, { limit: 500, kinds: ["conquista", "trofeu"] });
+      const counts = await SimStorage.xpSeasonCounts(pool, user.id_user, season.id);
+      const acc = await SimStorage.accountabilityOfUsers(pool, [user.id_user]);
+      return {
+        selo: Career.SELO, disclaimer: Career.DISCLAIMER,
+        career_available: !!(s ? modelOf(s).CAREER : C),
+        profile,
+        eligibility: { season: season.id, ...Career.eligibility(acc, season.id) },
+        season: {
+          id: season.id,
+          milestones: Object.entries(C.milestones).map(([code, m]) => ({ code, label: Career.MILESTONE_LABELS[code], xp: m.xp, cap: m.cap, used: counts[code] || 0 })),
+        },
+        achievements: Career.ACHIEVEMENTS.map((a) => {
+          const got = earned.filter((e) => e.code === a.code);
+          return { code: a.code, kind: a.kind, scope: a.scope, xp: a.xp, label: a.label, description: a.description,
+            earned: got.length > 0, times: got.length, last: got[0] ? { season_id: got[0].season_id, at: got[0].created_at } : null };
+        }),
+        recent: (await SimStorage.listXp(pool, user.id_user, { limit: 30 })).map(xpView),
+        mandates: await this._mandates(pool, user.id_user),
+        offices: await this._offices(pool, season.id),
+        rules: Career.rules(C),
+      };
+    });
+  }
+
+  /** PUT /me/career {visibility:"publico"|"privado"} — privacidade do perfil público do simulador. */
+  static async setCareer(user, body = {}) {
+    const extra = Object.keys(body).filter((k) => k !== "visibility");
+    if (extra.length) return { error: `Campo desconhecido: ${extra[0]}.`, statusCode: 400, code: "campo_desconhecido" };
+    if (!["publico", "privado"].includes(body.visibility)) return { error: "visibility deve ser publico ou privado.", statusCode: 400 };
+    const row = await SimStorage.setCareerVisibility(pool, user.id_user, body.visibility);
+    return { visibility: row.visibility };
+  }
+
+  /** Perfil público da carreira (GET /career/:username). Privado = 404 para os outros. */
+  static async publicCareer(username, viewer = null, { now = new Date() } = {}) {
+    const u = await SimStorage.userByUsername(pool, String(username || ""));
+    if (!u) return { error: "Perfil não encontrado.", statusCode: 404 };
+    const p = await this._careerProfile(pool, u.id_user, now);
+    const own = viewer && viewer.id_user === u.id_user;
+    if (p.visibility === "privado" && !own) return { error: "Este perfil de carreira é privado.", statusCode: 404, code: "perfil_privado" };
+    const earned = await SimStorage.listXp(pool, u.id_user, { limit: 500, kinds: ["conquista", "trofeu"] });
+    const mandates = (await this._mandates(pool, u.id_user)).filter((m) => m.final).map((m) => ({
+      season_id: m.season_id, role: m.role, municipio: m.municipio, model_version: m.model_version,
+      score: m.result.score, position: m.result.position, total: m.result.total, selo: m.selo,
+    }));
+    return {
+      selo: Career.SELO, disclaimer: Career.DISCLAIMER,
+      player: { username: u.username, display_name: u.display_name || u.username, avatar_url: u.avatar_url || null },
+      xp: p.xp, level: p.level, role: p.role, role_label: p.role_label, titles: p.titles, visibility: p.visibility,
+      achievements: earned.map((e) => ({ code: e.code, kind: e.kind, label: e.meta?.label || null, season_id: e.season_id, at: e.created_at })),
+      mandates,
+    };
+  }
+
+  /**
+   * POST /me/career/share {kind:"temporada"|"conquista"|"carreira", season?, code?}
+   * — o card só nasce por ação do jogador (nada vai para a rede social
+   * sozinho) e é rotulado "simulação". Idempotente por usuário × tipo × ref.
+   */
+  static async share(user, body = {}, { now = new Date() } = {}) {
+    const allowed = new Set(["kind", "season", "code"]);
+    const extra = Object.keys(body).filter((k) => !allowed.has(k));
+    if (extra.length) return { error: `Campo desconhecido: ${extra[0]}.`, statusCode: 400, code: "campo_desconhecido" };
+    const kind = body.kind;
+    if (!["temporada", "conquista", "carreira"].includes(kind)) return { error: "kind deve ser temporada, conquista ou carreira.", statusCode: 400 };
+    const profile = await this._careerProfile(pool, user.id_user, now);
+    let ref;
+    let payload;
+    if (kind === "temporada") {
+      if (!SEASON_RE.test(String(body.season || ""))) return { error: "season inválida (AAAA-MM).", statusCode: 400 };
+      const m = (await this._mandates(pool, user.id_user)).find((x) => x.season_id === body.season);
+      if (!m) return { error: "Você não jogou esta temporada.", statusCode: 404 };
+      if (!m.final) return { error: "O card da temporada sai quando o mandato termina.", statusCode: 409, code: "mandato_em_andamento" };
+      ref = body.season;
+      payload = Career.shareCard({ kind, profile, season: ref, mandate: { municipio: m.municipio, score: m.result.score, position: m.result.position, total: m.result.total } });
+    } else if (kind === "conquista") {
+      const a = Career.ACH_BY_CODE[body.code];
+      if (!a) return { error: "Conquista desconhecida.", statusCode: 400 };
+      const got = await SimStorage.listXp(pool, user.id_user, { limit: 500, kinds: ["conquista", "trofeu"] });
+      const e = got.find((x) => x.code === a.code);
+      if (!e) return { error: "Você ainda não tem esta conquista.", statusCode: 409, code: "conquista_nao_obtida" };
+      ref = `${a.code}:${e.season_id}`;
+      payload = Career.shareCard({ kind, profile, season: e.season_id, achievement: a });
+    } else {
+      ref = `nivel:${profile.level}`;
+      payload = Career.shareCard({ kind, profile });
+    }
+    const token = Career.tokenFor(user.id_user, kind, ref);
+    const row = await SimStorage.insertShareCard(pool, { token, id_user: user.id_user, kind, ref, payload });
+    const card = row || (await SimStorage.getShareCard(pool, token));
+    return { card: { token: card.token, href: `/politics/simulator/career/cards/${card.token}`, ...card.payload, created_at: card.created_at }, ...(row ? {} : { idempotent: true }) };
+  }
+
+  /** GET /career/cards/:token (público). Some se o dono deixou a carreira privada. */
+  static async card(token) {
+    if (!/^[0-9a-f]{24}$/.test(String(token || ""))) return { error: "Card não encontrado.", statusCode: 404 };
+    const c = await SimStorage.getShareCard(pool, token);
+    if (!c) return { error: "Card não encontrado.", statusCode: 404 };
+    const car = await SimStorage.getCareer(pool, c.id_user);
+    if (car && car.visibility === "privado") return { error: "Card não encontrado.", statusCode: 404 };
+    const u = await SimStorage.userById(pool, c.id_user);
+    return { card: { token: c.token, ...c.payload, created_at: c.created_at,
+      player: u ? { username: u.username, display_name: u.display_name || u.username, avatar_url: u.avatar_url || null } : null } };
+  }
+
   /** A sessão espera o tique de hoje? (mês atrás do alvo ou proposta protocolada antes de hoje sem voto) */
   static async _pending(db, season, s, now) {
     const model = modelOf(s);
@@ -933,6 +1233,7 @@ class PoliticsSimulatorService {
       // A9: residência (nível pelos bens cosméticos) e dilemas abertos.
       const wealth = model.ETHICS ? await this._walletOf(pool, s.id_user) : null;
       const openDilemmas = model.ETHICS ? (await SimStorage.listDilemmas(pool, s.id, { statuses: ["aberto"] })).length : 0;
+      const car = Career.levelOf(await SimStorage.xpTotal(pool, s.id_user), careerModel());
       const buildings = Sectors.cityBuildings(s.snapshot, s.state, s.decisions, model).map((b) => {
         if (b.id === "residencia" && wealth) return { ...b, level: wealth.residence.level };
         if (b.id === "fiscalizacao" && wealth && wealth.accountability.em_apuracao) return { ...b, status: "atencao" };
@@ -951,8 +1252,8 @@ class PoliticsSimulatorService {
           popularity: s.state.pop?.now?.popularity ?? null, // A8 (null no 2027.1)
           trust: s.state.pop?.now?.trust ?? null,
           rank: pos ? pos.nacional : null,
-          xp: 0,
-          level: 1,
+          xp: car.xp, // A10: XP da carreira (do usuário, passa da temporada)
+          level: car.level,
           wealth_cents: wealth ? wealth.balances.legitimo_cents : null, // A9: patrimônio virtual legítimo
           open_dilemmas: openDilemmas, // A9
           pending_results: !!s.pending_results,

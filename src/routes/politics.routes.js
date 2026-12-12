@@ -57,6 +57,12 @@ router.get("/simulator/me/dilemmas/:id", authMiddleware, send((req) => PoliticsS
 router.post("/simulator/me/dilemmas/:id", authMiddleware, rateLimit.politics,
   send((req) => PoliticsSimulatorService.answerDilemma(req.user, String(req.params.id), req.body || {})));
 router.get("/simulator/me/accountability", authMiddleware, send((req) => PoliticsSimulatorService.accountability(req.user)));
+router.get("/simulator/me/career", authMiddleware, send((req) => PoliticsSimulatorService.career(req.user)));
+router.put("/simulator/me/career", authMiddleware, rateLimit.politics, send((req) => PoliticsSimulatorService.setCareer(req.user, req.body || {})));
+router.post("/simulator/me/career/share", authMiddleware, rateLimit.politics, send((req) => PoliticsSimulatorService.share(req.user, req.body || {})));
+router.get("/simulator/career/cards/:token", rateLimit.politics, send((req) => PoliticsSimulatorService.card(String(req.params.token))));
+router.get("/simulator/career/u/:username", optionalAuthMiddleware, rateLimit.politics, send((req) => PoliticsSimulatorService.publicCareer(String(req.params.username), req.user || null)));
+router.get("/simulator/offices", rateLimit.politics, send((req) => PoliticsSimulatorService.offices(req.query || {})));
 router.get("/simulator/me/market", authMiddleware, send((req) => PoliticsSimulatorService.market(req.user)));
 router.post("/simulator/me/market/bids", authMiddleware, rateLimit.politics, send((req) => PoliticsSimulatorService.bid(req.user, req.body || {})));
 router.post("/simulator/me/market/bids/:id/withdraw", authMiddleware, rateLimit.politics,
