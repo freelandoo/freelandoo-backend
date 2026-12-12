@@ -5,7 +5,8 @@
 // banco: inscrever, alcançar o mês da temporada e guardar decisões.
 // O relógio é PREGUIÇOSO e idempotente: ler ou decidir leva a sessão até o
 // mês-alvo da temporada (linha travada com FOR UPDATE; mês já jogado não roda
-// de novo). A fatia 3 acrescenta o tique diário para quem não abre o jogo.
+// de novo). O tique (`tick`, a cada 10 min) faz o mesmo para quem não abre o
+// jogo e fecha as temporadas encerradas.
 
 const pool = require("../databases");
 const PoliticsStorage = require("../storages/PoliticsStorage");
@@ -135,6 +136,77 @@ class PoliticsSimulatorService {
   }
 
   /**
+   * O RELÓGIO (a cada 10 min, advisory lock próprio): empurra as sessões da
+   * temporada atual até o mês-alvo e FECHA as das temporadas encerradas
+   * (48 meses + nota final). Uma transação por sessão; linha ocupada fica
+   * para o próximo tique. Teto de tempo para não segurar o processo.
+   */
+  static async tick({ now = new Date(), limit = 500, budgetMs = 60_000 } = {}) {
+    const client = await pool.connect();
+    let locked = false;
+    const out = { advanced: 0, closed: 0, skipped: 0 };
+    try {
+      const r = await client.query(`SELECT pg_try_advisory_lock(hashtext('politics_simulator_clock')) AS ok`);
+      locked = !!r.rows[0]?.ok;
+      if (!locked) return out;
+      const season = await SimStorage.ensureSeason(client, seasonOf(now), MODEL.VERSION);
+      const target = targetMonth({ startsAt: new Date(season.starts_at), endsAt: new Date(season.ends_at) }, now, MODEL.months);
+      const ids = await SimStorage.dueSessionIds(client, { seasonId: season.id, target, months: MODEL.months, limit });
+      const t0 = Date.now();
+      for (const id of ids) {
+        if (Date.now() - t0 > budgetMs) break;
+        const res = await this._advanceById(id, season.id, target);
+        out[res] += 1;
+      }
+      if (ids.length) log.info("clock.tick", { season: season.id, target, ...out });
+      return out;
+    } catch (e) {
+      log.error("clock.fail", { error: e.message });
+      return out;
+    } finally {
+      if (locked) await client.query(`SELECT pg_advisory_unlock(hashtext('politics_simulator_clock'))`).catch(() => {});
+      client.release();
+    }
+  }
+
+  static async _advanceById(id, currentSeasonId, target) {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const s = await SimStorage.lockSessionById(client, id);
+      if (!s) { await client.query("ROLLBACK"); return "skipped"; }
+      const closing = s.season_id !== currentSeasonId;
+      const goal = closing ? MODEL.months : target;
+      if (s.state.month >= goal) { await client.query("ROLLBACK"); return "skipped"; }
+      await this._save(client, advance(s, goal));
+      await client.query("COMMIT");
+      return closing ? "closed" : "advanced";
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      log.warn("clock.session.fail", { id, error: err.message });
+      return "skipped";
+    } finally {
+      client.release();
+    }
+  }
+
+  static async _save(client, s) {
+    const r = Engine.scoreState(s.snapshot, s.state, MODEL);
+    await SimStorage.saveProgress(client, s.id, {
+      state: s.state, decisions: s.decisions, month: s.state.month, score: r.score, auditHash: r.auditHash,
+    });
+  }
+
+  static startClock() {
+    if (this._timer || process.env.POLITICS_SWEEPER === "off" || process.env.POLITICS_SIM_CLOCK === "off") return;
+    const first = setTimeout(() => void this.tick(), 90_000);
+    if (first.unref) first.unref();
+    this._timer = setInterval(() => void this.tick(), 10 * 60_000);
+    if (this._timer.unref) this._timer.unref();
+    log.info("clock.started", {});
+  }
+
+  /**
    * Trava a sessão, alcança o mês-alvo, grava o progresso e roda `fn`
    * na mesma transação. Sem sessão = null.
    */
@@ -147,10 +219,7 @@ class PoliticsSimulatorService {
       const target = targetMonth({ startsAt: new Date(season.starts_at), endsAt: new Date(season.ends_at) }, now, MODEL.months);
       if (s.state.month < target) {
         s = advance(s, target);
-        const r = Engine.scoreState(s.snapshot, s.state, MODEL);
-        await SimStorage.saveProgress(client, s.id, {
-          state: s.state, decisions: s.decisions, month: s.state.month, score: r.score, auditHash: r.auditHash,
-        });
+        await this._save(client, s);
       }
       s = await fn(s, client);
       await client.query("COMMIT");

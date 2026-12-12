@@ -93,6 +93,9 @@ const server = app.listen(PORT, () => {
   // esta linha a página do município ainda busca sob demanda, mas o ranking
   // fica parado. POLITICS_SWEEPER=off desliga.
   require("./src/services/PoliticsService").startSweeper();
+  // Relógio do Simulador de Governo (mig 751): avança as sessões e fecha a
+  // temporada que acabou. POLITICS_SIM_CLOCK=off desliga.
+  require("./src/services/PoliticsSimulatorService").startClock();
 
   // Fitness & Academias: sync pull das Gym Provider APIs (catraca+pagamentos,
   // ~10min, cursores em tb_academy). Idempotente por external_id; erro marca

@@ -49,6 +49,30 @@ module.exports = {
     );
   },
 
+  /**
+   * Sessões que o relógio precisa empurrar: da temporada atual atrás do
+   * mês-alvo, ou de temporada já encerrada que não chegou aos 48 meses.
+   */
+  async dueSessionIds(db, { seasonId, target, months, limit }) {
+    const r = await db.query(
+      `SELECT id FROM public.tb_pol_sim_session
+        WHERE (season_id = $1 AND month < $2) OR (season_id < $1 AND month < $3)
+        ORDER BY season_id, month, id
+        LIMIT $4`,
+      [seasonId, target, months, limit]
+    );
+    return r.rows.map((x) => x.id);
+  },
+
+  /** Trava UMA sessão; ocupada por outra requisição = null (fica para o próximo tique). */
+  async lockSessionById(db, id) {
+    const r = await db.query(
+      `SELECT ${SESSION_COLS} FROM public.tb_pol_sim_session WHERE id = $1 FOR UPDATE SKIP LOCKED`,
+      [id]
+    );
+    return r.rows[0] || null;
+  },
+
   async saveDecisions(db, id, decisions) {
     await db.query(
       `UPDATE public.tb_pol_sim_session SET decisions = $2, updated_at = NOW() WHERE id = $1`,

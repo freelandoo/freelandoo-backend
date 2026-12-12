@@ -281,6 +281,37 @@ async function main() {
       assert.strictEqual(end.session.month, 47);
       assert.strictEqual(Sim.model().programs.length, 8);
     });
+    await check("simulador: o relógio empurra quem não abre e fecha a temporada encerrada", async () => {
+      const Sim = require("../src/services/PoliticsSimulatorService");
+      const { seasonOf } = require("../src/politics/simulator/season");
+      const day1 = seasonOf(new Date()).startsAt;
+      const at = (days) => new Date(day1.getTime() + days * 86400000);
+      const caio = await mkUser("caio");
+      await setProfileCity(caio, "SP", "São Paulo");
+      const e = await Sim.enroll(caio, { now: at(1) });
+      assert.ok(!e.error, e.error);
+      const m0 = e.session.month;
+      // a sessão da Ana vira de uma temporada passada, parada no mês 47
+      await db.query(`INSERT INTO tb_pol_sim_season (id, starts_at, ends_at, model_version)
+                      VALUES ('2000-01', '2000-01-01T03:00Z', '2000-02-01T03:00Z', '2027.1') ON CONFLICT DO NOTHING`);
+      await db.query(`UPDATE tb_pol_sim_session SET season_id='2000-01' WHERE id_user=$1`, [ana.id_user]);
+      const t = await Sim.tick({ now: at(10) });
+      assert.ok(t.advanced >= 1 && t.closed >= 1, JSON.stringify(t));
+      const rows = await db.query(
+        `SELECT id_user, season_id, month, score, audit_hash, (state->>'month')::int AS sm FROM tb_pol_sim_session WHERE id_user = ANY($1::uuid[])`,
+        [[ana.id_user, caio.id_user]]
+      );
+      const byUser = Object.fromEntries(rows.rows.map((r) => [r.id_user, r]));
+      assert.strictEqual(byUser[ana.id_user].month, 48, "temporada encerrada fecha nos 48 meses");
+      assert.strictEqual(byUser[ana.id_user].sm, 48);
+      assert.ok(byUser[ana.id_user].audit_hash);
+      assert.ok(byUser[caio.id_user].month > m0 && byUser[caio.id_user].month >= 14, `caio no mês ${byUser[caio.id_user].month}`);
+      // o mesmo tique de novo não anda nada
+      const again = await Sim.tick({ now: at(10) });
+      assert.strictEqual(again.advanced + again.closed, 0, JSON.stringify(again));
+      await db.query(`DELETE FROM tb_pol_sim_session WHERE season_id='2000-01'`);
+      await db.query(`DELETE FROM tb_pol_sim_season WHERE id='2000-01'`);
+    });
   } finally {
     if (users.length) {
       await db.query(`DELETE FROM tb_community_feed_item WHERE id_author_user = ANY($1::uuid[])`, [users]);
