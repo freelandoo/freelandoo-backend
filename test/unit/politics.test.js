@@ -431,3 +431,35 @@ test("SINISA: IES2003 do ano de referência; 'Não calculado' é sem dado", () =
     [1100015, "san.tratamento", 2024, 100],
   ]);
 });
+
+test("Censo Escolar: creche de todas as redes, rede municipal só TP_DEPENDENCIA 3; cobertura no crossDerive", () => {
+  const C = require("../../src/integrations/politics/inepCenso");
+  const { crossDerive } = require("../../src/utils/politicsStatus");
+  const agg = C.aggregateSchools([
+    "NU_ANO_CENSO;CO_MUNICIPIO;TP_DEPENDENCIA;QT_MAT_INF_CRE;QT_MAT_BAS",
+    "2024;3550308;3;100;400",
+    "2024;3550308;4;50;300",
+    "2024;3550308;2;;200",
+    "2024;1100015;4;;",
+  ]);
+  assert.equal(agg.year, 2024);
+  assert.deepEqual(C.toObservations(agg).map((o) => [o.cod, o.key, o.value]), [
+    [3550308, "edu.creche_matriculas", 150],
+    [3550308, "edu.matriculas_municipais", 400],
+  ]);
+  const pop = C.parsePop03([
+    { D1C: "Município (Código)", V: "Valor" },
+    { D1C: "3550308", V: "200" },
+    { D1C: "3550308", V: "100" },
+    { D1C: "1100015", V: "-" },
+  ]);
+  assert.deepEqual(pop.map((o) => [o.cod, o.key, o.year, o.value]), [[3550308, "edu.pop_0a3", 2022, 300]]);
+  const d = crossDerive([
+    { key: "edu.creche_matriculas", year: 2024, value: 150 },
+    { key: "edu.pop_0a3", year: 2022, value: 300 },
+    { key: "edu.gasto", year: 2024, value: 4000 },
+    { key: "edu.matriculas_municipais", year: 2024, value: 400 },
+  ]);
+  assert.equal(d.find((o) => o.key === "edu.creches").value, 50);
+  assert.equal(d.find((o) => o.key === "edu.gasto_aluno").value, 10);
+});

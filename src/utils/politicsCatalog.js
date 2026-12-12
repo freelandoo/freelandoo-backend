@@ -77,8 +77,8 @@ const SOURCES = Object.freeze({
     name: "INEP — Censo Escolar (matrículas)",
     url: "https://www.gov.br/inep/pt-br/areas-de-atuacao/pesquisas-estatisticas-e-indicadores/censo-escolar",
     frequency: "anual",
-    status: "pending",
-    note: "Matrículas em creche e da rede municipal (Sinopse Estatística). Creches e investimento por aluno dependem desta importação.",
+    status: "active",
+    note: "Microdados anuais por escola (sem API), importados por script: matrículas em creche (todas as redes) e da rede municipal, por município da escola.",
   },
   datasus: {
     name: "DATASUS / Ministério da Saúde",
@@ -231,13 +231,24 @@ const INDICATORS = Object.freeze([
   }),
   I("edu.creches", "educacao", "Cobertura de creches (0–3 anos)", "pct", "inep_censo", {
     direction: "higher", rule: { green: 50, yellow: 35 },
-    method: "Meta 1 do PNE: 50% das crianças de 0 a 3 anos.",
+    derived: true,
+    method: "Matrículas em creche de todas as redes (Censo Escolar, município da escola) ÷ crianças de 0 a 3 anos do Censo 2022 × 100. Meta 1 do PNE: 50%. Pode passar de 100% em cidade que recebe crianças das vizinhas.",
+  }),
+  I("edu.creche_matriculas", "educacao", "Matrículas em creche", "count", "inep_censo", {
+    method: "Censo Escolar, QT_MAT_INF_CRE somado por município da escola, redes pública e privada.",
+  }),
+  I("edu.pop_0a3", "educacao", "Crianças de 0 a 3 anos", "people", "ibge_sidra", {
+    method: "Censo 2022, SIDRA tabela 9514 (menos de 1 ano, 1, 2 e 3 anos).",
+  }),
+  I("edu.matriculas_municipais", "educacao", "Matrículas da rede municipal", "count", "inep_censo", {
+    method: "Censo Escolar, QT_MAT_BAS das escolas municipais (todas as etapas da educação básica).",
   }),
   I("edu.gasto", "educacao", "Gasto total em educação", "brl", "siconfi", {
     method: "DCA Anexo I-E, função 12, despesas liquidadas (exceto intraorçamentárias).",
   }),
   I("edu.gasto_aluno", "educacao", "Investimento por aluno", "brl", "inep_censo", {
-    method: "Gasto em educação ÷ matrículas da rede municipal (Censo Escolar).",
+    derived: true,
+    method: "Gasto em educação (SICONFI, função 12) ÷ matrículas da rede municipal (Censo Escolar do mesmo ano ou do anterior mais próximo).",
   }),
 
   // ─── Saúde ────────────────────────────────────────────────────────────────

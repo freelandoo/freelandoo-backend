@@ -114,6 +114,8 @@ function crossDerive(obs) {
   per("eco.pib", "eco.pessoal_ocupado", "eco.pib_trabalhador");
   per("eco.empregos", "pop", "eco.emprego_formal", 100);
   per("sau.leitos_n", "pop", "sau.disponibilidade", 1000);
+  per("edu.creche_matriculas", "edu.pop_0a3", "edu.creches", 100);
+  per("edu.gasto", "edu.matriculas_municipais", "edu.gasto_aluno");
   out.push(...vitalRates(obs));
   return out;
 }
