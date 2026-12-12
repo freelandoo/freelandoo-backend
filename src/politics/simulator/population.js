@@ -188,7 +188,7 @@ function deriveEvents({ alerts = [], openComplaints = [], voted = [], completed 
       priority: ok ? 2 : 3, building: "legislativo", sector: "legislativo", status: "informativo",
       title: ok ? `Câmara aprova ${v.code}` : v.result === "amended" ? `Câmara pede emenda em ${v.code}` : `Câmara rejeita ${v.code}`,
       cause: ok ? "Aprovada na votação da meia-noite." : v.result === "amended" ? "A Câmara devolveu com emenda." : "Rejeitada na votação da meia-noite.",
-      facts: { proposal: { id: String(v.id), code: v.code, result: v.result }, month }, resolve_when: null,
+      facts: { proposal: { id: String(v.id), code: v.code, result: v.result, ...(v.reason !== undefined ? { reason: v.reason } : {}) }, month }, resolve_when: null,
       impulse: ok ? { popularity: 0.5, trust: 0.5 } : v.result === "amended" ? { popularity: 0, trust: 0 } : { popularity: -0.5, trust: -1 },
       record: ok ? { approved: 1 } : v.result === "rejected" ? { rejected: 1 } : null,
       source: { kind: "proposta", ref: String(v.id), href: "/politics/simulator/me/proposals" },

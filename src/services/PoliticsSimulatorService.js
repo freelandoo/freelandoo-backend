@@ -30,6 +30,7 @@ const RpgHud = require("../politics/simulator/hud");
 const WorldEvents = require("../politics/simulator/worldEvents");
 const SectorSummary = require("../politics/simulator/sectorSummary");
 const Attributes = require("../politics/simulator/attributes");
+const ProposalUi = require("../politics/simulator/proposalUi");
 const siconfi = require("../integrations/politics/siconfi");
 const { seasonOf, targetMonth, localDayIndex, localParts, localMidnight } = require("../politics/simulator/season");
 const { createLogger, runWithLogs } = require("../utils/logger");
@@ -135,8 +136,11 @@ function advance(session, target) {
   return { ...session, state, decisions, month: state.month };
 }
 
-/** Proposta como a API devolve (a revisão mais nova é o documento vigente). */
-function proposalView(p) {
+/**
+ * Proposta como a API devolve (a revisão mais nova é o documento vigente).
+ * `ui` (RPG A6) = { effects, effects_months, approval_chance, implementation_months, result }.
+ */
+function proposalView(p, ui = null) {
   const rev = p.revisions[p.revisions.length - 1] || null;
   return {
     id: p.id, number: p.number, code: p.code, kind: p.kind, sector: p.sector, status: p.status, changes: p.changes,
@@ -146,8 +150,12 @@ function proposalView(p) {
     cost_initial_cents: Number(p.cost_initial_cents), cost_monthly_cents: Number(p.cost_monthly_cents),
     created_month: p.created_month, executed_month: p.executed_month,
     submitted_at: p.submitted_at, voted_at: p.voted_at, created_at: p.created_at,
+    ...(ui || {}),
   };
 }
+
+/** RPG A6: até quantas propostas abertas por resposta ganham projeção e chance (o resto vem null). */
+const UI_PROJECT_MAX = 8;
 
 function seasonDates(season) {
   return { startsAt: new Date(season.starts_at), endsAt: new Date(season.ends_at) };
@@ -1675,7 +1683,7 @@ class PoliticsSimulatorService {
         if (key != null && !/^[\w-]{1,64}$/.test(key)) { out = { error: "client_key inválida (até 64 letras, números, _ ou -).", statusCode: 400 }; return s; }
         if (key) {
           const ex = await SimStorage.proposalByClientKey(client, s.id, key);
-          if (ex) { out = { proposal: proposalView(ex), idempotent: true }; return s; }
+          if (ex) { const [ui] = await this._proposalsUi(client, s, [ex]); out = { proposal: proposalView(ex, ui), idempotent: true }; return s; }
         }
         const kind = String(body.kind || "");
         const sector = String(body.sector || "");
@@ -1721,7 +1729,8 @@ class PoliticsSimulatorService {
           clientKey: key, createdMonth: month, executedMonth,
         });
         if (decisions !== s.decisions) await SimStorage.saveDecisions(client, s.id, decisions);
-        out = { proposal: proposalView(row) };
+        const [ui] = await this._proposalsUi(client, { ...s, decisions }, [row]);
+        out = { proposal: proposalView(row, ui) };
         return { ...s, decisions };
       }, { write: true });
       if (!session) return { error: "Inscreva-se na temporada primeiro.", statusCode: 404 };
@@ -1743,11 +1752,12 @@ class PoliticsSimulatorService {
         const model = modelOf(s);
         const rows = await SimStorage.listProposals(client, s.id, { status });
         const queued = status ? await SimStorage.listProposals(client, s.id, { status: Legis.QUEUED }) : rows.filter((r) => Legis.QUEUED.includes(r.status));
+        const ui = await this._proposalsUi(client, s, rows, { queued });
         out = {
           model_version: s.model_version,
           legislative_available: !!model.LEGISLATIVE,
           month: s.state.month,
-          items: rows.map(proposalView),
+          items: rows.map((r, i) => proposalView(r, ui[i])),
           reserve: model.LEGISLATIVE
             ? { ...Legis.capacity(s.snapshot, s.state, model), provisional_cents: queued.reduce((a, r) => a + Number(r.cost_initial_cents), 0) }
             : null,
@@ -1799,7 +1809,8 @@ class PoliticsSimulatorService {
           return s;
         }
         await SimStorage.updateProposal(client, p);
-        out = { proposal: proposalView(p) };
+        const [ui] = await this._proposalsUi(client, s, [p]);
+        out = { proposal: proposalView(p, ui) };
         return s;
       }, { write: true });
       if (!session) return { error: "Inscreva-se na temporada primeiro.", statusCode: 404 };
@@ -1830,8 +1841,7 @@ class PoliticsSimulatorService {
       .filter((p) => p.submitted_at && localDayIndex(new Date(p.submitted_at)) < today)
       .sort((a, b) => new Date(a.submitted_at) - new Date(b.submitted_at) || Number(a.id) - Number(b.id));
     if (!due.length) return s;
-    const done = await SimStorage.listProposals(client, s.id, { status: ["executing", "completed"] });
-    const recentMagnitude = done.filter((p) => p.executed_month != null && p.executed_month > month - 12).reduce((a, p) => a + Number(p.magnitude), 0);
+    const recentMagnitude = await this._recentMagnitude(client, s);
     const r = Legis.vote(s.snapshot, s.state, s.decisions, due.map((p) => ({
       id: p.id, code: p.code, kind: p.kind, sector: p.sector, changes: p.changes, accepted: p.status === "accepted",
     })), { recentMagnitude, model });
@@ -1857,8 +1867,41 @@ class PoliticsSimulatorService {
     const decisions = r.decisions;
     if (Legis.canonical(decisions) !== Legis.canonical(s.decisions)) await SimStorage.saveDecisions(client, s.id, decisions);
     log.info("legislative.vote", { session: s.id, month, voted: r.results.length, approved: r.results.filter((x) => x.result === "approved").length });
-    const voted = r.results.map((res) => ({ id: String(res.id), code: due.find((x) => x.id === res.id).code, result: res.result }));
+    const voted = r.results.map((res) => ({ id: String(res.id), code: due.find((x) => x.id === res.id).code, result: res.result, reason: ProposalUi.reasonOf(res.opinion) }));
     return { ...s, decisions, _voted: voted };
+  }
+
+  /** Mudança já aprovada nos últimos 12 meses (entra na nota branda da Câmara). */
+  static async _recentMagnitude(client, s) {
+    const month = s.state.month;
+    const done = await SimStorage.listProposals(client, s.id, { status: ["executing", "completed"] });
+    return done.filter((p) => p.executed_month != null && p.executed_month > month - 12).reduce((a, p) => a + Number(p.magnitude), 0);
+  }
+
+  /**
+   * RPG A6: efeitos (projeção), chance de aprovação, prazo e resultado de cada
+   * proposta. Só lê. A chance roda a mesma votação sobre a fila na ordem de
+   * protocolo (a proposta entra atrás das que já estão na fila). Propostas
+   * abertas além de UI_PROJECT_MAX vêm sem projeção (null).
+   */
+  static async _proposalsUi(client, s, rows, { queued = null } = {}) {
+    const model = modelOf(s);
+    const open = rows.filter((r) => ProposalUi.OPEN.includes(r.status));
+    if (!model.LEGISLATIVE || !open.length) return rows.map((r) => ProposalUi.proposalUi(r, { model, project: false }));
+    const q = (queued || await SimStorage.listProposals(client, s.id, { status: Legis.QUEUED }))
+      .filter((p) => p.submitted_at)
+      .sort((a, b) => new Date(a.submitted_at) - new Date(b.submitted_at) || Number(a.id) - Number(b.id));
+    const recentMagnitude = await this._recentMagnitude(client, s);
+    const ctx = { snapshot: s.snapshot, state: s.state, current: s.decisions, model, recentMagnitude };
+    let projected = 0;
+    return rows.map((r) => {
+      const isOpen = ProposalUi.OPEN.includes(r.status);
+      const project = isOpen && projected < UI_PROJECT_MAX;
+      if (project) projected += 1;
+      const at = q.findIndex((x) => String(x.id) === String(r.id));
+      const ahead = (at >= 0 ? q.slice(0, at) : q).filter((x) => String(x.id) !== String(r.id));
+      return ProposalUi.proposalUi(r, { ...ctx, ahead, project });
+    });
   }
 
   /** executing → completed quando passa o prazo de implantação da proposta. */

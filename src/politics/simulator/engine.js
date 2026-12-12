@@ -596,7 +596,7 @@ function simulate(snapshot, { seed, plan, months, model = DEFAULT_MODEL } = {}) 
  * resultado, e não pode revelar o futuro da semente).
  * `changes` = { shares?, taxDelta?, programs?, actions? } por cima das atuais.
  */
-function project(snapshot, state, current, changes, { months, model = DEFAULT_MODEL } = {}) {
+function project(snapshot, state, current, changes, { months, model = DEFAULT_MODEL, keepStates = false } = {}) {
   const ch = changes || {};
   const violations = [];
   const merged = {
@@ -664,6 +664,8 @@ function project(snapshot, state, current, changes, { months, model = DEFAULT_MO
     treasury_baseline_cents: a.st.cashCents ?? null,
     violations,
     assumptions: ["sem imprevistos novos", "sem ruído", `modelo ${model.VERSION}`],
+    // RPG A6: os dois estados finais, só para quem pede (a rota /me/preview não pede).
+    ...(keepStates ? { states: { baseline: a.st, scenario: b.st } } : {}),
   };
 }
 

@@ -118,7 +118,7 @@ function fromStored(events, month) {
     out.push(item({
       id: `evento:${e.id}`, building: e.building, severity, kind, code,
       fallback: code === "evento" ? e.title || null : undefined,
-      params: { title: e.title || null, cause: e.cause || null, ...(p?.code ? { code: p.code } : {}), ...(e.facts?.project?.company ? { company: e.facts.project.company.name || e.facts.project.company } : {}) },
+      params: { title: e.title || null, cause: e.cause || null, ...(p?.code ? { code: p.code } : {}), ...(p?.id ? { proposal_id: String(p.id), reason: p.reason ?? null } : {}), ...(e.facts?.project?.company ? { company: e.facts.project.company.name || e.facts.project.company } : {}) },
       since: e.month, until: e.month + EVENT_WINDOW,
     }));
   }
