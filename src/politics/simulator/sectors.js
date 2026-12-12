@@ -67,6 +67,7 @@ const healthOf = (model) => model.SECTORS?.saude || DISPLAY_DEFAULTS.saude;
 // tabela do 2027.2, só para mostrar a régua (o motor dessas sessões não muda).
 const M2_SECTORS = require("./model-2027-2").SECTORS;
 const M2_LEVELS = require("./model-2027-2").LEVELS;
+const Development = require("./development");
 const defOf = (model, sector) => model.SECTORS?.[sector] || M2_SECTORS[sector] || null;
 const levelsOf = (model) => model.LEVELS || M2_LEVELS;
 
@@ -389,6 +390,7 @@ function commitMonth(snapshot, s, decisions, model) {
   // RPG A3 (ampliação do 2027.2 antes de ser jogado): qualidade do fim de cada
   // mês, últimos QUALITY_TRAIL meses, só para a "tendência" do painel. Não entra na nota.
   const trail = s.qualityTrail || {};
+  const devRows = [];
   for (const sec of MANAGED) {
     const b = BUILDING_OF[sec];
     const q = sectorQuality(sec, snapshot, s, model);
@@ -396,6 +398,7 @@ function commitMonth(snapshot, s, decisions, model) {
     const prev = levels[b]?.level ?? null;
     const lv = levelFor(q, prev, model.LEVELS);
     levels[b] = { level: lv, since: lv === prev ? levels[b]?.since ?? s.month : s.month };
+    devRows.push({ building: b, q, trail: trail[b], qLevel: lv });
     for (const a of sectorAlerts(sec, snapshot, s, decisions, model)) {
       const k = `${b}:${a.id}`;
       next[k] = since[k] ?? s.month;
@@ -404,6 +407,9 @@ function commitMonth(snapshot, s, decisions, model) {
   s.levels = levels;
   s.alertSince = next;
   s.qualityTrail = trail;
+  // RPG A4 (ampliação do 2027.2 antes de 31/12/2026): pontos de desenvolvimento
+  // por resultado. Não entra na nota nem no nível de qualidade acima.
+  Development.commit(s, devRows, model);
 }
 
 /** Nível, estado e alertas de um prédio de gestão, como o jogador vê. */

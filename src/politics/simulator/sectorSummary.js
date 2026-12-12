@@ -24,6 +24,7 @@
 
 const Sectors = require("./sectors");
 const WorldEvents = require("./worldEvents");
+const Development = require("./development");
 
 const TRAIL = Sectors.QUALITY_TRAIL;
 const TREND_EPS = 0.01;
@@ -183,7 +184,7 @@ function sectorSummary({ sector, panel, snapshot, state, model, invites = [] }) 
       free_budget_cents: free,
       trend,
       priority: priorityOf(panel.alerts, invites),
-      development: null, // A4
+      development: Development.view(state, building, model, { quality: q, qualityLevel: panel.level ?? null }), // A4
     },
     cards,
   };

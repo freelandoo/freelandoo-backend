@@ -222,6 +222,11 @@ const CONSERVATION = Object.freeze({ start: 60, perInvPoint: 2, min: 35, max: 80
  * dos indicadores (peso `wIndicators`) + conservação (resto). Cortes entre os
  * níveis em `cuts`; histerese = para mudar, q precisa passar `hysteresis` do corte. */
 const LEVELS = Object.freeze({ cuts: Object.freeze([0.2, 0.4, 0.6, 0.8]), hysteresis: 0.04, wIndicators: 0.75, saturationPenalty: 0.15 });
+/** RPG A4 (ampliação do 2027.2 antes de 31/12/2026): desenvolvimento do setor,
+ * hipótese de jogo. Pontos = ptsPerQuality × ganho de qualidade (0–1) acima da
+ * marca já paga; perda só depois de persistMonths meses seguidos de queda.
+ * Nível a cada perLevel pontos (1–5), teto maxPoints. Não entra na nota. */
+const DEVELOPMENT = Object.freeze({ perLevel: 1000, ptsPerQuality: 10000, persistMonths: 2, maxPoints: 5000 });
 
 /** Bairros sintéticos: quantos (pela população) e quanto cada um desvia da média. */
 const NEIGHBORHOODS = Object.freeze({ perPop: 25000, min: 3, max: 8, spreadBands: 0.6 });
@@ -236,6 +241,7 @@ const MODEL = Object.freeze({
   SECTORS,
   CONSERVATION,
   LEVELS,
+  DEVELOPMENT,
   NEIGHBORHOODS,
   BOUNDS,
   LEDGER: true,
@@ -283,6 +289,7 @@ const MODEL = Object.freeze({
       entrega_concluida: Object.freeze({ xp: 30, cap: 10 }),
       alerta_resolvido: Object.freeze({ xp: 15, cap: 12 }),
       projeto_empresa: Object.freeze({ xp: 80, cap: 3 }),
+      setor_subiu: Object.freeze({ xp: 60, cap: 8 }), // RPG A4: setor subiu de nível de desenvolvimento
     }),
   }),
   /** Mercado de empresas (fatia A7). Hipóteses de jogo, não calibradas.

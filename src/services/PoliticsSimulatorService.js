@@ -31,6 +31,7 @@ const WorldEvents = require("../politics/simulator/worldEvents");
 const SectorSummary = require("../politics/simulator/sectorSummary");
 const Attributes = require("../politics/simulator/attributes");
 const ProposalUi = require("../politics/simulator/proposalUi");
+const Development = require("../politics/simulator/development");
 const siconfi = require("../integrations/politics/siconfi");
 const { seasonOf, targetMonth, localDayIndex, localParts, localMidnight } = require("../politics/simulator/season");
 const { createLogger, runWithLogs } = require("../utils/logger");
@@ -521,6 +522,7 @@ class PoliticsSimulatorService {
     const from = s.state.month;
     const before = tickAlerts(s);
     const popPrev = s.state.pop?.now || null;
+    const devBefore = Development.levelsOf(s.state); // RPG A4
     let x = await this._legislate(client, s, now);
     const voted = x._voted || [];
     delete x._voted;
@@ -566,8 +568,15 @@ class PoliticsSimulatorService {
       };
       summary.news = { date: day.date, headline: p.edition.headline.title };
     }
+    // RPG A4: mudanças de nível de desenvolvimento do passo (toast/efeito da B8) e subidas que viram XP.
+    const devAfter = Development.levelsOf(x.state);
+    const devUps = Development.ups(devBefore, devAfter);
+    if (modelOf(x).DEVELOPMENT) {
+      summary.development = Object.entries(devAfter).filter(([b, to]) => devBefore[b] != null && devBefore[b] !== to)
+        .map(([b, to]) => ({ building: b, from: devBefore[b], to, dir: to > devBefore[b] ? "sobe" : "cai", cause_key: x.state.dev[b].last?.cause_key || null }));
+    }
     // A10: XP por marco validado (chave única + teto por temporada) e conquistas.
-    if (modelOf(x).CAREER) summary.career = await this._career(client, x, { from, voted, completed, won, resolved: summary.resolved });
+    if (modelOf(x).CAREER) summary.career = await this._career(client, x, { from, voted, completed, won, resolved: summary.resolved, devUps });
     await SimStorage.saveTick(client, x.id, day.date, summary);
     return { ...x, last_tick: summary, last_tick_date: day.date };
   }
@@ -888,12 +897,12 @@ class PoliticsSimulatorService {
    * teto por temporada e chave única por usuário, e as conquistas que eles
    * destravam. Reprocessar não duplica nada (ON CONFLICT na chave).
    */
-  static async _career(client, s, { from, voted = [], completed = [], won = [], resolved = [] }) {
+  static async _career(client, s, { from, voted = [], completed = [], won = [], resolved = [], devUps = [] }) {
     const model = modelOf(s);
     const C = model.CAREER;
     const to = s.state.month;
     const season = s.season_id;
-    const cand = Career.stepMilestones({ season, from, to, months: model.months, voted, completed, resolved, won }, C);
+    const cand = Career.stepMilestones({ season, from, to, months: model.months, voted, completed, resolved, won, devUps }, C);
     const counts = await SimStorage.xpSeasonCounts(client, s.id_user, season);
     const items = [];
     for (const m of Career.capMilestones(cand, counts, C)) {
@@ -1546,6 +1555,7 @@ class PoliticsSimulatorService {
         model_version: s.model_version, month, pending_results: !!s.pending_results,
         events: WorldEvents.worldEvents({
           month, buildings, events, queued: queuedRows.length, dilemmas: dilemmaRows.length, lastTick: s.last_tick || null, invites,
+          development: Development.recentChanges(s.state, month, WorldEvents.EVENT_WINDOW),
         }),
       };
     });

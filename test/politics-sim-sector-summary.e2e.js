@@ -92,7 +92,7 @@ async function check(name, fn) {
       assert.ok(!r.error, r.error);
       assert.deepStrictEqual(Object.keys(r.summary), SUMMARY);
       assert.deepStrictEqual(r.summary.indicators.map((i) => i.key), ["nota", "verba", "investido", "tendencia"]);
-      assert.strictEqual(r.summary.development, null);
+      assert.ok(r.summary.development == null || Number.isInteger(r.summary.development.level)); // A4: desenvolvimento
       assert.ok(Number.isInteger(r.summary.budget_cents_year));
       assert.strictEqual(r.summary.invested_cents, 0);
       assert.ok(Array.isArray(r.metrics) && Array.isArray(r.actions) && Array.isArray(r.alerts), "campos antigos sumiram");

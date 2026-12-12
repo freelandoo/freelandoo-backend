@@ -31,6 +31,7 @@ const MILESTONE_LABELS = Object.freeze({
   entrega_concluida: "Entrega concluída",
   alerta_resolvido: "Problema da cidade resolvido",
   projeto_empresa: "Projeto de empresa conquistado",
+  setor_subiu: "Setor subiu de nível",
 });
 
 /** Conquistas. `scope`: "conta" = uma vez na vida; "temporada" = uma por temporada. */
@@ -94,6 +95,8 @@ function stepMilestones(ctx, C) {
   for (const c of ctx.completed || []) add("entrega_concluida", `marco:entrega:${c.id}`, to, { proposal_id: String(c.id), code: c.code });
   for (const r of ctx.resolved || []) add("alerta_resolvido", `marco:alerta:${season}:${r.building}:${r.id}:${to}`, to, { building: r.building, alert: r.id });
   for (const w of ctx.won || []) add("projeto_empresa", `marco:projeto:${season}:${w.id}`, to, { project_id: String(w.id), label_projeto: w.label });
+  // RPG A4: subida de nível de desenvolvimento; uma vez por temporada × prédio × nível (regressão e nova subida não pagam de novo).
+  if (M.setor_subiu) for (const u of ctx.devUps || []) add("setor_subiu", `marco:setor:${season}:${u.building}:${u.level}`, to, { building: u.building, level: u.level });
   return out;
 }
 

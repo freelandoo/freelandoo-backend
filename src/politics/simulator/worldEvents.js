@@ -46,6 +46,8 @@ const EVENT_TEXT = Object.freeze({
   popularidade_queda: "Popularidade em queda!",
   popularidade_alta: "Popularidade em alta!",
   indicador_vermelho: "{indicador} no vermelho!",
+  setor_subiu: "Setor subiu de nível!",
+  setor_caiu: "Setor caiu de nível!",
 });
 
 const key = (k) => `sim3dEvt_${k}`;
@@ -145,6 +147,18 @@ function fromNow({ month, queued = 0, dilemmas = 0, lastTick = null, invites = [
   return out;
 }
 
+/** RPG A4: mudança de nível de desenvolvimento do setor (mês dela e o seguinte). */
+function fromDevelopment(changes, month) {
+  const out = [];
+  for (const c of changes || []) {
+    if (!isBuilding(c.building)) continue;
+    const up = c.dir === "sobe";
+    out.push(item({ id: `desenvolvimento:${c.building}:${c.month}:${c.to}`, building: c.building, severity: up ? "melhora" : "atencao", kind: up ? "melhora" : "problema",
+      code: up ? "setor_subiu" : "setor_caiu", params: { from: c.from ?? null, to: c.to ?? null, cause_key: c.cause_key || null }, since: c.month, until: c.month + EVENT_WINDOW }));
+  }
+  return out;
+}
+
 /** Ordem: gravidade, depois o mais novo, depois o id (estável). Teto por prédio e no total. */
 function order(list) {
   const sorted = [...list].sort((a, b) => SEV_RANK[a.severity] - SEV_RANK[b.severity] || (b.since_month ?? -1) - (a.since_month ?? -1) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -172,9 +186,10 @@ function order(list) {
  * @param {number} p.dilemmas      dilemas abertos
  * @param {object|null} p.lastTick resumo do último tique (news, population)
  * @param {object[]} p.invites     convites abertos do mercado sem candidatura: {project_id, building, company, label, closes_at}
+ * @param {object[]} p.development mudanças de nível de desenvolvimento recentes (Development.recentChanges)
  */
-function worldEvents({ month, buildings = [], events = [], queued = 0, dilemmas = 0, lastTick = null, invites = [] }) {
-  return order([...fromAlerts(buildings, month), ...fromStored(events, month), ...fromNow({ month, queued, dilemmas, lastTick, invites })]);
+function worldEvents({ month, buildings = [], events = [], queued = 0, dilemmas = 0, lastTick = null, invites = [], development = [] }) {
+  return order([...fromAlerts(buildings, month), ...fromStored(events, month), ...fromNow({ month, queued, dilemmas, lastTick, invites }), ...fromDevelopment(development, month)]);
 }
 
 module.exports = { worldEvents, alertText, SEVERITIES, ALERT_TEXT, EVENT_TEXT, MAX_PER_BUILDING, MAX_TOTAL, EVENT_WINDOW, POP_SWING };

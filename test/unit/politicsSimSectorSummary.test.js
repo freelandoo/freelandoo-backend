@@ -47,7 +47,13 @@ test("A3: todo setor de gestão tem resumo com até 4 indicadores no formato do 
       assert.ok(i.label_key.startsWith("sim3dSum_"), i.label_key);
       if (i.unit === "cents" && i.value != null) assert.ok(Number.isInteger(i.value), `${sec}.${i.key} não inteiro`);
     }
-    assert.equal(summary.development, null);
+    // A4: desenvolvimento na forma do contrato (substitui o null da A3).
+    const dv = summary.development;
+    if (dv) {
+      assert.deepEqual(Object.keys(dv), ["points", "level_start", "next_level", "level", "label", "last_change"]);
+      assert.ok(dv.level >= 1 && dv.level <= 5 && dv.points >= dv.level_start);
+      assert.ok(dv.next_level == null || dv.points < dv.next_level);
+    }
     assert.ok(Number.isInteger(summary.budget_cents_year), sec);
     assert.ok(cards.length >= 3, `${sec}: ${cards.length} cards`);
   }
