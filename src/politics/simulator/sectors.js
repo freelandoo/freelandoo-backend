@@ -327,7 +327,10 @@ function levelFor(q, prev, L) {
   return l;
 }
 
-const envelopeUsers = (env, model) => MANAGED.filter((sec) => defOf(model, sec)?.envelope === env);
+/** Meses de qualidade guardados por prédio (tendência do painel RPG, A3). */
+const QUALITY_TRAIL = 4;
+
+const envelopeUsers =(env, model) => MANAGED.filter((sec) => defOf(model, sec)?.envelope === env);
 
 /** Alertas de um setor de gestão (o hospital soma os dele). IDs estáveis. */
 function sectorAlerts(sector, snapshot, state, decisions, model) {
@@ -383,9 +386,13 @@ function commitMonth(snapshot, s, decisions, model) {
   const levels = s.levels || {};
   const since = s.alertSince || {};
   const next = {};
+  // RPG A3 (ampliação do 2027.2 antes de ser jogado): qualidade do fim de cada
+  // mês, últimos QUALITY_TRAIL meses, só para a "tendência" do painel. Não entra na nota.
+  const trail = s.qualityTrail || {};
   for (const sec of MANAGED) {
     const b = BUILDING_OF[sec];
     const q = sectorQuality(sec, snapshot, s, model);
+    trail[b] = [...(trail[b] || []), q].slice(-QUALITY_TRAIL);
     const prev = levels[b]?.level ?? null;
     const lv = levelFor(q, prev, model.LEVELS);
     levels[b] = { level: lv, since: lv === prev ? levels[b]?.since ?? s.month : s.month };
@@ -396,6 +403,7 @@ function commitMonth(snapshot, s, decisions, model) {
   }
   s.levels = levels;
   s.alertSince = next;
+  s.qualityTrail = trail;
 }
 
 /** Nível, estado e alertas de um prédio de gestão, como o jogador vê. */
@@ -572,5 +580,5 @@ module.exports = {
   BUILDINGS, SECTOR_IDS, MANAGED, CONTEXT, READY, LATER, BUILDING_OF, DISPLAY_DEFAULTS,
   fraction, healthLoad, capacityFactor, healthSector, cityBuildings, healthAlerts, quality, colorOf,
   initConservation, stepConservation, sectorQuality, levelFor, sectorAlerts, commitMonth, buildingState,
-  neighborhoods, sectorPanel, plazaState, populationPanel,
+  neighborhoods, sectorPanel, plazaState, populationPanel, QUALITY_TRAIL,
 };

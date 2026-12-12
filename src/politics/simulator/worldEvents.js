@@ -59,6 +59,19 @@ function item({ id, building, severity, kind, code, params = {}, since, until, f
   };
 }
 
+/** Texto curto de um alerta de setor (o mesmo no balão e na faixa do painel, A3). */
+function alertText(a) {
+  const suffix = String(a.id).split(".").slice(1).join(".");
+  const known = Object.prototype.hasOwnProperty.call(ALERT_TEXT, suffix);
+  const indicator = !known && suffix.includes(".") ? String(a.title || "").replace(/ no vermelho$/, "") : null;
+  const code = known ? `alerta_${suffix}` : indicator ? "indicador_vermelho" : "alerta";
+  return {
+    code, text_key: key(code),
+    text_fallback: known ? ALERT_TEXT[suffix] : indicator ? `${indicator} no vermelho!` : `${a.title}!`,
+    params: { alert_id: a.id, title: a.title, cause: a.cause || null, ...(indicator ? { indicador: indicator } : {}) },
+  };
+}
+
 /** Alertas aviso/crítico do estado efetivo → grave/atenção. "info" (sem dado, sem leitos) fica de fora. */
 function fromAlerts(buildings, month) {
   const out = [];
@@ -66,15 +79,11 @@ function fromAlerts(buildings, month) {
     if (!isBuilding(b.id)) continue;
     for (const a of b.alerts || []) {
       if (a.severity !== "critico" && a.severity !== "aviso") continue;
-      const suffix = String(a.id).split(".").slice(1).join(".");
-      const known = Object.prototype.hasOwnProperty.call(ALERT_TEXT, suffix);
-      const indicator = !known && suffix.includes(".") ? String(a.title || "").replace(/ no vermelho$/, "") : null;
+      const t = alertText(a);
       out.push(item({
         id: `alerta:${b.id}:${a.id}:${a.since_month ?? month}`, building: b.id,
         severity: a.severity === "critico" ? "grave" : "atencao", kind: "problema",
-        code: known ? `alerta_${suffix}` : indicator ? "indicador_vermelho" : "alerta",
-        fallback: known ? ALERT_TEXT[suffix] : indicator ? `${indicator} no vermelho!` : `${a.title}!`,
-        params: { alert_id: a.id, title: a.title, cause: a.cause || null, ...(indicator ? { indicador: indicator } : {}) },
+        code: t.code, fallback: t.text_fallback, params: t.params,
         since: a.since_month ?? month, until: null, // vale enquanto o alerta estiver aberto
       }));
     }
@@ -168,4 +177,4 @@ function worldEvents({ month, buildings = [], events = [], queued = 0, dilemmas 
   return order([...fromAlerts(buildings, month), ...fromStored(events, month), ...fromNow({ month, queued, dilemmas, lastTick, invites })]);
 }
 
-module.exports = { worldEvents, SEVERITIES, ALERT_TEXT, EVENT_TEXT, MAX_PER_BUILDING, MAX_TOTAL, EVENT_WINDOW, POP_SWING };
+module.exports = { worldEvents, alertText, SEVERITIES, ALERT_TEXT, EVENT_TEXT, MAX_PER_BUILDING, MAX_TOTAL, EVENT_WINDOW, POP_SWING };
