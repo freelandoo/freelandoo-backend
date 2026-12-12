@@ -91,4 +91,4 @@ function targetMonth(season, now = new Date(), months = 48) {
   return monthAtDay(daysElapsed(season, now), D, months);
 }
 
-module.exports = { TZ, seasonOf, targetMonth, daysElapsed, monthAtDay, dayDelta, localMidnight, localParts };
+module.exports = { TZ, seasonOf, targetMonth, daysElapsed, monthAtDay, dayDelta, localMidnight, localParts, localDayIndex };

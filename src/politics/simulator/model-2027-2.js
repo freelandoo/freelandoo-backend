@@ -79,6 +79,14 @@ const MODEL = Object.freeze({
   SECTORS,
   BOUNDS,
   LEDGER: true,
+  /** Legislativo (fatia A4). Limiar e pesos da nota branda; `creditPct` = linha
+   * de crédito em % da receita anual somada ao caixa no portão de caixa;
+   * `magnitudeRef` = pontos de mudança acumulada (12 meses) que custam 50 da nota;
+   * `viabilityPerPoint` = quanto cada ponto de nota projetada vale na viabilidade. */
+  LEGISLATIVE: Object.freeze({
+    threshold: 50, amendBand: 15, creditPct: 3, magnitudeRef: 10, viabilityPerPoint: 5,
+    weights: Object.freeze({ viabilidade: 0.35, magnitude: 0.25, coerencia: 0.2, apoio: 0.2 }),
+  }),
   calibrationNotes: `${M1.calibrationNotes} 2027.2: ações do hospital, lotação (internações × 5 dias ÷ leitos; meta de 85%) e ledger em centavos, também como hipóteses de jogo.`,
 });
 

@@ -4,6 +4,11 @@
 const SESSION_COLS = `id, season_id, id_user, level, cod_municipio, seed, model_version,
   snapshot, state, decisions, month, score::float8 AS score, gross::float8 AS gross, audit_hash, created_at, updated_at`;
 
+const PROPOSAL_COLS = `id::text AS id, session_id::text AS session_id, kind, sector, number, code, status, changes, revisions,
+  amendment, opinion, trail, cost_initial_cents::text AS cost_initial_cents, cost_monthly_cents::text AS cost_monthly_cents,
+  magnitude::float8 AS magnitude, duration_months, client_key, created_month, executed_month, submitted_at, voted_at,
+  created_at, updated_at`;
+
 module.exports = {
   /** Cria a temporada na primeira vez que alguém toca nela (idempotente). */
   async ensureSeason(db, season, modelVersion) {
@@ -130,6 +135,70 @@ module.exports = {
       [id]
     );
     return r.rows[0] || null;
+  },
+
+  // ─── Legislativo (mig 754) ────────────────────────────────────────────────
+  async listProposals(db, sessionId, { status = null, limit = 200 } = {}) {
+    const r = await db.query(
+      `SELECT ${PROPOSAL_COLS} FROM public.tb_pol_sim_proposal
+        WHERE session_id = $1 AND ($2::text[] IS NULL OR status = ANY($2::text[]))
+        ORDER BY id DESC LIMIT $3`,
+      [sessionId, status, limit]
+    );
+    return r.rows;
+  },
+
+  async getProposal(db, sessionId, id) {
+    const r = await db.query(
+      `SELECT ${PROPOSAL_COLS} FROM public.tb_pol_sim_proposal WHERE session_id = $1 AND id = $2`,
+      [sessionId, id]
+    );
+    return r.rows[0] || null;
+  },
+
+  async proposalByClientKey(db, sessionId, key) {
+    const r = await db.query(
+      `SELECT ${PROPOSAL_COLS} FROM public.tb_pol_sim_proposal WHERE session_id = $1 AND client_key = $2`,
+      [sessionId, key]
+    );
+    return r.rows[0] || null;
+  },
+
+  /** Próximo número do tipo na sessão (chamar com a sessão travada). */
+  async nextProposalNumber(db, sessionId, kind) {
+    const r = await db.query(
+      `SELECT COALESCE(MAX(number), 0) + 1 AS n FROM public.tb_pol_sim_proposal WHERE session_id = $1 AND kind = $2`,
+      [sessionId, kind]
+    );
+    return Number(r.rows[0].n);
+  },
+
+  async insertProposal(db, p) {
+    const r = await db.query(
+      `INSERT INTO public.tb_pol_sim_proposal
+         (session_id, kind, sector, number, code, status, changes, revisions, opinion, trail, cost_initial_cents,
+          cost_monthly_cents, magnitude, duration_months, client_key, created_month, executed_month)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+       RETURNING ${PROPOSAL_COLS}`,
+      [p.sessionId, p.kind, p.sector, p.number, p.code, p.status, JSON.stringify(p.changes), JSON.stringify(p.revisions),
+        p.opinion ? JSON.stringify(p.opinion) : null, JSON.stringify(p.trail), p.costInitial, p.costMonthly, p.magnitude,
+        p.duration, p.clientKey || null, p.createdMonth, p.executedMonth ?? null]
+    );
+    return r.rows[0];
+  },
+
+  /** Grava o novo estado de uma proposta (só os campos que mudam no ciclo). */
+  async updateProposal(db, p) {
+    await db.query(
+      `UPDATE public.tb_pol_sim_proposal
+          SET status = $2, changes = $3, revisions = $4, amendment = $5, opinion = $6, trail = $7,
+              cost_initial_cents = $8, cost_monthly_cents = $9, magnitude = $10, duration_months = $11,
+              executed_month = $12, submitted_at = $13, voted_at = $14, updated_at = NOW()
+        WHERE id = $1`,
+      [p.id, p.status, JSON.stringify(p.changes), JSON.stringify(p.revisions), p.amendment ? JSON.stringify(p.amendment) : null,
+        p.opinion ? JSON.stringify(p.opinion) : null, JSON.stringify(p.trail), p.cost_initial_cents, p.cost_monthly_cents,
+        p.magnitude, p.duration_months, p.executed_month, p.submitted_at, p.voted_at]
+    );
   },
 
   async saveDecisions(db, id, decisions) {

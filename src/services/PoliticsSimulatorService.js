@@ -15,7 +15,8 @@ const PoliticsService = require("./PoliticsService");
 const Engine = require("../politics/simulator/engine");
 const Rules = require("../politics/simulator/rules");
 const Sectors = require("../politics/simulator/sectors");
-const { seasonOf, targetMonth } = require("../politics/simulator/season");
+const Legis = require("../politics/simulator/legislative");
+const { seasonOf, targetMonth, localDayIndex } = require("../politics/simulator/season");
 const { createLogger, runWithLogs } = require("../utils/logger");
 
 const log = createLogger("PoliticsSimulatorService");
@@ -75,6 +76,20 @@ function advance(session, target) {
   return { ...session, state, decisions, month: state.month };
 }
 
+/** Proposta como a API devolve (a revisão mais nova é o documento vigente). */
+function proposalView(p) {
+  const rev = p.revisions[p.revisions.length - 1] || null;
+  return {
+    id: p.id, number: p.number, code: p.code, kind: p.kind, sector: p.sector, status: p.status, changes: p.changes,
+    document: rev ? rev.document : null, document_hash: rev ? rev.hash : null, revision: rev ? rev.revision : 0,
+    revisions: p.revisions.map((r) => ({ revision: r.revision, hash: r.hash, at: r.at })),
+    amendment: p.amendment, opinion: p.opinion, trail: p.trail,
+    cost_initial_cents: Number(p.cost_initial_cents), cost_monthly_cents: Number(p.cost_monthly_cents),
+    created_month: p.created_month, executed_month: p.executed_month,
+    submitted_at: p.submitted_at, voted_at: p.voted_at, created_at: p.created_at,
+  };
+}
+
 function seasonDates(season) {
   return { startsAt: new Date(season.starts_at), endsAt: new Date(season.ends_at) };
 }
@@ -113,10 +128,10 @@ function view(season, session, now) {
 class PoliticsSimulatorService {
   /** A tabela pública do modelo (o jogador vê de onde sai cada número). */
   static model() {
-    const { VERSION, ENVELOPES, FLOORS, LIMITS, RELATIONSHIPS, ECONOMY, PROGRAMS, EVENTS, SCORE_MAP, SCORE_WEIGHTS, SCORE, calibrationNotes, ACTIONS, SECTORS } = Rules.modelFor(Rules.CURRENT);
+    const { VERSION, ENVELOPES, FLOORS, LIMITS, RELATIONSHIPS, ECONOMY, PROGRAMS, EVENTS, SCORE_MAP, SCORE_WEIGHTS, SCORE, calibrationNotes, ACTIONS, SECTORS, LEGISLATIVE } = Rules.modelFor(Rules.CURRENT);
     return { version: VERSION, envelopes: ENVELOPES, floors: FLOORS, limits: LIMITS, relationships: RELATIONSHIPS, economy: ECONOMY,
       programs: PROGRAMS, events: EVENTS, score_map: SCORE_MAP, score_weights: SCORE_WEIGHTS, score: SCORE, calibration_notes: calibrationNotes,
-      actions: ACTIONS || [], sectors: SECTORS || {} };
+      actions: ACTIONS || [], sectors: SECTORS || {}, legislative: LEGISLATIVE || null };
   }
 
   static async enroll(user, { now = new Date() } = {}) {
@@ -165,8 +180,16 @@ class PoliticsSimulatorService {
       let invalid = null;
       const session = await this._withSession(season, user.id_user, now, async (s, client) => {
         if (s.state.month >= modelOf(s).months) { invalid = { error: "A temporada já terminou para esta cidade.", statusCode: 409 }; return s; }
-        const v = Engine.validateDecisions(body, s.snapshot, s.state, modelOf(s));
+        const legis = !!modelOf(s).LEGISLATIVE;
+        const v = Engine.validateDecisions(legis ? { ...s.decisions, ...body } : body, s.snapshot, s.state, modelOf(s));
         if (v.error) { invalid = { error: v.error, statusCode: 400 }; return s; }
+        // 2027.2+: orçamento, imposto, programa e ação só mudam pelo Legislativo (A4);
+        // aqui fica só a resposta ao imprevisto, que é instantânea.
+        const core = (d) => Legis.canonical({ shares: d.shares, taxDelta: d.taxDelta, programs: d.programs, actions: d.actions || [] });
+        if (legis && core(v.decisions) !== core(s.decisions)) {
+          invalid = { error: "Nesta temporada orçamento, imposto, programas e ações passam pelo Legislativo: use POST /me/proposals.", statusCode: 409, code: "exige_proposta" };
+          return s;
+        }
         await SimStorage.saveDecisions(client, s.id, v.decisions);
         return { ...s, decisions: v.decisions };
       });
@@ -197,7 +220,7 @@ class PoliticsSimulatorService {
       const t0 = Date.now();
       for (const id of ids) {
         if (Date.now() - t0 > budgetMs) break;
-        const res = await this._advanceById(id, season.id, target);
+        const res = await this._advanceById(id, season.id, target, now);
         out[res] += 1;
       }
       if (ids.length) log.info("clock.tick", { season: season.id, target, ...out });
@@ -211,7 +234,7 @@ class PoliticsSimulatorService {
     }
   }
 
-  static async _advanceById(id, currentSeasonId, target) {
+  static async _advanceById(id, currentSeasonId, target, now = new Date()) {
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
@@ -220,7 +243,11 @@ class PoliticsSimulatorService {
       const closing = s.season_id !== currentSeasonId;
       const goal = closing ? modelOf(s).months : target;
       if (s.state.month >= goal) { await client.query("ROLLBACK"); return "skipped"; }
-      await this._save(client, advance(s, goal));
+      const voted = await this._legislate(client, s, now);
+      const done = advance(voted, goal);
+      await this._save(client, done);
+      await this._complete(client, done, now);
+      if (closing) await this._legislate(client, done, now);
       await client.query("COMMIT");
       return closing ? "closed" : "advanced";
     } catch (err) {
@@ -285,7 +312,7 @@ class PoliticsSimulatorService {
         s = await this._withSession(season, user.id_user, now, (x) => x);
       } else {
         const found = await SimStorage.getSession(pool, season.id, user.id_user);
-        if (found && found.state.month < modelOf(found).months) await this._advanceById(found.id, current.id, 0);
+        if (found && found.state.month < modelOf(found).months) await this._advanceById(found.id, current.id, 0, now);
         s = found && (await SimStorage.getSession(pool, season.id, user.id_user));
       }
       if (!s) return { error: "Você não jogou esta temporada.", statusCode: 404 };
@@ -390,6 +417,214 @@ class PoliticsSimulatorService {
     });
   }
 
+  // ─── Legislativo (fatia A4) ───────────────────────────────────────────────
+
+  /**
+   * POST /me/proposals — gera a proposta e o documento (template, no servidor).
+   * Rascunho repetido do mesmo tipo e setor substitui o anterior (não acumula
+   * custo). `ato` de rotina é autorizado na hora; `pl`/`orcamento` esperam
+   * o protocolo (submit) e a votação da meia-noite. `client_key` = idempotência.
+   */
+  static async propose(user, body = {}, { now = new Date() } = {}) {
+    return runWithLogs(log, "propose", () => ({ id_user: user?.id_user }), async () => {
+      const season = await SimStorage.ensureSeason(pool, seasonOf(now), Rules.CURRENT);
+      let out = null;
+      const session = await this._withSession(season, user.id_user, now, async (s, client) => {
+        const model = modelOf(s);
+        if (s.state.month >= model.months) { out = { error: "A temporada já terminou para esta cidade.", statusCode: 409 }; return s; }
+        const key = body.client_key == null ? null : String(body.client_key);
+        if (key != null && !/^[\w-]{1,64}$/.test(key)) { out = { error: "client_key inválida (até 64 letras, números, _ ou -).", statusCode: 400 }; return s; }
+        if (key) {
+          const ex = await SimStorage.proposalByClientKey(client, s.id, key);
+          if (ex) { out = { proposal: proposalView(ex), idempotent: true }; return s; }
+        }
+        const kind = String(body.kind || "");
+        const sector = String(body.sector || "");
+        const n = Legis.normalizeChanges(kind, sector, body.changes, model);
+        if (n.error) { out = { error: n.error, statusCode: n.statusCode || 400, ...(n.code ? { code: n.code } : {}) }; return s; }
+        const at = now.toISOString();
+        const month = s.state.month;
+        for (const old of await SimStorage.listProposals(client, s.id, { status: ["generated"] })) {
+          if (old.kind !== kind || old.sector !== sector) continue;
+          await SimStorage.updateProposal(client, Legis.transition(old, "cancelled", { at, month, note: "substituida" }));
+        }
+        const number = await SimStorage.nextProposalNumber(client, s.id, kind);
+        const code = `${Legis.KIND_INFO[kind].prefix} nº ${number}/${s.season_id}`;
+        const cost = Legis.costs(s.snapshot, s.state, s.decisions, n.changes, model);
+        const document = Legis.buildDocument(kind, sector, n.changes, cost, {
+          code, number, seasonId: s.season_id, month, municipio: { cod: s.cod_municipio, nome: s.snapshot.nome, uf: s.snapshot.uf }, revision: 1,
+        });
+        let p = { kind, status: "generated", trail: [{ from: null, to: "generated", at, month }] };
+        let decisions = s.decisions;
+        let opinion = null;
+        let executedMonth = null;
+        if (kind === "ato") {
+          const a = Legis.authorizeAct(s.snapshot, s.state, s.decisions, n.changes, model);
+          opinion = a.opinion;
+          p = Legis.transition(p, a.result, { at, month, note: "ato_rotina" });
+          if (a.result === "approved") {
+            p = Legis.transition(p, "executing", { at, month });
+            decisions = a.decisions;
+            executedMonth = month + 1;
+          }
+        }
+        const row = await SimStorage.insertProposal(client, {
+          sessionId: s.id, kind, sector, number, code, status: p.status, changes: n.changes,
+          revisions: [{ revision: 1, document, hash: Legis.documentHash(document), at }],
+          opinion, trail: p.trail, costInitial: cost.cost_initial_cents, costMonthly: cost.cost_monthly_cents,
+          magnitude: Legis.magnitude(s.decisions, n.changes), duration: Legis.durationMonths(n.changes, model),
+          clientKey: key, createdMonth: month, executedMonth,
+        });
+        if (decisions !== s.decisions) await SimStorage.saveDecisions(client, s.id, decisions);
+        out = { proposal: proposalView(row) };
+        return { ...s, decisions };
+      });
+      if (!session) return { error: "Inscreva-se na temporada primeiro.", statusCode: 404 };
+      return out;
+    });
+  }
+
+  /** GET /me/proposals?status=a,b — lista e a reserva de caixa (provisória = protocoladas ainda sem voto). */
+  static async proposals(user, query = {}, { now = new Date() } = {}) {
+    return runWithLogs(log, "proposals", () => ({ id_user: user?.id_user }), async () => {
+      let status = null;
+      if (query.status) {
+        status = String(query.status).split(",").map((x) => x.trim()).filter(Boolean);
+        if (status.some((x) => !Legis.STATUSES.includes(x))) return { error: "status inválido.", statusCode: 400 };
+      }
+      const season = await SimStorage.ensureSeason(pool, seasonOf(now), Rules.CURRENT);
+      let out = null;
+      const session = await this._withSession(season, user.id_user, now, async (s, client) => {
+        const model = modelOf(s);
+        const rows = await SimStorage.listProposals(client, s.id, { status });
+        const queued = status ? await SimStorage.listProposals(client, s.id, { status: Legis.QUEUED }) : rows.filter((r) => Legis.QUEUED.includes(r.status));
+        out = {
+          model_version: s.model_version,
+          legislative_available: !!model.LEGISLATIVE,
+          month: s.state.month,
+          items: rows.map(proposalView),
+          reserve: model.LEGISLATIVE
+            ? { ...Legis.capacity(s.snapshot, s.state, model), provisional_cents: queued.reduce((a, r) => a + Number(r.cost_initial_cents), 0) }
+            : null,
+        };
+        return s;
+      });
+      if (!session) return { error: "Inscreva-se na temporada primeiro.", statusCode: 404 };
+      return out;
+    });
+  }
+
+  /** POST /me/proposals/:id/{submit|withdraw|accept-amendment}. */
+  static async proposalAction(user, id, action, { now = new Date() } = {}) {
+    if (!/^\d{1,18}$/.test(String(id))) return { error: "id inválido.", statusCode: 400 };
+    if (!["submit", "withdraw", "accept-amendment"].includes(action)) return { error: "Ação desconhecida.", statusCode: 400 };
+    return runWithLogs(log, "proposalAction", () => ({ id_user: user?.id_user, action }), async () => {
+      const season = await SimStorage.ensureSeason(pool, seasonOf(now), Rules.CURRENT);
+      let out = null;
+      const session = await this._withSession(season, user.id_user, now, async (s, client) => {
+        const model = modelOf(s);
+        let p = await SimStorage.getProposal(client, s.id, String(id));
+        if (!p) { out = { error: "Proposta não encontrada.", statusCode: 404 }; return s; }
+        const at = now.toISOString();
+        const month = s.state.month;
+        try {
+          if (action === "submit") {
+            if (s.state.month >= model.months) { out = { error: "A temporada já terminou para esta cidade.", statusCode: 409 }; return s; }
+            p = { ...Legis.transition(p, "submitted", { at, month, note: "protocolado" }), submitted_at: at };
+          } else if (action === "withdraw") {
+            if (!Legis.WITHDRAWABLE.includes(p.status)) throw Object.assign(new Error("Depois do congelamento a proposta não pode mais ser retirada."), { statusCode: 409, code: "transicao_invalida" });
+            p = Legis.transition(p, "cancelled", { at, month, note: "retirada" });
+          } else {
+            if (p.status !== "amended" || !p.amendment) throw Object.assign(new Error("Não há emenda para aceitar."), { statusCode: 409, code: "transicao_invalida" });
+            const a = p.amendment;
+            const cost = Legis.costs(s.snapshot, s.state, s.decisions, a.changes, model);
+            p = {
+              ...Legis.transition(p, "accepted", { at, month, note: "emenda_aceita" }),
+              changes: a.changes,
+              revisions: [...p.revisions, { revision: a.document.revisao, document: a.document, hash: a.hash, at }],
+              amendment: { ...a, accepted_at: at },
+              cost_initial_cents: cost.cost_initial_cents, cost_monthly_cents: cost.cost_monthly_cents,
+              magnitude: Legis.magnitude(s.decisions, a.changes),
+              submitted_at: at, // nova validação na próxima meia-noite
+            };
+          }
+        } catch (e) {
+          if (!e.statusCode) throw e;
+          out = { error: e.message, statusCode: e.statusCode, code: e.code };
+          return s;
+        }
+        await SimStorage.updateProposal(client, p);
+        out = { proposal: proposalView(p) };
+        return s;
+      });
+      if (!session) return { error: "Inscreva-se na temporada primeiro.", statusCode: 404 };
+      return out;
+    });
+  }
+
+  /**
+   * A VOTAÇÃO da meia-noite (preguiçosa, idempotente): na sessão já travada,
+   * congela e vota o que foi protocolado ANTES do dia de hoje em São Paulo,
+   * na ordem de protocolo, e aplica o aprovado às decisões (vale do mês
+   * seguinte). Roda antes de avançar o mês. Fim da temporada: o que esperava
+   * voto é cancelado. O 2027.1 não tem Legislativo.
+   */
+  static async _legislate(client, s, now) {
+    const model = modelOf(s);
+    if (!model.LEGISLATIVE) return s;
+    const queued = await SimStorage.listProposals(client, s.id, { status: Legis.QUEUED });
+    if (!queued.length) return s;
+    const at = now.toISOString();
+    const month = s.state.month;
+    if (month >= model.months) {
+      for (const p of queued) await SimStorage.updateProposal(client, Legis.transition(p, "cancelled", { at, month, note: "temporada_encerrada" }));
+      return s;
+    }
+    const today = localDayIndex(now);
+    const due = queued
+      .filter((p) => p.submitted_at && localDayIndex(new Date(p.submitted_at)) < today)
+      .sort((a, b) => new Date(a.submitted_at) - new Date(b.submitted_at) || Number(a.id) - Number(b.id));
+    if (!due.length) return s;
+    const done = await SimStorage.listProposals(client, s.id, { status: ["executing", "completed"] });
+    const recentMagnitude = done.filter((p) => p.executed_month != null && p.executed_month > month - 12).reduce((a, p) => a + Number(p.magnitude), 0);
+    const r = Legis.vote(s.snapshot, s.state, s.decisions, due.map((p) => ({
+      id: p.id, code: p.code, kind: p.kind, sector: p.sector, changes: p.changes, accepted: p.status === "accepted",
+    })), { recentMagnitude, model });
+    for (const res of r.results) {
+      let p = due.find((x) => x.id === res.id);
+      p = Legis.transition(p, "frozen", { at, month });
+      p = Legis.transition(p, "validating", { at, month });
+      p = { ...Legis.transition(p, res.result, { at, month }), opinion: res.opinion, voted_at: at };
+      if (res.result === "approved") p = { ...Legis.transition(p, "executing", { at, month }), executed_month: month + 1 };
+      if (res.result === "amended") {
+        const last = p.revisions[p.revisions.length - 1];
+        const cost = Legis.costs(s.snapshot, s.state, s.decisions, res.amendment, model);
+        const document = Legis.buildDocument(p.kind, p.sector, res.amendment, cost, {
+          code: `${p.code}-E`, number: p.number, seasonId: s.season_id, month,
+          municipio: { cod: s.cod_municipio, nome: s.snapshot.nome, uf: s.snapshot.uf },
+          revision: (last ? last.revision : 1) + 1, amendmentOf: p.code,
+        });
+        p.amendment = { changes: res.amendment, document, hash: Legis.documentHash(document), proposed_at: at };
+      }
+      await SimStorage.updateProposal(client, p);
+    }
+    const decisions = r.decisions;
+    if (Legis.canonical(decisions) !== Legis.canonical(s.decisions)) await SimStorage.saveDecisions(client, s.id, decisions);
+    log.info("legislative.vote", { session: s.id, month, voted: r.results.length, approved: r.results.filter((x) => x.result === "approved").length });
+    return { ...s, decisions };
+  }
+
+  /** executing → completed quando passa o prazo de implantação da proposta. */
+  static async _complete(client, s, now) {
+    if (!modelOf(s).LEGISLATIVE) return;
+    const at = now.toISOString();
+    for (const p of await SimStorage.listProposals(client, s.id, { status: ["executing"] })) {
+      if (p.executed_month != null && s.state.month >= p.executed_month - 1 + p.duration_months) {
+        await SimStorage.updateProposal(client, Legis.transition(p, "completed", { at, month: s.state.month }));
+      }
+    }
+  }
+
   static startClock() {
     if (this._timer || process.env.POLITICS_SWEEPER === "off" || process.env.POLITICS_SIM_CLOCK === "off") return;
     const first = setTimeout(() => void this.tick(), 90_000);
@@ -409,10 +644,12 @@ class PoliticsSimulatorService {
       await client.query("BEGIN");
       let s = await SimStorage.getSession(client, season.id, idUser, { forUpdate: true });
       if (!s) { await client.query("ROLLBACK"); return null; }
+      s = await this._legislate(client, s, now);
       const target = targetMonth(seasonDates(season), now, modelOf(s).months);
       if (s.state.month < target) {
         s = advance(s, target);
         await this._save(client, s);
+        await this._complete(client, s, now);
       }
       s = await fn(s, client);
       await client.query("COMMIT");
