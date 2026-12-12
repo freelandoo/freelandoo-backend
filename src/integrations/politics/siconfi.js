@@ -45,8 +45,10 @@ async function getItems(url, fetchImpl = fetch) {
 const dcaUrl = (year, anexo, cod) =>
   `${BASE}/dca?an_exercicio=${year}&no_anexo=${encodeURIComponent(`DCA-Anexo ${anexo}`)}&id_ente=${cod}`;
 
-const rgfUrl = (year, per, n, cod) =>
-  `${BASE}/rgf?an_exercicio=${year}&in_periodicidade=${per}&nr_periodo=${n}&co_tipo_demonstrativo=RGF` +
+// Município com menos de 50 mil habitantes pode entregar o "RGF Simplificado"
+// (semestral): mesmas contas do Anexo 02, outro tipo de demonstrativo.
+const rgfUrl = (year, per, n, cod, tipo = "RGF") =>
+  `${BASE}/rgf?an_exercicio=${year}&in_periodicidade=${per}&nr_periodo=${n}&co_tipo_demonstrativo=${encodeURIComponent(tipo)}` +
   `&no_anexo=${encodeURIComponent("RGF-Anexo 02")}&co_esfera=M&co_poder=E&id_ente=${cod}`;
 
 const RO = (dotted) => `RO${dotted}`; // receita orçamentária (exceto intra)
@@ -215,10 +217,11 @@ async function fetchCity(cod, { now = new Date(), fetchImpl, yearsBack = 3 } = {
     ]);
     let rgf = await getItems(rgfUrl(year, "Q", 3, cod), fetchImpl);
     if (!rgf.length) rgf = await getItems(rgfUrl(year, "S", 2, cod), fetchImpl);
+    if (!rgf.length) rgf = await getItems(rgfUrl(year, "S", 2, cod, "RGF Simplificado"), fetchImpl);
     const ref = dcaUrl(year, "I-C", cod);
     return { year, observations: deriveFiscal({ ic, id, ie, rgf }).map((o) => ({ ...o, year, source_ref: ref })) };
   }
   return null;
 }
 
-module.exports = { deriveFiscal, fetchCity, sumFunction, sumNature, dcaUrl };
+module.exports = { deriveFiscal, fetchCity, sumFunction, sumNature, dcaUrl, rgfUrl };

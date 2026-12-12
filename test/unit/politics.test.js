@@ -573,3 +573,23 @@ test("xlsx: escolhe a aba pelo nome via workbook.xml + rels", () => {
   assert.deepEqual(readXlsx(buf), [["dic"]]);
   assert.throws(() => readXlsx(buf, { sheet: "Nada" }), /não encontrada/);
 });
+
+test("SICONFI: cidade pequena cai no RGF Simplificado (semestral)", async () => {
+  const S = require("../../src/integrations/politics/siconfi");
+  assert.match(S.rgfUrl(2025, "S", 2, 3107000, "RGF Simplificado"), /co_tipo_demonstrativo=RGF%20Simplificado&/);
+  const asked = [];
+  const fetchImpl = async (url) => {
+    asked.push(url);
+    const simp = /RGF%20Simplificado/.test(url);
+    const dcaIC = /DCA-Anexo%20I-C/.test(url);
+    const items = dcaIC
+      ? [{ cod_conta: "TotalReceitas", conta: "x", valor: 1000, coluna: "Receitas Brutas Realizadas" }]
+      : simp
+        ? [{ cod_conta: "PercentualDaDCLSobreARCL", coluna: "Até o 2º Semestre", valor: 8.24 }]
+        : [];
+    return { ok: true, json: async () => ({ items, hasMore: false }) };
+  };
+  const res = await S.fetchCity(3107000, { now: new Date(Date.UTC(2026, 5, 1)), fetchImpl });
+  assert.equal(get(res.observations, "fis.dcl_rcl"), 8.24);
+  assert.ok(asked.some((u) => /RGF%20Simplificado/.test(u)));
+});
