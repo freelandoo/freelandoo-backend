@@ -120,6 +120,7 @@ async function check(name, fn) {
       assert.strictEqual(r.last_tick.from_month, 0);
       assert.strictEqual(r.last_tick.to_month, 13);
       assert.ok(Array.isArray(r.last_tick.alerts));
+      assert.ok(Array.isArray(r.last_tick.resolved)); // A6
       const m = await Svc.me(U(a), { now: day(10, 4) });
       assert.strictEqual(m.session.pending_results, false);
       assert.strictEqual(m.session.last_tick.to_month, 13);

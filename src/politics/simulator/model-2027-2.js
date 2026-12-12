@@ -13,7 +13,10 @@
 //      vem publicado. O PIB nunca entra no caixa.
 //
 // O 2027.1 continua congelado em `model.js`. Este só vale nas temporadas
-// criadas depois dele (rules.js).
+// criadas depois dele (rules.js). A fatia A6 (12/12/2026) ainda ampliou ESTE
+// modelo, antes de qualquer temporada jogá-lo (a 1ª é a 2027-01): outros 9
+// setores, conservação, nível com histerese e bairros sintéticos. Depois de
+// 01/01/2027, mudança aqui = versão nova.
 
 const M1 = require("./model");
 
@@ -26,6 +29,21 @@ const VERSION = "2027.2";
 const A = (key, label, o) => Object.freeze({
   key, label, sector: "saude", building: "hospital", kind: "action", competence: "atencao_basica", minLevel: 1, ...o,
 });
+/** Ação de outro setor (fatia A6). `conserve` = pontos de conservação do
+ * prédio por mês enquanto ligada (depois do `lag` do primeiro efeito, ou do
+ * próprio `conserveLag`); a conservação cai `CONSERVATION.decay` por mês. */
+const X = (sector, building, competence) => (key, label, o) => Object.freeze({
+  key, label, sector, building, kind: "action", competence, minLevel: 1, effects: [], ...o,
+});
+const EDU = X("educacao", "escola", "educacao_infantil_fundamental");
+const HAB = X("habitacao", "bairros", "zoneamento");
+const IND = X("industria", "polo_industrial", "incentivo_municipal");
+const COM = X("comercio", "centro_comercial", "incentivo_municipal");
+const ADM = X("administracao", "prefeitura", "iptu_iss_taxas");
+const TRA = X("transporte", "transporte", "transporte_municipal");
+const SEG = X("seguranca", "seguranca", "guarda_municipal");
+const SAN = X("saneamento", "saneamento", "saneamento_concessao");
+const RUR = X("rural", "rural", "incentivo_municipal");
 const ACTIONS = Object.freeze([
   A("contratar_medicos", "Contratar médicos e enfermagem", {
     setup: 1, setupMonths: 1, upkeep: 2, requiresLaw: true,
@@ -48,12 +66,119 @@ const ACTIONS = Object.freeze([
     effects: [{ to: "sau.internacoes_evitaveis", bands: 0.1, lag: 3, ramp: 6 }],
   }),
   A("manutencao", "Manutenção de equipamentos e leitos parados", {
-    setup: 3, setupMonths: 3, upkeep: 0.5, requiresLaw: false,
+    setup: 3, setupMonths: 3, upkeep: 0.5, requiresLaw: false, conserve: 1.2, conserveLag: 3,
     effects: [{ to: "sau.disponibilidade", bands: 0.15, lag: 3, ramp: 6 }],
   }),
   A("ampliar_leitos", "Ampliar a ala de internação", {
     setup: 80, setupMonths: 18, upkeep: 1.2, requiresLaw: true,
     effects: [{ to: "sau.disponibilidade", bands: 0.8, lag: 18, ramp: 6 }],
+  }),
+  // ── Fatia A6: os outros setores (3+ ações cada; hipóteses de jogo) ──
+  EDU("reforco_escolar", "Reforço escolar no contraturno", {
+    setup: 2, setupMonths: 2, upkeep: 1.5,
+    effects: [{ to: "edu.ideb_ai", bands: 0.3, lag: 6, ramp: 12 }, { to: "edu.ideb_af", bands: 0.2, lag: 9, ramp: 12 }, { to: "edu.evasao", bands: 0.2, lag: 3, ramp: 6 }],
+  }),
+  EDU("formacao_professores", "Formação continuada de professores", {
+    setup: 4, setupMonths: 4, upkeep: 1,
+    effects: [{ to: "edu.ideb_ai", bands: 0.3, lag: 12, ramp: 12 }, { to: "edu.ideb_af", bands: 0.3, lag: 12, ramp: 18 }],
+  }),
+  EDU("eja_alfabetizacao", "Alfabetização de jovens e adultos", {
+    setup: 3, setupMonths: 2, upkeep: 1,
+    effects: [{ to: "edu.alfabetizacao", bands: 0.4, lag: 12, ramp: 24 }],
+  }),
+  EDU("reforma_escolas", "Reforma e manutenção das escolas", {
+    setup: 30, setupMonths: 12, upkeep: 0.3, requiresLaw: true, conserve: 1.2, conserveLag: 3,
+    effects: [{ to: "edu.evasao", bands: 0.1, lag: 12, ramp: 6 }],
+  }),
+  HAB("urbanizacao", "Pavimentação e drenagem dos bairros", {
+    setup: 50, setupMonths: 18, upkeep: 0.5, requiresLaw: true, conserve: 1, conserveLag: 6,
+    effects: [{ to: "san.lixo", bands: 0.2, lag: 18, ramp: 6 }, { to: "san.agua", bands: 0.2, lag: 18, ramp: 6 }],
+  }),
+  HAB("busca_ativa_social", "Busca ativa do CRAS nos bairros", {
+    setup: 2, setupMonths: 2, upkeep: 1.5,
+    effects: [{ to: "ass.pobreza", bands: 0.3, lag: 6, ramp: 12 }],
+  }),
+  HAB("zeladoria", "Zeladoria e coleta nos bairros", {
+    setup: 1, setupMonths: 1, upkeep: 1, conserve: 0.8, conserveLag: 1,
+    effects: [{ to: "san.lixo", bands: 0.3, lag: 2, ramp: 4 }],
+  }),
+  IND("infraestrutura_polo", "Infraestrutura do distrito industrial", {
+    setup: 40, setupMonths: 12, upkeep: 0.5, requiresLaw: true, conserve: 1, conserveLag: 6, gdp: 0.0002, gdpLag: 12,
+    effects: [{ to: "eco.emprego_formal", bands: 0.3, lag: 12, ramp: 12 }],
+  }),
+  IND("qualificacao_profissional", "Qualificação profissional", {
+    setup: 3, setupMonths: 2, upkeep: 1, gdp: 0.0001, gdpLag: 9,
+    effects: [{ to: "eco.emprego_formal", bands: 0.3, lag: 6, ramp: 12 }],
+  }),
+  IND("licenca_rapida", "Licença rápida para indústria (desburocratização)", {
+    setup: 2, setupMonths: 3, upkeep: 0.2, ownRevenue: 0.005, ownRevenueLag: 6, gdp: 0.0001, gdpLag: 6,
+    effects: [{ to: "eco.emprego_formal", bands: 0.15, lag: 6, ramp: 6 }],
+  }),
+  COM("sala_empreendedor", "Sala do Empreendedor (abrir empresa em um dia)", {
+    setup: 1, setupMonths: 1, upkeep: 0.3, ownRevenue: 0.005, ownRevenueLag: 6,
+    effects: [{ to: "eco.emprego_formal", bands: 0.15, lag: 3, ramp: 6 }],
+  }),
+  COM("revitalizacao_centro", "Revitalização do centro comercial", {
+    setup: 25, setupMonths: 9, upkeep: 0.5, requiresLaw: true, conserve: 1, conserveLag: 3, gdp: 0.0001, gdpLag: 9,
+    effects: [{ to: "eco.emprego_formal", bands: 0.1, lag: 9, ramp: 6 }],
+  }),
+  COM("compras_locais", "Compras públicas de pequenos negócios locais", {
+    setup: 0, setupMonths: 1, upkeep: 0.5,
+    effects: [{ to: "eco.emprego_formal", bands: 0.15, lag: 3, ramp: 6 }],
+  }),
+  ADM("governo_digital", "Governo digital (serviços pela internet)", {
+    setup: 6, setupMonths: 6, upkeep: 0.3, ownRevenue: 0.01, ownRevenueLag: 6, conserve: 0.5, conserveLag: 6,
+  }),
+  ADM("recadastramento_iptu", "Recadastramento imobiliário do IPTU", {
+    setup: 3, setupMonths: 4, upkeep: 0.1, ownRevenue: 0.02, ownRevenueLag: 9,
+  }),
+  ADM("manutencao_predios", "Manutenção dos prédios públicos", {
+    setup: 4, setupMonths: 3, upkeep: 0.4, conserve: 1.2, conserveLag: 1,
+  }),
+  TRA("tapa_buraco", "Manutenção das vias (tapa-buraco)", {
+    setup: 2, setupMonths: 1, upkeep: 1, conserve: 1.5, conserveLag: 1,
+  }),
+  TRA("renovacao_frota", "Renovação da frota de ônibus", {
+    setup: 30, setupMonths: 12, upkeep: 0.5, requiresLaw: true, conserve: 1, conserveLag: 12,
+    effects: [{ to: "eco.emprego_formal", bands: 0.1, lag: 12, ramp: 6 }],
+  }),
+  TRA("semaforos", "Semáforos e sinalização", {
+    setup: 8, setupMonths: 6, upkeep: 0.3, conserve: 0.5, conserveLag: 6, gdp: 0.00005, gdpLag: 6,
+  }),
+  SEG("iluminacao_led", "Iluminação pública em LED", {
+    setup: 15, setupMonths: 6, upkeep: 0.3, requiresLaw: true, conserve: 1, conserveLag: 6,
+    effects: [{ to: "seg.homicidios", bands: 0.2, lag: 6, ramp: 12 }],
+  }),
+  SEG("videomonitoramento", "Videomonitoramento das praças e escolas", {
+    setup: 10, setupMonths: 6, upkeep: 0.5,
+    effects: [{ to: "seg.homicidios", bands: 0.2, lag: 6, ramp: 12 }],
+  }),
+  SEG("prevencao_juventude", "Esporte e cultura para a juventude (prevenção)", {
+    setup: 2, setupMonths: 2, upkeep: 1,
+    effects: [{ to: "seg.homicidios", bands: 0.2, lag: 12, ramp: 18 }, { to: "edu.evasao", bands: 0.1, lag: 6, ramp: 12 }],
+  }),
+  SAN("caca_vazamentos", "Caça-vazamentos e manutenção das redes", {
+    setup: 3, setupMonths: 3, upkeep: 0.5, conserve: 1.2, conserveLag: 3,
+    effects: [{ to: "san.agua", bands: 0.15, lag: 6, ramp: 6 }],
+  }),
+  SAN("coleta_seletiva", "Coleta seletiva e ecopontos", {
+    setup: 2, setupMonths: 2, upkeep: 1,
+    effects: [{ to: "san.lixo", bands: 0.3, lag: 3, ramp: 6 }],
+  }),
+  SAN("ligacoes_esgoto", "Ligações domiciliares de esgoto", {
+    setup: 40, setupMonths: 18, upkeep: 0.5, requiresLaw: true,
+    effects: [{ to: "san.esgoto", bands: 0.5, lag: 18, ramp: 12 }, { to: "san.tratamento", bands: 0.2, lag: 18, ramp: 12 }, { to: "sau.mortalidade_infantil", bands: 0.1, lag: 24, ramp: 12 }],
+  }),
+  RUR("estradas_vicinais", "Estradas vicinais", {
+    setup: 20, setupMonths: 9, upkeep: 0.5, requiresLaw: true, conserve: 1.5, conserveLag: 3, gdp: 0.0001, gdpLag: 9,
+  }),
+  RUR("assistencia_tecnica", "Assistência técnica ao produtor rural", {
+    setup: 1, setupMonths: 1, upkeep: 0.8, gdp: 0.0001, gdpLag: 9,
+    effects: [{ to: "eco.emprego_formal", bands: 0.1, lag: 9, ramp: 12 }],
+  }),
+  RUR("cisternas", "Poços e cisternas na zona rural", {
+    setup: 10, setupMonths: 6, upkeep: 0.2,
+    effects: [{ to: "san.agua", bands: 0.2, lag: 6, ramp: 6 }],
   }),
 ]);
 
@@ -66,8 +191,40 @@ const SECTORS = Object.freeze({
     targetOccupancy: 0.85,      // acima disto o hospital perde rendimento
     minFactor: 0.4,             // pior rendimento de uma ação com o hospital lotado
     metrics: Object.freeze(["sau.disponibilidade", "sau.atencao_basica", "sau.internacoes_evitaveis", "sau.mortalidade_infantil"]),
+    envelope: "saude",
   }),
+  // Fatia A6. `metrics` = indicadores do retrato que contam para o nível;
+  // `info` = mostrados sem cor (não entram no nível); `envelope` = de onde sai a verba.
+  educacao: Object.freeze({ building: "escola", envelope: "educacao",
+    metrics: Object.freeze(["edu.ideb_ai", "edu.ideb_af", "edu.alfabetizacao", "edu.evasao", "edu.creches"]) }),
+  habitacao: Object.freeze({ building: "bairros", envelope: "assistencia",
+    metrics: Object.freeze(["san.agua", "san.esgoto", "san.lixo", "ass.pobreza"]) }),
+  industria: Object.freeze({ building: "polo_industrial", envelope: "economia",
+    metrics: Object.freeze(["eco.emprego_formal"]), info: Object.freeze(["eco.vab_industria", "eco.empresas"]) }),
+  comercio: Object.freeze({ building: "centro_comercial", envelope: "economia",
+    metrics: Object.freeze(["eco.emprego_formal"]), info: Object.freeze(["eco.vab_servicos", "eco.salario_medio"]) }),
+  administracao: Object.freeze({ building: "prefeitura", envelope: "maquina",
+    metrics: Object.freeze(["fis.resultado", "fis.pessoal_rcl", "fis.dcl_rcl", "fis.investimento_pct"]) }),
+  transporte: Object.freeze({ building: "transporte", envelope: "transporte", metrics: Object.freeze([]) }),
+  seguranca: Object.freeze({ building: "seguranca", envelope: "seguranca", metrics: Object.freeze(["seg.homicidios"]) }),
+  saneamento: Object.freeze({ building: "saneamento", envelope: "saneamento",
+    metrics: Object.freeze(["san.agua", "san.esgoto", "san.tratamento", "san.lixo"]) }),
+  rural: Object.freeze({ building: "rural", envelope: "economia", metrics: Object.freeze([]), info: Object.freeze(["eco.vab_agro"]) }),
 });
+
+/** Conservação dos prédios (fatia A6), 0–100, só visual e de alerta: não entra
+ * na nota. Começa ESTIMADA pela capacidade de investimento do retrato (a rede
+ * física real não vem publicada): `start + perInvPoint × (invest% − 5)`, entre
+ * `min` e `max`. Cai `decay` por mês; as ações de manutenção repõem. */
+const CONSERVATION = Object.freeze({ start: 60, perInvPoint: 2, min: 35, max: 80, decay: 0.5, low: 40, critical: 25 });
+
+/** Nível visual 1–5 (fatia A6). Qualidade composta q ∈ [0,1] = média da régua
+ * dos indicadores (peso `wIndicators`) + conservação (resto). Cortes entre os
+ * níveis em `cuts`; histerese = para mudar, q precisa passar `hysteresis` do corte. */
+const LEVELS = Object.freeze({ cuts: Object.freeze([0.2, 0.4, 0.6, 0.8]), hysteresis: 0.04, wIndicators: 0.75, saturationPenalty: 0.15 });
+
+/** Bairros sintéticos: quantos (pela população) e quanto cada um desvia da média. */
+const NEIGHBORHOODS = Object.freeze({ perPop: 25000, min: 3, max: 8, spreadBands: 0.6 });
 
 /** Teto físico dos leitos: perto dele, cada leito novo rende menos (saturação). */
 const BOUNDS = Object.freeze({ ...M1.BOUNDS, "sau.disponibilidade": [0, 6] });
@@ -77,6 +234,9 @@ const MODEL = Object.freeze({
   VERSION,
   ACTIONS,
   SECTORS,
+  CONSERVATION,
+  LEVELS,
+  NEIGHBORHOODS,
   BOUNDS,
   LEDGER: true,
   /** Legislativo (fatia A4). Limiar e pesos da nota branda; `creditPct` = linha
@@ -87,7 +247,7 @@ const MODEL = Object.freeze({
     threshold: 50, amendBand: 15, creditPct: 3, magnitudeRef: 10, viabilityPerPoint: 5,
     weights: Object.freeze({ viabilidade: 0.35, magnitude: 0.25, coerencia: 0.2, apoio: 0.2 }),
   }),
-  calibrationNotes: `${M1.calibrationNotes} 2027.2: ações do hospital, lotação (internações × 5 dias ÷ leitos; meta de 85%) e ledger em centavos, também como hipóteses de jogo.`,
+  calibrationNotes: `${M1.calibrationNotes} 2027.2: ações do hospital, lotação (internações × 5 dias ÷ leitos; meta de 85%) e ledger em centavos, também como hipóteses de jogo. A6: ações dos outros 9 setores, conservação dos prédios (estimada) e bairros sintéticos, também hipóteses.`,
 });
 
 module.exports = MODEL;

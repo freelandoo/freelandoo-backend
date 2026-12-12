@@ -94,7 +94,10 @@ test("A3: hospital lotado vira 'saturado' com alerta crítico estável", () => {
   assert.equal(h.status, "saturado");
   assert.equal(h.alerts[0].id, "saude.leitos_lotados");
   assert.equal(h.alerts[0].severity, "critico");
-  assert.ok(buildings.filter((b) => b.id !== "hospital").every((b) => b.status === "em_breve" && b.level === null));
+  // A6: só imprensa, praça, fiscalização e residência continuam em_breve; o Legislativo é função de contexto.
+  const later = buildings.filter((b) => b.status === "em_breve").map((b) => b.id).sort();
+  assert.deepEqual(later, ["fiscalizacao", "imprensa", "praca", "residencia"]);
+  assert.equal(buildings.find((b) => b.id === "legislativo").status, "funcional");
 });
 
 test("A3: cada ação tem custo em centavos (inteiro), atraso e efeito; 4+ no hospital", () => {

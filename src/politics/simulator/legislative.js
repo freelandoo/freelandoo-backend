@@ -187,7 +187,7 @@ function costs(snapshot, state, current, c, model) {
     initial += ini;
     monthly += rec;
     items.push({ key, label: def.label || humanize(key), cost_initial_cents: ini, cost_recurring_cents: rec,
-      setup_months: def.setupMonths, lag_months: Math.min(...(def.effects || [{ lag: 0 }]).map((e) => e.lag)), requires_law: !!def.requiresLaw });
+      setup_months: def.setupMonths, lag_months: Math.min(...(def.effects?.length ? def.effects : [{ lag: def.conserveLag || 0 }]).map((e) => e.lag)), requires_law: !!def.requiresLaw });
   }
   for (const key of [...(c.programs_off || []), ...(c.actions_off || [])]) {
     if (!isActive(state, key)) continue;

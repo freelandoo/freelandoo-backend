@@ -51,7 +51,8 @@ const dimin = (z) => Math.sign(z) * Math.log1p(Math.abs(z)); // retorno decresce
 // ─── Retrato ─────────────────────────────────────────────────────────────────
 const FISCAL_SIM = ["fis.resultado", "fis.pessoal_rcl", "fis.dcl_rcl", "fis.investimento_pct"];
 /** Contagens sem regra que o setor saúde usa (capacidade e demanda). */
-const RAW_KEYS = ["sau.leitos_n", "sau.internacoes_sus_n"];
+// A6: e as contagens de contexto da indústria, do comércio e do rural (sem cor).
+const RAW_KEYS = ["sau.leitos_n", "sau.internacoes_sus_n", "eco.vab_industria", "eco.vab_servicos", "eco.vab_agro", "eco.empresas", "eco.salario_medio"];
 
 /**
  * Retrato inicial a partir do payload de `PoliticsService.getMunicipio`
@@ -197,7 +198,7 @@ function initState(snapshot, seed, model = DEFAULT_MODEL) {
   const values = {};
   for (const [k, i] of Object.entries(snapshot.indicators)) values[k] = i.value;
   const dcl = snapshot.indicators["fis.dcl_rcl"]?.value;
-  return {
+  const st = {
     modelVersion: model.VERSION,
     seed: Number(seed) >>> 0,
     month: 0,
@@ -220,6 +221,14 @@ function initState(snapshot, seed, model = DEFAULT_MODEL) {
     values,
     ...(model.LEDGER ? { cashCents: 0, ledger: [], ledgerTotals: {} } : {}),
   };
+  // A6: conservação dos prédios, nível com histerese e alertas abertos.
+  if (model.CONSERVATION) {
+    st.conservation = Sectors.initConservation(snapshot, model);
+    st.levels = {};
+    st.alertSince = {};
+    Sectors.commitMonth(snapshot, st, defaultDecisions(snapshot), model);
+  }
+  return st;
 }
 
 const clone = (o) => JSON.parse(JSON.stringify(o));
@@ -302,6 +311,7 @@ function stepMonth(snapshot, prev, decisions, model = DEFAULT_MODEL) {
     if (def.ownRevenue && age >= (def.ownRevenueLag || 0)) progOwn *= 1 + def.ownRevenue;
     if (def.gdp && age >= (def.gdpLag || 0)) progGdp += def.gdp;
   }
+  Sectors.stepConservation(s, m, model); // A6 (só modelos com CONSERVATION)
 
   // 3) Receita do mês.
   s.transferShocks = s.transferShocks.filter((t) => t.until >= m);
@@ -438,6 +448,7 @@ function stepMonth(snapshot, prev, decisions, model = DEFAULT_MODEL) {
     s.pending = { key: ev.key, month: m };
   }
 
+  if (model.CONSERVATION) Sectors.commitMonth(snapshot, s, decisions, model); // A6: nível e alertas só mudam no fim do mês
   s.decisionLog.push({ month: m, ...decisions });
   return s;
 }

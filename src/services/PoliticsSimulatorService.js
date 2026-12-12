@@ -318,6 +318,7 @@ class PoliticsSimulatorService {
    */
   static async _step(client, s, now, goal, { closing = false } = {}) {
     const from = s.state.month;
+    const before = tickAlerts(s);
     let x = await this._legislate(client, s, now);
     const voted = x._voted || [];
     delete x._voted;
@@ -334,6 +335,9 @@ class PoliticsSimulatorService {
       date: day.date, at: now.toISOString(), from_month: from, to_month: x.state.month,
       voted, completed, alerts: tickAlerts(x), closed: closing || x.state.month >= modelOf(x).months,
     };
+    // A6: alertas que fecharam sozinhos (a condição melhorou) desde o último passo.
+    const open = new Set(summary.alerts.map((a) => `${a.building}:${a.id}`));
+    summary.resolved = before.filter((a) => !open.has(`${a.building}:${a.id}`)).map((a) => ({ building: a.building, id: a.id, title: a.title }));
     await SimStorage.saveTick(client, x.id, day.date, summary);
     return { ...x, last_tick: summary, last_tick_date: day.date };
   }
@@ -504,10 +508,10 @@ class PoliticsSimulatorService {
     });
   }
 
-  /** GET /me/sector/:sector — por enquanto só "saude" (os outros na A6). */
+  /** GET /me/sector/:sector — os 10 setores de gestão + o Legislativo (A6). */
   static async sector(user, sector, { now = new Date() } = {}) {
     if (!Sectors.SECTOR_IDS.includes(sector)) return { error: "Setor desconhecido.", statusCode: 400 };
-    if (!Sectors.READY.includes(sector)) return { error: "Este setor ainda não abriu no simulador.", statusCode: 404, code: "setor_em_breve" };
+    if (!Sectors.READY.includes(sector)) return { error: "Este setor ainda não abriu no simulador.", statusCode: 404, code: "setor_em_breve", opens_in: Sectors.LATER[sector] || null };
     return runWithLogs(log, "sector", () => ({ id_user: user?.id_user, sector }), async () => {
       const season = await SimStorage.ensureSeason(pool, seasonOf(now), Rules.CURRENT);
       const s = await this._withSession(season, user.id_user, now, (x) => x);
@@ -515,7 +519,7 @@ class PoliticsSimulatorService {
       const model = modelOf(s);
       return {
         month: s.state.month, model_version: s.model_version,
-        ...Sectors.healthSector(s.snapshot, s.state, s.decisions, model),
+        ...Sectors.sectorPanel(sector, s.snapshot, s.state, s.decisions, model),
       };
     });
   }
