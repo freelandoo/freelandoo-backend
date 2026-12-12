@@ -32,6 +32,7 @@ const SectorSummary = require("../politics/simulator/sectorSummary");
 const Attributes = require("../politics/simulator/attributes");
 const ProposalUi = require("../politics/simulator/proposalUi");
 const Development = require("../politics/simulator/development");
+const Wardrobe = require("../politics/simulator/wardrobe");
 const siconfi = require("../integrations/politics/siconfi");
 const { seasonOf, targetMonth, localDayIndex, localParts, localMidnight } = require("../politics/simulator/season");
 const { createLogger, runWithLogs } = require("../utils/logger");
@@ -782,6 +783,105 @@ class PoliticsSimulatorService {
           cents: -c.price_cents, dedup_key: `compra:${item}`, meta: { item, label: c.label } });
         await client.query("COMMIT");
         return { item: { ...c, owned: true }, balance_cents: bal.legitimo_cents - c.price_cents };
+      } catch (err) {
+        await client.query("ROLLBACK").catch(() => {});
+        throw err;
+      } finally {
+        client.release();
+      }
+    });
+  }
+
+  // ─── A8 (RPG): guarda-roupa do personagem ─────────────────────────────────
+  /** Estado do guarda-roupa do usuário (vale para todas as temporadas). */
+  static async _wardrobeOf(db, idUser, { lock = false } = {}) {
+    const [purchased, row, bal] = await Promise.all([
+      SimStorage.ownedWardrobe(db, idUser), SimStorage.getWardrobe(db, idUser, { lock }), SimStorage.walletBalances(db, idUser),
+    ]);
+    const owned = Wardrobe.ownedSet(purchased);
+    return { owned, equipped: Wardrobe.sanitizeEquipped(row?.equipped, owned), appearance: Wardrobe.sanitizeAppearance(row?.appearance),
+      balance_cents: Ethics.balances(bal).legitimo_cents };
+  }
+
+  /** GET /me/wardrobe — catálogo, posse, o que veste e a aparência. Funciona sem sessão. Só lê. */
+  static async wardrobe(user) {
+    return runWithLogs(log, "wardrobe", () => ({ id_user: user?.id_user }), async () =>
+      Wardrobe.wardrobeView(await this._wardrobeOf(pool, user.id_user)));
+  }
+
+  /** POST /me/wardrobe/purchases {item, client_key?} — compra com o patrimônio legítimo (preço fixo, idempotente). */
+  static async wardrobePurchase(user, body = {}, { now = new Date() } = {}) {
+    const item = String(body?.item ?? "");
+    const it = Wardrobe.itemOf(item);
+    if (!it) return { error: "Peça desconhecida.", statusCode: 400, code: "item_desconhecido" };
+    const extra = Object.keys(body || {}).filter((k) => !["item", "client_key"].includes(k));
+    if (extra.length) return { error: `Campo desconhecido: ${extra.join(", ")}.`, statusCode: 400, code: "campo_desconhecido" };
+    if (!it.for_sale) return { error: "A cabeça é aparência: escolha em vestir, não se compra.", statusCode: 400, code: "nao_vende" };
+    return runWithLogs(log, "wardrobePurchase", () => ({ id_user: user?.id_user, item }), async () => {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        await SimStorage.lockWallet(client, user.id_user);
+        const owned = Wardrobe.ownedSet(await SimStorage.ownedWardrobe(client, user.id_user));
+        const bal = Ethics.balances(await SimStorage.walletBalances(client, user.id_user));
+        if (owned.has(item)) {
+          await client.query("COMMIT");
+          return { item: { ...it, owned: true }, balance_cents: bal.legitimo_cents, idempotent: true };
+        }
+        if (bal.legitimo_cents < it.price_cents) {
+          await client.query("ROLLBACK");
+          return { error: "Patrimônio legítimo insuficiente.", statusCode: 409, code: "saldo_insuficiente", balance_cents: bal.legitimo_cents, price_cents: it.price_cents };
+        }
+        await SimStorage.insertWalletEntry(client, user.id_user, { season_id: seasonOf(now), kind: "compra", class: "legitimo",
+          cents: -it.price_cents, dedup_key: `roupa:${item}`, meta: { item, label: it.label, wardrobe: true, slot: it.slot } });
+        await client.query("COMMIT");
+        return { item: { ...it, owned: true }, balance_cents: bal.legitimo_cents - it.price_cents };
+      } catch (err) {
+        await client.query("ROLLBACK").catch(() => {});
+        throw err;
+      } finally {
+        client.release();
+      }
+    });
+  }
+
+  /** PUT /me/wardrobe/equipped {slot, item|null} — veste (só peça possuída; acessório pode ficar vazio). */
+  static async wardrobeEquip(user, body = {}) {
+    return runWithLogs(log, "wardrobeEquip", () => ({ id_user: user?.id_user, slot: body?.slot }), async () => {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        await SimStorage.lockWallet(client, user.id_user); // mesma trava da compra: posse e equipado andam juntos
+        const w = await this._wardrobeOf(client, user.id_user, { lock: true });
+        const v = Wardrobe.validateEquip(body, w.owned);
+        if (v.error) { await client.query("ROLLBACK"); return v; }
+        const equipped = { ...w.equipped, [v.slot]: v.item };
+        await SimStorage.saveWardrobe(client, user.id_user, { equipped, appearance: w.appearance });
+        await client.query("COMMIT");
+        return { equipped };
+      } catch (err) {
+        await client.query("ROLLBACK").catch(() => {});
+        throw err;
+      } finally {
+        client.release();
+      }
+    });
+  }
+
+  /** PUT /me/appearance {skin?, hair_color?} — aparência (grátis; rosto, cabelo e barba vêm da peça da cabeça). */
+  static async setAppearance(user, body = {}) {
+    const v = Wardrobe.validateAppearance(body);
+    if (v.error) return v;
+    return runWithLogs(log, "setAppearance", () => ({ id_user: user?.id_user }), async () => {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        await SimStorage.lockWallet(client, user.id_user);
+        const w = await this._wardrobeOf(client, user.id_user, { lock: true });
+        const appearance = { ...w.appearance, ...v.patch };
+        await SimStorage.saveWardrobe(client, user.id_user, { equipped: w.equipped, appearance });
+        await client.query("COMMIT");
+        return { appearance };
       } catch (err) {
         await client.query("ROLLBACK").catch(() => {});
         throw err;

@@ -588,13 +588,34 @@ module.exports = {
   async ownedCosmetics(db, idUser) {
     const r = await db.query(
       `SELECT meta->>'item' AS item, created_at FROM public.tb_pol_sim_wallet_entry
-        WHERE id_user = $1 AND kind = 'compra' ORDER BY id`,
+        WHERE id_user = $1 AND kind = 'compra' AND dedup_key LIKE 'compra:%' ORDER BY id`, // A8: roupa (roupa:<peça>) não é bem da residência
       [idUser]
     );
     return r.rows;
   },
 
   /** Trava as linhas da carteira do usuário (compra e multa não correm juntas). */
+  // ─── A8: guarda-roupa ───
+  async ownedWardrobe(db, idUser) {
+    const r = await db.query(
+      `SELECT substring(dedup_key FROM 7) AS item FROM public.tb_pol_sim_wallet_entry
+        WHERE id_user = $1 AND kind = 'compra' AND dedup_key LIKE 'roupa:%' ORDER BY id`,
+      [idUser]
+    );
+    return r.rows.map((x) => x.item);
+  },
+  async getWardrobe(db, idUser, { lock = false } = {}) {
+    const r = await db.query(`SELECT equipped, appearance FROM public.tb_pol_sim_wardrobe WHERE id_user = $1${lock ? " FOR UPDATE" : ""}`, [idUser]);
+    return r.rows[0] || null;
+  },
+  async saveWardrobe(db, idUser, { equipped, appearance }) {
+    await db.query(
+      `INSERT INTO public.tb_pol_sim_wardrobe (id_user, equipped, appearance) VALUES ($1,$2,$3)
+       ON CONFLICT (id_user) DO UPDATE SET equipped = EXCLUDED.equipped, appearance = EXCLUDED.appearance, updated_at = NOW()`,
+      [idUser, equipped, appearance]
+    );
+  },
+
   async lockWallet(db, idUser) {
     await db.query(`SELECT pg_advisory_xact_lock(hashtext('pol_sim_wallet:' || $1::text))`, [idUser]);
   },

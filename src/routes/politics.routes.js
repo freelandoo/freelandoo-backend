@@ -55,6 +55,11 @@ router.get("/simulator/me/news", authMiddleware, send((req) => PoliticsSimulator
 // A9: patrimônio virtual (fictício), dilemas éticos e fiscalização.
 router.get("/simulator/me/wallet", authMiddleware, send((req) => PoliticsSimulatorService.wallet(req.user)));
 router.post("/simulator/me/wallet/purchases", authMiddleware, rateLimit.politics, send((req) => PoliticsSimulatorService.purchase(req.user, req.body || {})));
+// A8 (RPG): guarda-roupa do personagem (só aparência; compra com o patrimônio legítimo).
+router.get("/simulator/me/wardrobe", authMiddleware, send((req) => PoliticsSimulatorService.wardrobe(req.user)));
+router.post("/simulator/me/wardrobe/purchases", authMiddleware, rateLimit.politics, send((req) => PoliticsSimulatorService.wardrobePurchase(req.user, req.body || {})));
+router.put("/simulator/me/wardrobe/equipped", authMiddleware, rateLimit.politics, send((req) => PoliticsSimulatorService.wardrobeEquip(req.user, req.body || {})));
+router.put("/simulator/me/appearance", authMiddleware, rateLimit.politics, send((req) => PoliticsSimulatorService.setAppearance(req.user, req.body || {})));
 router.get("/simulator/me/dilemmas", authMiddleware, send((req) => PoliticsSimulatorService.dilemmas(req.user, req.query || {})));
 router.get("/simulator/me/dilemmas/:id", authMiddleware, send((req) => PoliticsSimulatorService.dilemma(req.user, String(req.params.id))));
 router.post("/simulator/me/dilemmas/:id", authMiddleware, rateLimit.politics,

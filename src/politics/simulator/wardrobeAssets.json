@@ -1,0 +1,62 @@
+{
+ "versao": 1,
+ "base_url": "/simulador-3d/avatar/",
+ "gerado": "2026-12-12T21:50:35.670Z",
+ "esqueleto": "mixamorig (65 ossos)",
+ "altura_m": 1.78,
+ "frente": "+Z glTF",
+ "pele_material_prefixo": "sim3d_pele",
+ "skeleton": {
+  "file": "esqueleto-idle-679fbdf6.glb",
+  "sha256": "679fbdf6bf76ed1f40fee89c11ed15d9c61fc5815147a14cd600e8b0a19e5908",
+  "bytes": 57584,
+  "clips": [
+   "idle"
+  ]
+ },
+ "pieces": {
+  "cabeca_curto": {
+   "file": "cabeca-curto-7f976473.glb",
+   "sha256": "7f9764730545bc07e33e750c25d02c655f1f15123304ddc9df79202e8d76beeb",
+   "bytes": 1778424,
+   "thumb": "cabeca-curto-7f976473.webp",
+   "tris": 2682,
+   "materials": [
+    "tripo_mat_01a26c17-b39d-7ee1-9026-f5338ebcc1b2",
+    "sim3d_pele_cabeca"
+   ]
+  },
+  "calca_jeans": {
+   "file": "calca-jeans-ce91dcdf.glb",
+   "sha256": "ce91dcdfb2c9160222b4ae758fcbd929ddc771d8db8abe5005230aede8de6dc7",
+   "bytes": 248692,
+   "thumb": "calca-jeans-ce91dcdf.webp",
+   "tris": 1909,
+   "materials": [
+    "tripo_mat_01a26c17-b74e-79a5-93dc-37094a4ad859"
+   ]
+  },
+  "tenis_casual": {
+   "file": "tenis-casual-66533f98.glb",
+   "sha256": "66533f98e7dd2816b639b88005106d75f05ac9b54733f0f2b0bcb8dfecf4e844",
+   "bytes": 307440,
+   "thumb": "tenis-casual-66533f98.webp",
+   "tris": 2873,
+   "materials": [
+    "tripo_mat_01a26c17-b90a-7405-8cd5-8ecfca143d57",
+    "sim3d_meia"
+   ]
+  },
+  "tronco_social": {
+   "file": "tronco-social-6d67f2cc.glb",
+   "sha256": "6d67f2ccf11322e28cf304661a22a5c6fdab10e577a812abe71ce729849219c7",
+   "bytes": 932900,
+   "thumb": "tronco-social-6d67f2cc.webp",
+   "tris": 5605,
+   "materials": [
+    "tripo_mat_01a26c17-b58b-7e3c-92c4-96830fce6c60",
+    "sim3d_pele_maos"
+   ]
+  }
+ }
+}
