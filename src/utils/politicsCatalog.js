@@ -140,8 +140,8 @@ const SOURCES = Object.freeze({
     name: "SINISA (antigo SNIS)",
     url: "https://www.gov.br/cidades/pt-br/acesso-a-informacao/acoes-e-programas/saneamento/sinisa",
     frequency: "anual",
-    status: "pending",
-    note: "Tratamento de esgoto e perdas. Cobertura de água/esgoto/lixo vem do Censo 2022 enquanto isso.",
+    status: "active",
+    note: "Planilha anual (sem API), módulo Esgotamento Sanitário, base municipal. Cobertura de água/esgoto/lixo vem do Censo 2022.",
   },
   tce: {
     name: "Tribunais de Contas",
@@ -295,7 +295,10 @@ const INDICATORS = Object.freeze([
     direction: "higher", rule: { green: 90, yellow: 60 },
     method: "Censo 2022, SIDRA 6805 (rede geral, pluvial ou fossa ligada à rede). Meta do Marco Legal: 90% até 2033.",
   }),
-  I("san.tratamento", "saneamento", "Esgoto tratado", "pct", "sinisa", { direction: "higher", rule: { green: 90, yellow: 60 } }),
+  I("san.tratamento", "saneamento", "Esgoto tratado", "pct", "sinisa", {
+    direction: "higher", rule: { green: 90, yellow: 60 },
+    method: "SINISA IES2003: esgoto tratado ÷ água consumida (o antigo índice de esgoto tratado do SNIS). Cidade cujo prestador não respondeu fica sem dado. Meta do Marco Legal: 90% até 2033.",
+  }),
   I("san.lixo", "saneamento", "Domicílios com coleta de lixo", "pct", "ibge_sidra", {
     direction: "higher", rule: { green: 98, yellow: 90 },
     method: "Censo 2022, SIDRA 6892 (coletado).",

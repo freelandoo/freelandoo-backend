@@ -416,3 +416,18 @@ test("APS: volta mês a mês até achar a competência publicada", async () => {
   const obs = APS.toObservations(comp, rows, [3550308, 1100015]);
   assert.deepEqual(obs.map((o) => [o.cod, o.key, o.year, o.value]), [[3550308, "sau.atencao_basica", 2026, 59.03]]);
 });
+
+test("SINISA: IES2003 do ano de referência; 'Não calculado' é sem dado", () => {
+  const S = require("../../src/integrations/politics/sinisa");
+  const rows = [
+    [null, null, "Ano de referência 2024"],
+    ["cod_IBGE", "Município", "IES2002", "IES2003"],
+    [3550308, "São Paulo", 76.06, 66.32],
+    [1100056, "Cerejeiras", 59.5, "Não calculado (divisão por zero)"],
+    [1100015, "X", 10, 104.2],
+  ];
+  assert.deepEqual(S.parseTratamento(rows).map((o) => [o.cod, o.key, o.year, o.value]), [
+    [3550308, "san.tratamento", 2024, 66.32],
+    [1100015, "san.tratamento", 2024, 100],
+  ]);
+});
