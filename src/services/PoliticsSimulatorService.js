@@ -25,6 +25,7 @@ const Press = require("../politics/simulator/press");
 const Ethics = require("../politics/simulator/ethics");
 const Career = require("../politics/simulator/career");
 const Regional = require("../politics/simulator/regional");
+const Invariants = require("../politics/simulator/invariants");
 const siconfi = require("../integrations/politics/siconfi");
 const { seasonOf, targetMonth, localDayIndex, localParts, localMidnight } = require("../politics/simulator/season");
 const { createLogger, runWithLogs } = require("../utils/logger");
@@ -36,12 +37,16 @@ const SEASON_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 const RANK_CACHE_MS = 60_000;
 const TICK_LEASE_S = 180;
 const TICK_DEADLINE_H = 2; // prazo de processamento: 02:00 de São Paulo
+// A12: sessões processadas ao mesmo tempo no lote (o pool do banco tem 25; sobra para as rotas).
+const TICK_CONCURRENCY = Math.max(1, Math.min(8, Number.parseInt(process.env.POLITICS_SIM_TICK_CONCURRENCY || "4", 10) || 4));
 const TICK_OWNER = `${process.env.RAILWAY_REPLICA_ID || require("node:os").hostname()}:${process.pid}`;
 const rankCache = new Map(); // chave da consulta → { at, rows }
 const ENTE_STALE_MS = 30 * 86_400_000; // retrato estadual/federal: SICONFI do ente, revisto a cada 30 dias
 const ENTE_RETRY_MS = 3_600_000;       // falhou: tenta de novo depois de 1 h
 const enteInflight = new Map();        // cod → Promise (uma busca por ente de cada vez)
 const ROLE_RE = /^(prefeito|governador|presidente)$/;
+// A12: link de imagem que sai em rota pública só http(s) ou caminho do próprio site (nunca javascript:/data:).
+const safeUrl = (u) => (typeof u === "string" && /^(https?:\/\/|\/(?!\/))[^\s"'<>]*$/i.test(u) ? u : null);
 
 /** O cargo da sessão (A11): esfera, casa legislativa, tributo e o ente governado. */
 function officeOf(s) {
@@ -433,13 +438,20 @@ class PoliticsSimulatorService {
           seasonId: season.id, target, months, limit, queued: Legis.QUEUED, cutoff: day.cutoff, skip,
         });
         if (!ids.length) { more = false; break; }
-        for (const id of ids) {
-          if (Date.now() - t0 > budgetMs) break;
-          const res = await this._processById(id, season.id, target, now);
-          if (res.kind === "locked" || res.kind === "failed") skip.push(id);
-          out[res.kind] += 1;
-          out.voted += res.voted || 0;
-        }
+        // A12: algumas sessões ao mesmo tempo (cada uma na própria transação e
+        // com a linha travada; sessões não dividem estado). Carga medida em
+        // `scripts/politics-sim-load.js`.
+        let next = 0;
+        const worker = async () => {
+          while (next < ids.length && Date.now() - t0 <= budgetMs) {
+            const id = ids[next++];
+            const res = await this._processById(id, season.id, target, now);
+            if (res.kind === "locked" || res.kind === "failed") skip.push(id);
+            out[res.kind] += 1;
+            out.voted += res.voted || 0;
+          }
+        };
+        await Promise.all(Array.from({ length: Math.min(TICK_CONCURRENCY, ids.length) }, worker));
         const ok = await SimStorage.touchTickRun(pool, run.id, owner, { leaseSeconds: TICK_LEASE_S, counts: mergeCounts(run.counts, out) });
         if (!ok) { out.busy = true; return out; } // outra instância assumiu
       }
@@ -473,6 +485,9 @@ class PoliticsSimulatorService {
       const closing = s.season_id !== currentSeasonId;
       const done = await this._step(client, s, now, closing ? modelOf(s).months : target, { closing });
       await client.query("COMMIT");
+      // A12: alarme (só registra; não bloqueia o lote nem corrige nada).
+      const bad = Invariants.ledger(done.state);
+      if (bad.length) log.error("tick.invariant", { id, violations: bad.slice(0, 3) });
       const t = done.last_tick;
       const voted = t ? t.voted.length : 0;
       return { kind: closing ? "closed" : (t && t.to_month > t.from_month ? "advanced" : "touched"), voted };
@@ -720,7 +735,7 @@ class PoliticsSimulatorService {
   /** POST /me/wallet/purchases {item, client_key?} — compra cosmética com o patrimônio legítimo. */
   static async purchase(user, body = {}, { now = new Date() } = {}) {
     const item = String(body.item ?? "");
-    const c = Ethics.COSMETIC_BY_KEY[item];
+    const c = Object.hasOwn(Ethics.COSMETIC_BY_KEY, item) ? Ethics.COSMETIC_BY_KEY[item] : null; // A12: nunca herda do protótipo
     if (!c) return { error: "Item desconhecido.", statusCode: 400, code: "item_desconhecido" };
     const extra = Object.keys(body).filter((k) => !["item", "client_key"].includes(k));
     if (extra.length) return { error: `Campo desconhecido: ${extra.join(", ")}.`, statusCode: 400, code: "campo_desconhecido" };
@@ -923,7 +938,7 @@ class PoliticsSimulatorService {
           });
         }
         const snap = Object.values(snaps).flat();
-        for (const r of snap) await SimStorage.insertSnapshotRow(client, r);
+        await SimStorage.insertSnapshotRows(client, snap); // A12: em lote (10 mil linhas = poucos comandos)
         const promos = [];
         if (model.CAREER) {
           for (const r of snap) {
@@ -1117,7 +1132,7 @@ class PoliticsSimulatorService {
       const u = car && car.visibility === "privado" ? null : await SimStorage.userById(db, p.id_user);
       return {
         npc: false, role, label: Career.ROLES[role], season: seasonId, from_season: p.season_id, position: p.position, score: p.score, selo: Career.SELO,
-        player: u ? { username: u.username, display_name: u.display_name || u.username, avatar_url: u.avatar_url || null } : { private: true },
+        player: u ? { username: u.username, display_name: u.display_name || u.username, avatar_url: safeUrl(u.avatar_url) } : { private: true },
       };
     };
     return { season: seasonId, selo: Career.SELO, disclaimer: Career.DISCLAIMER, governador: await holder("governador"), presidente: await holder("presidente") };
@@ -1230,6 +1245,8 @@ class PoliticsSimulatorService {
 
   /** Perfil público da carreira (GET /career/:username). Privado = 404 para os outros. */
   static async publicCareer(username, viewer = null, { now = new Date() } = {}) {
+    // A12: username fora do formato (bytes nulos, texto gigante) = 404 sem ir ao banco.
+    if (!/^[\p{L}\p{N}._-]{1,64}$/u.test(String(username || ""))) return { error: "Perfil não encontrado.", statusCode: 404 };
     const u = await SimStorage.userByUsername(pool, String(username || ""));
     if (!u) return { error: "Perfil não encontrado.", statusCode: 404 };
     const p = await this._careerProfile(pool, u.id_user, now);
@@ -1242,7 +1259,7 @@ class PoliticsSimulatorService {
     }));
     return {
       selo: Career.SELO, disclaimer: Career.DISCLAIMER,
-      player: { username: u.username, display_name: u.display_name || u.username, avatar_url: u.avatar_url || null },
+      player: { username: u.username, display_name: u.display_name || u.username, avatar_url: safeUrl(u.avatar_url) },
       xp: p.xp, level: p.level, role: p.role, role_label: p.role_label, titles: p.titles, visibility: p.visibility,
       achievements: earned.map((e) => ({ code: e.code, kind: e.kind, label: e.meta?.label || null, season_id: e.season_id, at: e.created_at })),
       mandates,
@@ -1271,7 +1288,7 @@ class PoliticsSimulatorService {
       ref = body.season;
       payload = Career.shareCard({ kind, profile, season: ref, mandate: { municipio: m.municipio, score: m.result.score, position: m.result.position, total: m.result.total } });
     } else if (kind === "conquista") {
-      const a = Career.ACH_BY_CODE[body.code];
+      const a = Object.hasOwn(Career.ACH_BY_CODE, String(body.code)) ? Career.ACH_BY_CODE[String(body.code)] : null;
       if (!a) return { error: "Conquista desconhecida.", statusCode: 400 };
       const got = await SimStorage.listXp(pool, user.id_user, { limit: 500, kinds: ["conquista", "trofeu"] });
       const e = got.find((x) => x.code === a.code);
@@ -1297,7 +1314,7 @@ class PoliticsSimulatorService {
     if (car && car.visibility === "privado") return { error: "Card não encontrado.", statusCode: 404 };
     const u = await SimStorage.userById(pool, c.id_user);
     return { card: { token: c.token, ...c.payload, created_at: c.created_at,
-      player: u ? { username: u.username, display_name: u.display_name || u.username, avatar_url: u.avatar_url || null } : null } };
+      player: u ? { username: u.username, display_name: u.display_name || u.username, avatar_url: safeUrl(u.avatar_url) } : null } };
   }
 
   /** A sessão espera o tique de hoje? (mês atrás do alvo ou proposta protocolada antes de hoje sem voto) */
@@ -1379,7 +1396,7 @@ class PoliticsSimulatorService {
         score: r.score, gross: r.gross, month: r.month, model_version: r.model_version, audit_hash: r.audit_hash,
         municipio: { cod: r.cod_municipio, nome: r.nome, uf: r.uf },
         ...(r.role && r.role !== "prefeito" ? { ente: { cod: r.cod_ente, nome: r.ente_nome, uf: r.cod_ente === 1 ? "BR" : r.uf } } : {}),
-        player: { username: r.username, display_name: r.display_name || r.username, avatar_url: r.avatar_url || null },
+        player: { username: r.username, display_name: r.display_name || r.username, avatar_url: safeUrl(r.avatar_url) },
       })),
     };
   }

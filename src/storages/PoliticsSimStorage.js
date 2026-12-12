@@ -101,8 +101,44 @@ module.exports = {
     return r.rows;
   },
 
-  /** Posição de uma sessão nos 3 recortes (mesma ordem do ranking) e o total de cada um. */
+  /**
+   * Posição de uma sessão nos 3 recortes (mesma ordem do ranking: nota ↓,
+   * bruto ↓ nulos por último, auditHash, id) e o total de cada um. A12: conta
+   * quem está À FRENTE no índice de cobertura (mig 761), sem ordenar a
+   * temporada inteira; `positionsByWindow` é a versão de referência (teste).
+   */
   async positions(db, { seasonId, sessionId }) {
+    const r = await db.query(
+      `WITH me AS (
+         SELECT s.id, s.role, s.cod_municipio, m.uf, s.score, s.gross, s.audit_hash
+           FROM public.tb_pol_sim_session s
+           JOIN public.tb_ibge_municipio m ON m.cod_municipio = s.cod_municipio
+          WHERE s.id = $2 AND s.season_id = $1 AND s.score IS NOT NULL
+       ), b AS (
+         SELECT s.cod_municipio, m.uf,
+                (s.score > me.score OR (s.score = me.score AND (
+                   (s.gross IS NOT NULL AND me.gross IS NULL) OR s.gross > me.gross
+                   OR (s.gross IS NOT DISTINCT FROM me.gross AND (
+                        s.audit_hash < me.audit_hash OR (me.audit_hash IS NULL AND s.audit_hash IS NOT NULL)
+                        OR (s.audit_hash IS NOT DISTINCT FROM me.audit_hash AND s.id < me.id)))))) AS ahead
+           FROM me, public.tb_pol_sim_session s
+           JOIN public.tb_ibge_municipio m ON m.cod_municipio = s.cod_municipio
+          WHERE s.season_id = $1 AND s.role = me.role AND s.score IS NOT NULL
+       )
+       SELECT (1 + COUNT(*) FILTER (WHERE b.ahead))::int AS nacional,
+              (1 + COUNT(*) FILTER (WHERE b.ahead AND b.uf = me.uf))::int AS uf,
+              (1 + COUNT(*) FILTER (WHERE b.ahead AND b.cod_municipio = me.cod_municipio))::int AS cidade,
+              COUNT(*)::int AS total_nacional,
+              COUNT(*) FILTER (WHERE b.uf = me.uf)::int AS total_uf,
+              COUNT(*) FILTER (WHERE b.cod_municipio = me.cod_municipio)::int AS total_cidade
+         FROM me, b GROUP BY me.uf, me.cod_municipio`,
+      [seasonId, sessionId]
+    );
+    return r.rows[0] || null;
+  },
+
+  /** Versão de referência (janela sobre a temporada inteira): só para o teste de equivalência. */
+  async positionsByWindow(db, { seasonId, sessionId }) {
     const r = await db.query(
       `WITH b AS (
          SELECT s.id, s.cod_municipio, m.uf, s.score, s.gross, s.audit_hash
@@ -196,7 +232,7 @@ module.exports = {
     const r = await db.query(
       `UPDATE public.tb_pol_sim_tick_run
           SET phase = COALESCE($3::text, phase), status = COALESCE($4::text, status), counts = COALESCE($5::jsonb, counts),
-              last_error = $6::text,
+              last_error = CASE WHEN $7::boolean THEN last_error ELSE $6::text END, -- A12: soltar o lease não apaga o erro
               lease_until = CASE WHEN $7::boolean THEN NULL ELSE NOW() + make_interval(secs => $8::int) END,
               lease_owner = CASE WHEN $7::boolean THEN NULL ELSE lease_owner END,
               finished_at = CASE WHEN $4::text = 'done' AND finished_at IS NULL THEN NOW() ELSE finished_at END,
@@ -823,6 +859,28 @@ module.exports = {
       [row.season_id, row.session_id, row.id_user, row.category || "prefeito", row.position, row.total, row.score, row.gross, row.audit_hash,
         row.cod_municipio, row.uf, row.model_version, row.month, row.final, row.eligible, row.ineligible || null]
     );
+  },
+
+  /** A12: o ranking congelado em lote (blocos de 1000), mesma semântica de `insertSnapshotRow`. */
+  async insertSnapshotRows(db, rows, { chunk = 1000 } = {}) {
+    for (let i = 0; i < rows.length; i += chunk) {
+      const part = rows.slice(i, i + chunk).map((row) => ({
+        season_id: row.season_id, session_id: row.session_id, id_user: row.id_user, category: row.category || "prefeito",
+        position: row.position, total: row.total, score: row.score, gross: row.gross, audit_hash: row.audit_hash,
+        cod_municipio: row.cod_municipio, uf: row.uf, model_version: row.model_version, month: row.month,
+        final: row.final, eligible: row.eligible, ineligible: row.ineligible || null,
+      }));
+      await db.query(
+        `INSERT INTO public.tb_pol_sim_ranking_snapshot
+           (season_id, session_id, id_user, category, position, total, score, gross, audit_hash, cod_municipio, uf, model_version, month, final, eligible, ineligible)
+         SELECT season_id, session_id, id_user, category, position, total, score, gross, audit_hash, cod_municipio, uf, model_version, month, final, eligible, ineligible
+           FROM jsonb_to_recordset($1::jsonb) AS x(season_id text, session_id bigint, id_user uuid, category text, position int, total int,
+                score numeric, gross numeric, audit_hash text, cod_municipio int, uf text, model_version text, month int, final boolean,
+                eligible boolean, ineligible jsonb)
+         ON CONFLICT (season_id, session_id) DO NOTHING`,
+        [JSON.stringify(part)]
+      );
+    }
   },
 
   async snapshotRows(db, seasonId, { limit = 200 } = {}) {
