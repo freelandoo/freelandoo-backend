@@ -118,9 +118,9 @@ const SOURCES = Object.freeze({
   caged: {
     name: "Novo CAGED",
     url: "https://pdet.mte.gov.br/novo-caged",
-    frequency: "mensal",
-    status: "pending",
-    note: "Admissões e demissões. Distribuído por FTP/planilhas, sem API.",
+    frequency: "mensal (importado por ano fechado)",
+    status: "active",
+    note: "Admissões e desligamentos de empregos com carteira, por município do estabelecimento. Microdados do FTP do PDET (sem API nem tabela municipal), importados por script: no prazo + fora do prazo − excluídos, por competência.",
   },
   rais: {
     name: "RAIS",
@@ -362,8 +362,12 @@ const INDICATORS = Object.freeze([
   I("eco.empregos", "economia", "Empregos formais (assalariados)", "people", "ibge_sidra", { method: "CEMPRE, SIDRA 9509 v708." }),
   I("eco.salario_medio", "economia", "Salário médio mensal", "brl", "ibge_sidra", { method: "CEMPRE, SIDRA 9509 v10143." }),
   I("eco.empresas", "economia", "Empresas e organizações ativas", "count", "ibge_sidra", { method: "CEMPRE, SIDRA 9509 v367." }),
-  I("eco.admissoes", "economia", "Admissões no ano", "count", "caged"),
-  I("eco.demissoes", "economia", "Demissões no ano", "count", "caged"),
+  I("eco.admissoes", "economia", "Admissões no ano", "count", "caged", {
+    method: "Novo CAGED, movimentações com saldo +1 no ano de competência (declaradas no prazo, fora do prazo, menos as excluídas), por município do estabelecimento.",
+  }),
+  I("eco.demissoes", "economia", "Demissões no ano", "count", "caged", {
+    method: "Novo CAGED, desligamentos (saldo −1) no ano de competência, mesma conta das admissões.",
+  }),
   I("eco.vab_agro", "economia", "Agropecuária no valor adicionado", "pct", "ibge_sidra", { derived: true, method: "SIDRA 5938 v513 ÷ v498." }),
   I("eco.vab_industria", "economia", "Indústria no valor adicionado", "pct", "ibge_sidra", { derived: true, method: "SIDRA 5938 v517 ÷ v498." }),
   I("eco.vab_servicos", "economia", "Comércio e serviços no valor adicionado", "pct", "ibge_sidra", { derived: true, method: "SIDRA 5938 v6575 ÷ v498." }),

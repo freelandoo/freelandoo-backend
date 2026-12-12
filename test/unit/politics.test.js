@@ -512,3 +512,16 @@ test("Segurança estadual: SP soma roubos (outros+veículo+banco) e furtos; ano 
   const ind = Catalog.INDICATORS.find((i) => i.key === "seg.roubos");
   assert.equal(ind.rule, null);
 });
+
+test("CAGED: por competência, MOV + FOR − EXC; cabeçalho com acento; cidade sem movimentação = 0", () => {
+  const C = require("../../src/integrations/politics/caged");
+  const acc = C.addFile(["competênciamov;região;uf;município;saldomovimentação", "202503;3;35;355030;1", "202503;3;35;355030;1", "202412;3;35;355030;1", "202503;3;35;355030;-1", "202503;3;35;35503;1"], "MOV", 2025);
+  C.addFile(["competênciamov;município;saldomovimentação;competênciadec", "202511;355030;-1;202602"], "FOR", 2025, acc);
+  C.addFile(["competênciamov;município;saldomovimentação;indicadordeexclusão", "202503;355030;1;1"], "EXC", 2025, acc);
+  assert.deepEqual(acc.get("355030"), { adm: 1, desl: 2 });
+  const obs = C.toObservations(2025, acc, [3550308, 1100015]);
+  assert.deepEqual(obs.map((o) => [o.cod, o.key, o.value]), [
+    [3550308, "eco.admissoes", 1], [3550308, "eco.demissoes", 2],
+    [1100015, "eco.admissoes", 0], [1100015, "eco.demissoes", 0],
+  ]);
+});
