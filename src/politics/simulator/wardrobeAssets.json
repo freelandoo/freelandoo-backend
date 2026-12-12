@@ -1,7 +1,7 @@
 {
  "versao": 1,
  "base_url": "/simulador-3d/avatar/",
- "gerado": "2026-12-12T21:50:35.670Z",
+ "gerado": "2026-12-12T22:32:38.343Z",
  "esqueleto": "mixamorig (65 ossos)",
  "altura_m": 1.78,
  "frente": "+Z glTF",
@@ -26,6 +26,27 @@
     "sim3d_pele_cabeca"
    ]
   },
+  "calca_bermuda": {
+   "file": "calca-bermuda-ad92aaae.glb",
+   "sha256": "ad92aaae973f22fbf6066e1f3bdcec44351fa673cc03e2d64516e381c3735a7c",
+   "bytes": 531804,
+   "thumb": "calca-bermuda-ad92aaae.webp",
+   "tris": 2548,
+   "materials": [
+    "tripo_mat_01a26c5a-1d83-7d6a-88c9-fc3e7f9103a3",
+    "sim3d_pele_pernas"
+   ]
+  },
+  "calca_chino": {
+   "file": "calca-chino-1baa7af3.glb",
+   "sha256": "1baa7af38062f8bdf9114f01c9d1615a31b2aa9eabe747962ffad91edb088c6a",
+   "bytes": 239132,
+   "thumb": "calca-chino-1baa7af3.webp",
+   "tris": 2405,
+   "materials": [
+    "tripo_mat_01a26c5a-17cd-7cce-8200-cfa0dd103ccd"
+   ]
+  },
   "calca_jeans": {
    "file": "calca-jeans-ce91dcdf.glb",
    "sha256": "ce91dcdfb2c9160222b4ae758fcbd929ddc771d8db8abe5005230aede8de6dc7",
@@ -34,6 +55,36 @@
    "tris": 1909,
    "materials": [
     "tripo_mat_01a26c17-b74e-79a5-93dc-37094a4ad859"
+   ]
+  },
+  "calca_jogger": {
+   "file": "calca-jogger-af080645.glb",
+   "sha256": "af0806458f9d3927f0afbb144fe2aaff46809ad3cdf94d2e1007783e3a606eb8",
+   "bytes": 251364,
+   "thumb": "calca-jogger-af080645.webp",
+   "tris": 2514,
+   "materials": [
+    "tripo_mat_01a26c5a-1a52-7578-9f67-ec2da847109a"
+   ]
+  },
+  "calca_social": {
+   "file": "calca-social-4e1d2552.glb",
+   "sha256": "4e1d25527c97bae3640b7968dd2d33a1f427a493ea949a3c995b5633dec9f902",
+   "bytes": 206496,
+   "thumb": "calca-social-4e1d2552.webp",
+   "tris": 1414,
+   "materials": [
+    "tripo_mat_01a26c5a-1550-734d-aa9a-8a949eea39e4"
+   ]
+  },
+  "calca_terno": {
+   "file": "calca-terno-9a8ae105.glb",
+   "sha256": "9a8ae1058e69e52c71aa70b7173a11bd413829413e1407b13cd1fdc25936d351",
+   "bytes": 211632,
+   "thumb": "calca-terno-9a8ae105.webp",
+   "tris": 1428,
+   "materials": [
+    "tripo_mat_01a26c5a-202d-700b-a98b-19fc2ffdd8c6"
    ]
   },
   "tenis_casual": {
