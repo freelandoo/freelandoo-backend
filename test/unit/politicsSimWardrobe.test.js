@@ -7,7 +7,8 @@ const ASSETS = require("../../src/politics/simulator/wardrobeAssets.json");
 test("catálogo: só peça publicada (com GLB e sha256) + acessórios em código; cabeça fora da venda", () => {
   const keys = W.CATALOG.map((i) => i.key);
   for (const k of ["cabeca_curto", "tronco_social", "calca_jeans", "tenis_casual"]) assert.ok(keys.includes(k), k);
-  assert.ok(!keys.includes("tronco_terno"), "peça sem arquivo publicado não aparece");
+  // A9 completa: as 30 peças publicadas entram (peça fora do JSON não entra: ver o teste do buildCatalog)
+  assert.strictEqual(keys.filter((k) => ASSETS.pieces[k]).length, 30, "as 30 peças publicadas aparecem");
   for (const i of W.CATALOG) {
     assert.ok(W.SLOTS.includes(i.slot) && W.STYLES.includes(i.style), i.key);
     assert.ok(Number.isSafeInteger(i.price_cents) && i.price_cents >= 0);
