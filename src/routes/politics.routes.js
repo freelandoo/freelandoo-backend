@@ -44,6 +44,7 @@ router.get("/simulator/ranking", rateLimit.politics, send((req) => PoliticsSimul
 router.get("/simulator/me/result", authMiddleware, send((req) => PoliticsSimulatorService.result(req.user, req.query || {})));
 router.get("/simulator/me/city", authMiddleware, send((req) => PoliticsSimulatorService.city(req.user)));
 router.get("/simulator/me/world-events", authMiddleware, send((req) => PoliticsSimulatorService.worldEvents(req.user)));
+router.get("/simulator/me/attributes", authMiddleware, send((req) => PoliticsSimulatorService.attributes(req.user)));
 router.get("/simulator/me/sector/:sector", authMiddleware, send((req) => PoliticsSimulatorService.sector(req.user, String(req.params.sector))));
 router.post("/simulator/me/preview", authMiddleware, rateLimit.politics, send((req) => PoliticsSimulatorService.preview(req.user, req.body || {})));
 router.get("/simulator/me/proposals", authMiddleware, send((req) => PoliticsSimulatorService.proposals(req.user, req.query || {})));

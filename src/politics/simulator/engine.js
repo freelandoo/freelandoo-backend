@@ -18,6 +18,7 @@ const { canExecute } = require("./contracts");
 const Sectors = require("./sectors");
 const Market = require("./market");
 const Population = require("./population");
+const Attributes = require("./attributes");
 
 // ─── Sorteio reproduzível ────────────────────────────────────────────────────
 function fnv1a(str) {
@@ -475,6 +476,8 @@ function stepMonth(snapshot, prev, decisions, model = DEFAULT_MODEL) {
   if (model.CONSERVATION) Sectors.commitMonth(snapshot, s, decisions, model); // A6: nível e alertas só mudam no fim do mês
   // A8: população e confiança (fora da nota; suavizadas, depois dos resultados do mês).
   if (model.POPULATION) s.pop = Population.stepMonth(snapshot, s, decisions, model, s.penalties.total - prev.penalties.total);
+  // RPG A5 (ampliação do 2027.2): ledger de motivo dos atributos do mandato. Não entra na nota.
+  if (model.POPULATION) Attributes.stepLedger(snapshot, prev, s, model);
   s.decisionLog.push({ month: m, ...decisions });
   return s;
 }

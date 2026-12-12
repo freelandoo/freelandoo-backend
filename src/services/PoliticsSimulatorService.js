@@ -29,6 +29,7 @@ const Invariants = require("../politics/simulator/invariants");
 const RpgHud = require("../politics/simulator/hud");
 const WorldEvents = require("../politics/simulator/worldEvents");
 const SectorSummary = require("../politics/simulator/sectorSummary");
+const Attributes = require("../politics/simulator/attributes");
 const siconfi = require("../integrations/politics/siconfi");
 const { seasonOf, targetMonth, localDayIndex, localParts, localMidnight } = require("../politics/simulator/season");
 const { createLogger, runWithLogs } = require("../utils/logger");
@@ -629,6 +630,7 @@ class PoliticsSimulatorService {
   static async _applyPopEvents(client, s, fresh) {
     const r = Population.applyEvents(s.state.pop, fresh, s.snapshot, s.state, modelOf(s));
     const x = { ...s, state: { ...s.state, pop: r.pop } };
+    Attributes.eventLedger(s.snapshot, s.state, x.state, fresh, r.applied, modelOf(s)); // RPG A5
     for (let i = 0; i < fresh.length; i++) await SimStorage.setEventEffects(client, fresh[i].id, r.applied[i]);
     await this._save(client, x);
     return x;
@@ -655,6 +657,7 @@ class PoliticsSimulatorService {
     if (fresh.length) {
       const r = Population.applyEvents(s.state.pop, fresh, s.snapshot, s.state, model);
       x = { ...s, state: { ...s.state, pop: r.pop } };
+      Attributes.eventLedger(s.snapshot, s.state, x.state, fresh, r.applied, model); // RPG A5
       for (let i = 0; i < fresh.length; i++) await SimStorage.setEventEffects(client, fresh[i].id, r.applied[i]);
       await this._save(client, x);
     }
@@ -1537,6 +1540,21 @@ class PoliticsSimulatorService {
           month, buildings, events, queued: queuedRows.length, dilemmas: dilemmaRows.length, lastTick: s.last_tick || null, invites,
         }),
       };
+    });
+  }
+
+  /**
+   * GET /me/attributes (Contrato RPG v1, A5) — os 7 atributos do mandato
+   * (derivados do estado, separados do XP) e o ledger de motivo de cada
+   * variação. Só lê: o motor e o tique é que gravam o ledger.
+   */
+  static async attributes(user, { now = new Date() } = {}) {
+    return runWithLogs(log, "attributes", () => ({ id_user: user?.id_user }), async () => {
+      const season = await SimStorage.ensureSeason(pool, seasonOf(now), Rules.CURRENT);
+      const s = await this._withSession(season, user.id_user, now, (x) => x);
+      if (!s) return { error: "Inscreva-se na temporada primeiro.", statusCode: 404 };
+      const model = modelOf(s);
+      return { model_version: s.model_version, month: s.state.month, ...Attributes.attributesView(s.snapshot, s.state, model) };
     });
   }
 
