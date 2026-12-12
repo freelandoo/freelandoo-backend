@@ -20,6 +20,8 @@ const Rules = require("../politics/simulator/rules");
 const Sectors = require("../politics/simulator/sectors");
 const Legis = require("../politics/simulator/legislative");
 const Market = require("../politics/simulator/market");
+const Population = require("../politics/simulator/population");
+const Press = require("../politics/simulator/press");
 const { seasonOf, targetMonth, localDayIndex, localParts, localMidnight } = require("../politics/simulator/season");
 const { createLogger, runWithLogs } = require("../utils/logger");
 
@@ -125,6 +127,37 @@ function tickAlerts(s) {
   return out;
 }
 
+/** Alertas abertos com o "desde" e a causa (A8: base das reclamações). Só os já gravados pelo tique (com since_month). */
+function openAlerts(s) {
+  const out = [];
+  for (const b of Sectors.cityBuildings(s.snapshot, s.state, s.decisions, modelOf(s))) {
+    for (const a of b.alerts || []) {
+      if (a.severity === "info" || a.since_month == null) continue;
+      out.push({ building: b.id, id: a.id, severity: a.severity, title: a.title, cause: a.cause || null, since_month: a.since_month });
+    }
+  }
+  return out;
+}
+
+/** Evento como a API devolve. */
+function eventView(e) {
+  return {
+    id: String(e.id), key: e.dedup_key, kind: e.kind, sector: e.sector, building: e.building, priority: e.priority,
+    title: e.title, cause: e.cause, status: e.status, month: e.month, date: e.tick_date,
+    resolved_month: e.resolved_month ?? null, resolved_date: e.resolved_date ?? null,
+    facts: e.facts, resolve_when: e.resolve_when ?? null, source: e.source ?? null, effects: e.effects ?? null, selo: Press.SELO,
+  };
+}
+
+/** Quantos bairros sintéticos a cidade tem (para o morador fictício do jornal). */
+function neighborhoodCount(snapshot, model) {
+  const N = model.NEIGHBORHOODS;
+  if (!N) return 3;
+  return Math.min(N.max, Math.max(N.min, Math.round((Number(snapshot.pop) || 0) / N.perPop)));
+}
+
+const NEWS_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
 /** Situação da janela de um projeto agora. */
 function windowOf(p, now) {
   const status = now < new Date(p.opens_at) ? "em_breve" : now < new Date(p.closes_at) && p.status === "open" ? "aberta" : "encerrada";
@@ -199,7 +232,8 @@ class PoliticsSimulatorService {
     const { VERSION, ENVELOPES, FLOORS, LIMITS, RELATIONSHIPS, ECONOMY, PROGRAMS, EVENTS, SCORE_MAP, SCORE_WEIGHTS, SCORE, calibrationNotes, ACTIONS, SECTORS, LEGISLATIVE } = Rules.modelFor(Rules.CURRENT);
     return { version: VERSION, envelopes: ENVELOPES, floors: FLOORS, limits: LIMITS, relationships: RELATIONSHIPS, economy: ECONOMY,
       programs: PROGRAMS, events: EVENTS, score_map: SCORE_MAP, score_weights: SCORE_WEIGHTS, score: SCORE, calibration_notes: calibrationNotes,
-      actions: ACTIONS || [], sectors: SECTORS || {}, legislative: LEGISLATIVE || null, market: marketModel(Rules.modelFor(Rules.CURRENT)) };
+      actions: ACTIONS || [], sectors: SECTORS || {}, legislative: LEGISLATIVE || null, market: marketModel(Rules.modelFor(Rules.CURRENT)),
+      population: Rules.modelFor(Rules.CURRENT).POPULATION || null };
   }
 
   static async enroll(user, { now = new Date() } = {}) {
@@ -358,6 +392,7 @@ class PoliticsSimulatorService {
   static async _step(client, s, now, goal, { closing = false } = {}) {
     const from = s.state.month;
     const before = tickAlerts(s);
+    const popPrev = s.state.pop?.now || null;
     let x = await this._legislate(client, s, now);
     const voted = x._voted || [];
     delete x._voted;
@@ -382,8 +417,83 @@ class PoliticsSimulatorService {
     // A6: alertas que fecharam sozinhos (a condição melhorou) desde o último passo.
     const open = new Set(summary.alerts.map((a) => `${a.building}:${a.id}`));
     summary.resolved = before.filter((a) => !open.has(`${a.building}:${a.id}`)).map((a) => ({ building: a.building, id: a.id, title: a.title }));
+    // A8: eventos (reclamação/crise/elogio/oportunidade), efeito na popularidade (uma vez por evento) e o jornal do dia.
+    if (modelOf(x).POPULATION && x.state.pop) {
+      const p = await this._population(client, x, { day, popPrev, voted, completed, won });
+      x = p.session;
+      summary.events = p.fresh.map((e) => ({ id: e.id, kind: e.kind, title: e.title, building: e.building }));
+      const now2 = x.state.pop.now;
+      summary.population = {
+        popularity: now2.popularity, trust: now2.trust,
+        popularity_delta: popPrev?.popularity != null && now2.popularity != null ? Math.round((now2.popularity - popPrev.popularity) * 10) / 10 : null,
+        trust_delta: popPrev?.trust != null ? Math.round((now2.trust - popPrev.trust) * 10) / 10 : null,
+      };
+      summary.news = { date: day.date, headline: p.edition.headline.title };
+    }
     await SimStorage.saveTick(client, x.id, day.date, summary);
     return { ...x, last_tick: summary, last_tick_date: day.date };
+  }
+
+  /**
+   * A8 — eventos do passo: abre reclamação/crise para cada alerta gravado
+   * (uma por episódio), resolve as que fecharam (vira elogio), registra
+   * votação, entrega e projeto ganho. Só o evento INSERIDO agora pesa na
+   * popularidade (chave única = nunca duas vezes). Depois, a edição do dia.
+   */
+  static async _population(client, s, { day, popPrev, voted, completed, won }) {
+    const model = modelOf(s);
+    const month = s.state.month;
+    const open = await SimStorage.openAlertEvents(client, s.id);
+    const d = Population.deriveEvents({ alerts: openAlerts(s), openComplaints: open, voted, completed, won, month });
+    await SimStorage.resolveEvents(client, s.id, d.resolve, { month, tickDate: day.date });
+    const fresh = [];
+    for (const e of d.add) {
+      const row = await SimStorage.insertEvent(client, s.id, e, { month, tickDate: day.date });
+      if (row) fresh.push({ ...e, id: row.id });
+    }
+    let x = s;
+    if (fresh.length) {
+      const r = Population.applyEvents(s.state.pop, fresh, s.snapshot, s.state, model);
+      x = { ...s, state: { ...s.state, pop: r.pop } };
+      for (let i = 0; i < fresh.length; i++) await SimStorage.setEventEffects(client, fresh[i].id, r.applied[i]);
+      await this._save(client, x);
+    }
+    const dayEvents = await SimStorage.eventsOfDay(client, x.id, day.date);
+    const edition = Press.edition({
+      date: day.date, month: x.state.month, city: x.snapshot.nome, seed: x.state.seed, neighborhoods: neighborhoodCount(x.snapshot, model),
+      events: dayEvents, pop: x.state.pop.now, popPrev,
+    });
+    await SimStorage.upsertNews(client, x.id, { tickDate: day.date, month: x.state.month, edition, hash: edition.hash });
+    return { session: x, fresh, edition };
+  }
+
+  /**
+   * GET /me/news — o jornal da cidade (template, selo SIMULAÇÃO): edições
+   * mais novas primeiro (`date` = até esse dia; `limit` 1–30, padrão 7),
+   * os eventos abertos e os atributos da população. Só lê.
+   */
+  static async news(user, query = {}, { now = new Date() } = {}) {
+    const date = query.date == null || query.date === "" ? null : String(query.date);
+    if (date && !NEWS_DATE_RE.test(date)) return { error: "date inválida (AAAA-MM-DD).", statusCode: 400 };
+    const limit = query.limit == null || query.limit === "" ? 7 : Number(query.limit);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 30) return { error: "limit inválido (1–30).", statusCode: 400 };
+    return runWithLogs(log, "news", () => ({ id_user: user?.id_user }), async () => {
+      const season = await SimStorage.ensureSeason(pool, seasonOf(now), Rules.CURRENT);
+      const s = await this._withSession(season, user.id_user, now, (x) => x);
+      if (!s) return { error: "Inscreva-se na temporada primeiro.", statusCode: 404 };
+      const model = modelOf(s);
+      const base = { model_version: s.model_version, month: s.state.month, selo: Press.SELO, disclaimer: Press.DISCLAIMER, pending_results: !!s.pending_results };
+      if (!model.POPULATION) return { ...base, news_available: false, population: null, editions: [], open_events: [] };
+      const [rows, openEv] = await Promise.all([
+        SimStorage.listNews(pool, s.id, { date, limit }),
+        SimStorage.listEvents(pool, s.id, { status: "aberto", limit: 20 }),
+      ]);
+      return {
+        ...base, news_available: true, population: s.state.pop?.now || null,
+        editions: rows.map((r) => ({ ...r.edition, date: r.date, month: r.month, hash: r.hash })),
+        open_events: openEv.map(eventView),
+      };
+    });
   }
 
   /** A sessão espera o tique de hoje? (mês atrás do alvo ou proposta protocolada antes de hoje sem voto) */
@@ -540,8 +650,8 @@ class PoliticsSimulatorService {
           month: s.state.month,
           monthsTotal: model.months,
           treasury_cents: s.state.cashCents ?? null,
-          popularity: null,
-          trust: null,
+          popularity: s.state.pop?.now?.popularity ?? null, // A8 (null no 2027.1)
+          trust: s.state.pop?.now?.trust ?? null,
           rank: pos ? pos.nacional : null,
           xp: 0,
           level: 1,
@@ -563,10 +673,19 @@ class PoliticsSimulatorService {
       const s = await this._withSession(season, user.id_user, now, (x) => x);
       if (!s) return { error: "Inscreva-se na temporada primeiro.", statusCode: 404 };
       const model = modelOf(s);
-      return {
-        month: s.state.month, model_version: s.model_version,
-        ...Sectors.sectorPanel(sector, s.snapshot, s.state, s.decisions, model),
-      };
+      const out = { month: s.state.month, model_version: s.model_version, ...Sectors.sectorPanel(sector, s.snapshot, s.state, s.decisions, model) };
+      // A8: a praça traz os eventos (abertos e recentes); a imprensa, a última manchete.
+      if (sector === "lazer") {
+        const [openEv, recent] = model.POPULATION
+          ? await Promise.all([SimStorage.listEvents(pool, s.id, { status: "aberto", limit: 20 }), SimStorage.listEvents(pool, s.id, { limit: 10 })])
+          : [[], []];
+        out.events = { open: openEv.map(eventView), recent: recent.map(eventView) };
+      }
+      if (sector === "imprensa") {
+        const [last] = model.POPULATION ? await SimStorage.listNews(pool, s.id, { limit: 1 }) : [];
+        out.latest = last ? { date: last.date, month: last.month, headline: last.edition.headline, selo: Press.SELO } : null;
+      }
+      return out;
     });
   }
 

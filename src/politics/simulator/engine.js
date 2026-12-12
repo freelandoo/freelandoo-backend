@@ -17,6 +17,7 @@ const DEFAULT_MODEL = require("./model");
 const { canExecute } = require("./contracts");
 const Sectors = require("./sectors");
 const Market = require("./market");
+const Population = require("./population");
 
 // ─── Sorteio reproduzível ────────────────────────────────────────────────────
 function fnv1a(str) {
@@ -230,6 +231,7 @@ function initState(snapshot, seed, model = DEFAULT_MODEL) {
     st.alertSince = {};
     Sectors.commitMonth(snapshot, st, defaultDecisions(snapshot), model);
   }
+  if (model.POPULATION) st.pop = Population.init(snapshot, st, defaultDecisions(snapshot), model); // A8
   return st;
 }
 
@@ -463,6 +465,8 @@ function stepMonth(snapshot, prev, decisions, model = DEFAULT_MODEL) {
   }
 
   if (model.CONSERVATION) Sectors.commitMonth(snapshot, s, decisions, model); // A6: nível e alertas só mudam no fim do mês
+  // A8: população e confiança (fora da nota; suavizadas, depois dos resultados do mês).
+  if (model.POPULATION) s.pop = Population.stepMonth(snapshot, s, decisions, model, s.penalties.total - prev.penalties.total);
   s.decisionLog.push({ month: m, ...decisions });
   return s;
 }

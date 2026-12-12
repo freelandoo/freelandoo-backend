@@ -239,6 +239,19 @@ const MODEL = Object.freeze({
   NEIGHBORHOODS,
   BOUNDS,
   LEDGER: true,
+  /** População e confiança (fatia A8), hipóteses de jogo. Alvo da popularidade
+   * = popBase + popPerQuality × qualidade média dos setores − perAlert por
+   * alerta aberto (até alertCap) − taxUpPerPt por ponto de imposto a mais
+   * (até taxCap); a base anda `alphaPop` do caminho por mês (confiança
+   * `alphaTrust`, reputação `alphaReputation`). Eventos entram na memória curta
+   * (cai `memDecay` por mês), com teto `impulseCap` por evento e `dayCap` por
+   * dia. Na Câmara, o apoio = 60 + apoioPerGov × (governabilidade − 50). */
+  POPULATION: Object.freeze({
+    popBase: 20, popPerQuality: 60, perAlert: 1.5, alertCap: 12, taxUpPerPt: 0.8, taxCap: 15, taxDownPerPt: 0.4, min: 5, max: 95,
+    commitPrior: 4, trustPerCommit: 40, wTrustPop: 0.4, trustPerPenalty: 3,
+    alphaPop: 0.25, alphaTrust: 0.08, alphaReputation: 0.05, memDecay: 0.5,
+    wGovTrust: 0.6, businessPerWin: 6, businessPerTrust: 0.3, impulseCap: 4, dayCap: 8, lowPopularity: 35, apoioPerGov: 0.6,
+  }),
   /** Mercado de empresas (fatia A7). Hipóteses de jogo, não calibradas.
    * `legal`: ISS base 5% e mínimo legal 2% (corte máx. 3 pontos), IPTU isento
    * até 10 anos, infraestrutura até 20% do investimento, capacitação até 1%.
@@ -261,7 +274,7 @@ const MODEL = Object.freeze({
     threshold: 50, amendBand: 15, creditPct: 3, magnitudeRef: 10, viabilityPerPoint: 5,
     weights: Object.freeze({ viabilidade: 0.35, magnitude: 0.25, coerencia: 0.2, apoio: 0.2 }),
   }),
-  calibrationNotes: `${M1.calibrationNotes} 2027.2: ações do hospital, lotação (internações × 5 dias ÷ leitos; meta de 85%) e ledger em centavos, também como hipóteses de jogo. A6: ações dos outros 9 setores, conservação dos prédios (estimada) e bairros sintéticos, também hipóteses. A7: mercado de 60 empresas fictícias (pesos, mínimos, arrecadação, água e trânsito dos projetos), hipóteses de jogo.`,
+  calibrationNotes: `${M1.calibrationNotes} 2027.2: ações do hospital, lotação (internações × 5 dias ÷ leitos; meta de 85%) e ledger em centavos, também como hipóteses de jogo. A6: ações dos outros 9 setores, conservação dos prédios (estimada) e bairros sintéticos, também hipóteses. A7: mercado de 60 empresas fictícias (pesos, mínimos, arrecadação, água e trânsito dos projetos), hipóteses de jogo. A8: popularidade, confiança e os efeitos dos eventos, hipóteses de jogo (sem pesquisa de opinião real).`,
 });
 
 module.exports = MODEL;

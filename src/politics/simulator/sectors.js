@@ -6,8 +6,9 @@
 // segurança, saneamento, rural) com o mesmo esqueleto — métricas da régua,
 // verba (envelope), ações, CONSERVAÇÃO do prédio (estimada) e NÍVEL 1–5 com
 // histerese guardado no estado (só muda no tique, depois dos resultados).
-// O Legislativo é função de contexto (as propostas). Imprensa, praça,
-// fiscalização e residência abrem nas fatias A8/A9: até lá `em_breve`.
+// O Legislativo é função de contexto (as propostas). A8: a imprensa é função
+// de contexto (o jornal) e a praça é o painel da população (nível pela
+// popularidade). Fiscalização e residência abrem na A9: até lá `em_breve`.
 // Sem dado, cinza (nada de nível inventado).
 //
 // Saúde:
@@ -34,10 +35,14 @@ const SECTOR_IDS = Object.freeze(BUILDINGS.map((b) => b.sector));
 /** Setores de gestão (têm métrica, verba, ação e nível). */
 const MANAGED = Object.freeze(["saude", "educacao", "habitacao", "industria", "comercio", "administracao", "transporte", "seguranca", "saneamento", "rural"]);
 /** Prédios de função de contexto (sem nível próprio). */
-const CONTEXT = Object.freeze({ legislativo: Object.freeze({ kind: "propostas", href: "/politics/simulator/me/proposals" }) });
-const READY = Object.freeze([...MANAGED, ...Object.keys(CONTEXT)]);
+const CONTEXT = Object.freeze({
+  legislativo: Object.freeze({ kind: "propostas", href: "/politics/simulator/me/proposals" }),
+  imprensa: Object.freeze({ kind: "jornal", href: "/politics/simulator/me/news" }), // A8
+});
+/** A praça (A8) é o painel da população: sem nível de serviço, nível pela popularidade. */
+const READY = Object.freeze([...MANAGED, ...Object.keys(CONTEXT), "lazer"]);
 /** Quem abre depois (fatia). Imprensa e fiscalização não ganham poder inventado. */
-const LATER = Object.freeze({ lazer: "A8", imprensa: "A8", fiscalizacao: "A9", patrimonio: "A9" });
+const LATER = Object.freeze({ fiscalizacao: "A9", patrimonio: "A9" });
 const BUILDING_OF = Object.freeze(Object.fromEntries(BUILDINGS.map((b) => [b.sector, b.id])));
 
 /** Hipóteses de exibição para sessões de modelo sem SECTORS (2027.1): só
@@ -474,9 +479,50 @@ function infoMetric(key, snapshot) {
 }
 
 /** GET /me/sector/:sector (sem os campos da sessão). Setor que não abriu = null. */
+/** Praça (A8): nível e estado pela popularidade; sem dado (2027.1 ou cidade sem régua) = sem_dados. */
+function plazaState(state, model) {
+  const p = state.pop?.now?.popularity;
+  if (!model.POPULATION || p == null) return { level: null, status: "sem_dados" };
+  return { level: levelFor(p / 100, null, levelsOf(model)), status: p < model.POPULATION.lowPopularity ? "atencao" : "ok" };
+}
+
+const POP_LABEL = Object.freeze({ popularity: "Popularidade", trust: "Confiança", governability: "Governabilidade",
+  business_credibility: "Credibilidade empresarial", efficiency: "Eficiência", reputation: "Reputação histórica" });
+
+/** Painel da população (praça): atributos, alvos e de onde vem cada número. */
+function populationPanel(state, model) {
+  const pop = state.pop;
+  if (!model.POPULATION || !pop) return { available: false, attributes: [], components: [], note: "População e confiança chegam com o modelo 2027.2." };
+  const P = model.POPULATION;
+  const t = pop.parts || {};
+  return {
+    available: true,
+    attributes: Object.keys(POP_LABEL).map((k) => ({ key: k, label: POP_LABEL[k], value: pop.now?.[k] ?? null, origin: pop.now?.[k] == null ? "sem_dado" : "simulado" })),
+    targets: pop.targets || null,
+    memory: pop.mem,
+    record: pop.record,
+    components: [
+      { key: "servicos", label: "Serviços", value: t.services == null ? null : round(t.services, 3), origin: t.services == null ? "sem_dado" : "simulado",
+        why: `Qualidade média de ${t.services_n ?? 0} setor(es) com dado (peso ${P.popPerQuality} pontos).` },
+      { key: "alertas", label: "Alertas abertos", value: t.alerts ?? 0, origin: "simulado", why: `−${P.perAlert} por alerta aberto (até −${P.alertCap}).` },
+      { key: "imposto", label: "Imposto", value: t.tax_delta ?? 0, origin: "simulado", why: `−${P.taxUpPerPt} por ponto de aumento (até −${P.taxCap}); corte ajuda ${P.taxDownPerPt} por ponto.` },
+      { key: "compromissos", label: "Compromissos", value: t.commitment ?? 0, origin: "simulado", why: "Entregas e leis aprovadas contam a favor; rejeições, contra (confiança)." },
+      { key: "fiscal", label: "Penalidades fiscais (12 meses)", value: t.penalties_12m ?? 0, origin: "simulado", why: `−${P.trustPerPenalty} na confiança por penalidade.` },
+    ],
+    smoothing: { popularity_per_month: P.alphaPop, trust_per_month: P.alphaTrust, memory_decay: P.memDecay, impulse_cap: P.impulseCap, day_cap: P.dayCap },
+    note: "População agregada e fictícia: sem pesquisa de opinião real e sem dado pessoal. Ficar sem entrar não pune: os números só andam com a cidade.",
+  };
+}
+
 function sectorPanel(sector, snapshot, state, decisions, model) {
+  if (sector === "lazer") {
+    const p = plazaState(state, model);
+    return { sector, building: "praca", level: p.level, status: p.status, quality: null, conservation: null,
+      population: populationPanel(state, model), metrics: [], info: [], budget: null, actions: [], actions_available: false, alerts: [] };
+  }
   if (CONTEXT[sector]) {
-    return { sector, building: BUILDING_OF[sector], level: null, status: "funcional", quality: null, conservation: null,
+    const off = sector === "imprensa" && !model.POPULATION;
+    return { sector, building: BUILDING_OF[sector], level: null, status: off ? "sem_dados" : "funcional", quality: null, conservation: null,
       context: CONTEXT[sector], metrics: [], info: [], budget: null, actions: [], actions_available: false, alerts: [] };
   }
   if (!MANAGED.includes(sector)) return null;
@@ -511,7 +557,11 @@ function cityBuildings(snapshot, state, decisions, model) {
       const x = buildingState(b.sector, snapshot, state, decisions, model);
       return { id: b.id, sector: b.sector, level: x.level, status: x.status, alerts: x.alerts };
     }
-    if (CONTEXT[b.sector]) return { id: b.id, sector: b.sector, level: null, status: "funcional", alerts: [] };
+    if (b.sector === "lazer") return { id: b.id, sector: b.sector, ...plazaState(state, model), alerts: [] };
+    if (CONTEXT[b.sector]) {
+      const off = b.sector === "imprensa" && !model.POPULATION;
+      return { id: b.id, sector: b.sector, level: null, status: off ? "sem_dados" : "funcional", alerts: [] };
+    }
     return { id: b.id, sector: b.sector, level: null, status: "em_breve", opens_in: LATER[b.sector] || null, alerts: [] };
   });
 }
@@ -520,5 +570,5 @@ module.exports = {
   BUILDINGS, SECTOR_IDS, MANAGED, CONTEXT, READY, LATER, BUILDING_OF, DISPLAY_DEFAULTS,
   fraction, healthLoad, capacityFactor, healthSector, cityBuildings, healthAlerts, quality, colorOf,
   initConservation, stepConservation, sectorQuality, levelFor, sectorAlerts, commitMonth, buildingState,
-  neighborhoods, sectorPanel,
+  neighborhoods, sectorPanel, plazaState, populationPanel,
 };

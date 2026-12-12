@@ -93,7 +93,7 @@ async function check(name, fn) {
       assert.strictEqual(r.hud.month, 13); // 9 dias × 48 ÷ 31
       assert.strictEqual(r.hud.monthsTotal, 48);
       assert.ok(Number.isSafeInteger(r.hud.treasury_cents));
-      assert.strictEqual(r.hud.popularity, null);
+      assert.strictEqual(typeof r.hud.popularity, "number"); // A8
       assert.strictEqual(r.buildings.length, 15);
       const h = r.buildings.find((x) => x.id === "hospital");
       assert.strictEqual(h.status, "saturado");
@@ -118,10 +118,10 @@ async function check(name, fn) {
     });
     await check("setor desconhecido = 400; ainda fechado = 404", async () => {
       assert.strictEqual((await Svc.sector({ id_user: b }, "marte", { now })).statusCode, 400);
-      const e = await Svc.sector({ id_user: b }, "imprensa", { now });
+      const e = await Svc.sector({ id_user: b }, "fiscalizacao", { now });
       assert.strictEqual(e.statusCode, 404);
       assert.strictEqual(e.code, "setor_em_breve");
-      assert.strictEqual(e.opens_in, "A8");
+      assert.strictEqual(e.opens_in, "A9");
     });
     await check("A6: os 10 setores de gestão e o Legislativo abrem; bairros reconciliam", async () => {
       for (const sec of ["educacao", "habitacao", "industria", "comercio", "administracao", "transporte", "seguranca", "saneamento", "rural"]) {
@@ -136,7 +136,7 @@ async function check(name, fn) {
       const l = await Svc.sector({ id_user: b }, "legislativo", { now });
       assert.strictEqual(l.status, "funcional");
       const c = await Svc.city({ id_user: b }, { now });
-      assert.deepStrictEqual(c.buildings.filter((x) => x.status === "em_breve").map((x) => x.id).sort(), ["fiscalizacao", "imprensa", "praca", "residencia"]);
+      assert.deepStrictEqual(c.buildings.filter((x) => x.status === "em_breve").map((x) => x.id).sort(), ["fiscalizacao", "residencia"]);
     });
 
     console.log("━━━ prévia ━━━");

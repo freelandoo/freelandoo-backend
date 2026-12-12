@@ -16,6 +16,10 @@ const BID_COLS = `id::text AS id, project_id::text AS project_id, session_id::te
   evaluation, feedback, invited, requires_law, revision, client_key, slot, reason, applied_month, submitted_at, resolved_at,
   created_at, updated_at`;
 
+const EVENT_COLS = `id::text AS id, session_id::text AS session_id, dedup_key, kind, sector, building, priority, title, cause, facts,
+  resolve_when, source, effects, status, month, to_char(tick_date, 'YYYY-MM-DD') AS tick_date, resolved_month,
+  to_char(resolved_date, 'YYYY-MM-DD') AS resolved_date, created_at`;
+
 module.exports = {
   /** Cria a temporada na primeira vez que alguém toca nela (idempotente). */
   async ensureSeason(db, season, modelVersion) {
@@ -432,6 +436,78 @@ module.exports = {
   async sessionById(db, id) {
     const r = await db.query(`SELECT ${SESSION_COLS} FROM public.tb_pol_sim_session WHERE id = $1`, [id]);
     return r.rows[0] || null;
+  },
+
+  // ─── População e imprensa (mig 757) ───────────────────────────────────────
+  /** Insere o evento se a chave ainda não existe. Devolve a linha nova ou null (já existia = não pesa de novo). */
+  async insertEvent(db, sessionId, e, { month, tickDate }) {
+    const r = await db.query(
+      `INSERT INTO public.tb_pol_sim_event
+         (session_id, dedup_key, kind, sector, building, priority, title, cause, facts, resolve_when, source, status, month, tick_date)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+       ON CONFLICT (session_id, dedup_key) DO NOTHING
+       RETURNING ${EVENT_COLS}`,
+      [sessionId, e.dedup_key, e.kind, e.sector, e.building, e.priority, e.title, e.cause, e.facts || {},
+        e.resolve_when || null, e.source || null, e.status, month, tickDate]
+    );
+    return r.rows[0] || null;
+  },
+
+  async setEventEffects(db, id, effects) {
+    await db.query(`UPDATE public.tb_pol_sim_event SET effects = $2 WHERE id = $1`, [id, effects]);
+  },
+
+  /** Reclamações/crises de alerta ainda abertas. */
+  async openAlertEvents(db, sessionId) {
+    const r = await db.query(
+      `SELECT ${EVENT_COLS} FROM public.tb_pol_sim_event WHERE session_id = $1 AND status = 'aberto' ORDER BY id`,
+      [sessionId]
+    );
+    return r.rows;
+  },
+
+  async resolveEvents(db, sessionId, keys, { month, tickDate }) {
+    if (!keys.length) return 0;
+    const r = await db.query(
+      `UPDATE public.tb_pol_sim_event SET status = 'resolvido', resolved_month = $3, resolved_date = $4
+        WHERE session_id = $1 AND dedup_key = ANY($2::text[]) AND status = 'aberto'`,
+      [sessionId, keys, month, tickDate]
+    );
+    return r.rowCount;
+  },
+
+  async eventsOfDay(db, sessionId, tickDate) {
+    const r = await db.query(
+      `SELECT ${EVENT_COLS} FROM public.tb_pol_sim_event WHERE session_id = $1 AND tick_date = $2 ORDER BY id`,
+      [sessionId, tickDate]
+    );
+    return r.rows;
+  },
+
+  async listEvents(db, sessionId, { status = null, limit = 20 } = {}) {
+    const r = await db.query(
+      `SELECT ${EVENT_COLS} FROM public.tb_pol_sim_event
+        WHERE session_id = $1 AND ($2::text IS NULL OR status = $2) ORDER BY id DESC LIMIT $3`,
+      [sessionId, status, limit]
+    );
+    return r.rows;
+  },
+
+  async upsertNews(db, sessionId, { tickDate, month, edition, hash }) {
+    await db.query(
+      `INSERT INTO public.tb_pol_sim_news (session_id, tick_date, month, edition, hash) VALUES ($1,$2,$3,$4,$5)
+       ON CONFLICT (session_id, tick_date) DO UPDATE SET month = EXCLUDED.month, edition = EXCLUDED.edition, hash = EXCLUDED.hash, updated_at = NOW()`,
+      [sessionId, tickDate, month, edition, hash]
+    );
+  },
+
+  async listNews(db, sessionId, { date = null, limit = 7 } = {}) {
+    const r = await db.query(
+      `SELECT to_char(tick_date, 'YYYY-MM-DD') AS date, month, edition, hash FROM public.tb_pol_sim_news
+        WHERE session_id = $1 AND ($2::date IS NULL OR tick_date <= $2::date) ORDER BY tick_date DESC LIMIT $3`,
+      [sessionId, date, limit]
+    );
+    return r.rows;
   },
 
   async saveDecisions(db, id, decisions) {

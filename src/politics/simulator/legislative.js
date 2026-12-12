@@ -354,7 +354,9 @@ function softScore(snapshot, state, acc, p, ctx, model) {
   const coer = cutsOwn ? 30 : 100;
   const taxUp = Math.max(0, (c.taxDelta ?? acc.taxDelta ?? 0) - (acc.taxDelta ?? 0));
   const taxDown = Math.max(0, (acc.taxDelta ?? 0) - (c.taxDelta ?? acc.taxDelta ?? 0));
-  const apoio = clamp(60 - taxUp * 3 + taxDown, 0, 100);
+  // A8: com população, o apoio-base anda com a governabilidade (neutro em 50).
+  const gov = model.POPULATION && state.pop?.now?.governability != null ? state.pop.now.governability : null;
+  const apoio = clamp(60 + (gov == null ? 0 : model.POPULATION.apoioPerGov * (gov - 50)) - taxUp * 3 + taxDown, 0, 100);
   const comps = [
     { key: "viabilidade", value: round(viab, 1), weight: L.weights.viabilidade, origin: "simulado",
       why: `Projeção de ${months} mês(es): nota ${dScore >= 0 ? "+" : ""}${round(dScore, 2)}${penal ? `, ${penal} penalidade(s) nova(s)` : ""}.` },
@@ -362,8 +364,8 @@ function softScore(snapshot, state, acc, p, ctx, model) {
       why: `Mudança acumulada de ${round(mag, 2)} ponto(s) nos últimos 12 meses (referência ${L.magnitudeRef}).` },
     { key: "coerencia", value: coer, weight: L.weights.coerencia, origin: "simulado",
       why: cutsOwn ? "Corta o envelope do mesmo setor em que cria despesa." : "Sem contradição entre as medidas." },
-    { key: "apoio", value: round(apoio, 1), weight: L.weights.apoio, origin: "estimado",
-      why: `Apoio-base estimado (popularidade só na fatia A8)${taxUp ? `; aumento de imposto de ${taxUp} ponto(s)` : ""}${taxDown ? `; corte de imposto de ${taxDown} ponto(s)` : ""}.` },
+    { key: "apoio", value: round(apoio, 1), weight: L.weights.apoio, origin: gov == null ? "estimado" : "simulado",
+      why: `${gov == null ? "Apoio-base estimado" : `Apoio-base pela governabilidade (${round(gov, 1)})`}${taxUp ? `; aumento de imposto de ${taxUp} ponto(s)` : ""}${taxDown ? `; corte de imposto de ${taxDown} ponto(s)` : ""}.` },
   ];
   const total = round(comps.reduce((a, x) => a + x.value * x.weight, 0) / comps.reduce((a, x) => a + x.weight, 0), 1);
   return { total, threshold: L.threshold, amend_floor: L.threshold - L.amendBand, components: comps };
