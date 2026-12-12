@@ -27,6 +27,7 @@ const Career = require("../politics/simulator/career");
 const Regional = require("../politics/simulator/regional");
 const Invariants = require("../politics/simulator/invariants");
 const RpgHud = require("../politics/simulator/hud");
+const WorldEvents = require("../politics/simulator/worldEvents");
 const siconfi = require("../integrations/politics/siconfi");
 const { seasonOf, targetMonth, localDayIndex, localParts, localMidnight } = require("../politics/simulator/season");
 const { createLogger, runWithLogs } = require("../utils/logger");
@@ -1504,6 +1505,44 @@ class PoliticsSimulatorService {
         buildings,
         market_projects: model.MARKET ? Market.cityProjects(s.state) : [],
         last_tick: s.last_tick || null,
+      };
+    });
+  }
+
+  /**
+   * GET /me/world-events (Contrato RPG v1, A2) — os balões sobre os prédios,
+   * derivados do estado efetivo: alertas abertos, eventos do tique (votação,
+   * entrega, problema resolvido, empresa ganha, fiscalização), pauta da Câmara,
+   * dilemas, jornal/popularidade do último tique e convites do mercado. Só lê
+   * (não cria projeto do mercado nem anda o jogo). Sem dado = nenhum evento.
+   */
+  static async worldEvents(user, { now = new Date() } = {}) {
+    return runWithLogs(log, "worldEvents", () => ({ id_user: user?.id_user }), async () => {
+      const season = await SimStorage.ensureSeason(pool, seasonOf(now), Rules.CURRENT);
+      const s = await this._withSession(season, user.id_user, now, (x) => x);
+      if (!s) return { error: "Inscreva-se na temporada primeiro.", statusCode: 404 };
+      const model = modelOf(s);
+      const month = s.state.month;
+      const [events, queuedRows, dilemmaRows, projects, bids] = await Promise.all([
+        model.POPULATION ? SimStorage.listEvents(pool, s.id, { limit: 60 }) : [],
+        model.LEGISLATIVE ? SimStorage.listProposals(pool, s.id, { status: Legis.QUEUED, limit: 50 }) : [],
+        model.ETHICS ? SimStorage.listDilemmas(pool, s.id, { statuses: ["aberto"] }) : [],
+        model.MARKET && officeOf(s).market ? SimStorage.listProjects(pool, season.id) : [],
+        model.MARKET && officeOf(s).market ? SimStorage.listBids(pool, { sessionId: s.id }) : [],
+      ]);
+      const bidOn = new Set(bids.map((b) => String(b.project_id)));
+      const invites = [];
+      for (const p of projects) {
+        if (bidOn.has(String(p.id)) || windowOf(p, now).status !== "aberta") continue;
+        if (!this._baseFit(s, p.spec, model).invited) continue;
+        invites.push({ project_id: String(p.id), building: p.spec.building, company: p.spec.company?.name || null, label: p.spec.label || null, closes_at: p.closes_at });
+      }
+      const buildings = Sectors.cityBuildings(s.snapshot, s.state, s.decisions, model);
+      return {
+        model_version: s.model_version, month, pending_results: !!s.pending_results,
+        events: WorldEvents.worldEvents({
+          month, buildings, events, queued: queuedRows.length, dilemmas: dilemmaRows.length, lastTick: s.last_tick || null, invites,
+        }),
       };
     });
   }
