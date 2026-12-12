@@ -18,6 +18,7 @@ const sidra = require("../integrations/politics/sidra");
 const siconfi = require("../integrations/politics/siconfi");
 const transparencia = require("../integrations/politics/transparencia");
 const aps = require("../integrations/politics/aps");
+const segurancaEstadual = require("../integrations/politics/segurancaEstadual");
 const Simulator = require("../politics/simulator/contracts");
 const { createLogger, runWithLogs } = require("../utils/logger");
 
@@ -110,7 +111,15 @@ class PoliticsService {
         PoliticsStorage.observationsOf(pool, cod),
         PoliticsStorage.activeRules(pool),
       ]);
-      const status = buildStatus({ observations, rules, live: { portal_transparencia: transparencia.status() } });
+      const status = buildStatus({
+        observations,
+        rules,
+        live: {
+          portal_transparencia: transparencia.status(),
+          // Roubos/furtos só existem onde o estado publica por município.
+          seguranca_estadual: segurancaEstadual.STATES.includes(muni.uf) ? "active" : "pending",
+        },
+      });
       await PoliticsStorage.saveStatus(pool, cod, {
         color: status.overall.color,
         counts: status.overall.counts,

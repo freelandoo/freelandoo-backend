@@ -492,3 +492,23 @@ test("SIH: ICSAP pela Portaria 221/2008 (prefixo e subcategoria), DRSAI e partos
   const d = crossDerive([{ key: "san.drsai_n", year: 2025, value: 12 }, { key: "pop", year: 2025, value: 24000 }]);
   assert.equal(d.find((o) => o.key === "san.internacoes").value, 50);
 });
+
+test("Segurança estadual: SP soma roubos (outros+veículo+banco) e furtos; ano incompleto e RJ sem 12 meses ficam sem dado; fora da nota", () => {
+  const S = require("../../src/integrations/politics/segurancaEstadual");
+  const { crossDerive } = require("../../src/utils/politicsStatus");
+  const Catalog = require("../../src/utils/politicsCatalog");
+  const d = (id, total, publicado = 12) => ({ total, publicado, delito: { idDelito: id } });
+  assert.deepEqual(S.parseSp({ data: [{ listaDados: [d(38, 9), d(30, 100), d(133, 90), d(37, 10), d(49, 1), d(46, 10), d(21, 300), d(22, 40)] }] }), { roubos: 111, furtos: 340 });
+  assert.equal(S.parseSp({ data: [{ listaDados: [d(30, 100, 11), d(21, 5)] }] }), null);
+  const head = '"fmun_cod";"fmun";"ano";"mes";"total_roubos";"total_furtos"';
+  const rows = [head];
+  for (let m = 1; m <= 12; m++) rows.push(`3304557;"Rio";2025;${m};10;20`);
+  for (let m = 1; m <= 11; m++) rows.push(`3300100;"Angra";2025;${m};1;2`);
+  rows.push(`3304557;"Rio";2024;1;999;999`);
+  const rj = S.parseRj(rows.join("\n"), 2025);
+  assert.deepEqual([...rj], [[3304557, { roubos: 120, furtos: 240 }]]);
+  const out = crossDerive([{ key: "seg.roubos_n", year: 2025, value: 120 }, { key: "pop", year: 2025, value: 60000 }]);
+  assert.equal(out.find((o) => o.key === "seg.roubos").value, 200);
+  const ind = Catalog.INDICATORS.find((i) => i.key === "seg.roubos");
+  assert.equal(ind.rule, null);
+});

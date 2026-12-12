@@ -151,11 +151,11 @@ const SOURCES = Object.freeze({
     note: "27 sistemas diferentes, sem padrão nacional.",
   },
   seguranca_estadual: {
-    name: "Secretarias estaduais de Segurança Pública / SINESP",
+    name: "Secretarias estaduais de Segurança Pública (SSP-SP, ISP-RJ)",
     url: "https://www.gov.br/mj/pt-br/assuntos/sua-seguranca/seguranca-publica/estatistica",
-    frequency: "mensal",
-    status: "pending",
-    note: "Homicídios, roubos e furtos por município: cada estado publica num formato.",
+    frequency: "mensal (importado por ano)",
+    status: "active",
+    note: "Roubos e furtos registrados por município, onde o estado publica em formato aberto: SP (SSP, dados mensais) e RJ (ISP, base municipal). Demais estados: fonte pendente. Cada estado conta de um jeito, então não entra na nota. Homicídios vêm do SIM (datasus_sim), igual para todo o país.",
   },
   transparencia_municipal: {
     name: "Portais municipais de transparência",
@@ -298,8 +298,20 @@ const INDICATORS = Object.freeze([
   I("seg.homicidios_n", "seguranca", "Homicídios no ano", "people", "datasus_sim", {
     method: "SIM, mesma definição da taxa, por município de residência da vítima.",
   }),
-  I("seg.roubos", "seguranca", "Roubos por 100 mil hab.", "index", "seguranca_estadual", { direction: "lower" }),
-  I("seg.furtos", "seguranca", "Furtos por 100 mil hab.", "index", "seguranca_estadual", { direction: "lower" }),
+  I("seg.roubos", "seguranca", "Roubos por 100 mil hab.", "index", "seguranca_estadual", {
+    direction: "lower", derived: true,
+    method: "Roubos registrados pela polícia (todos os tipos) no ano ÷ população × 100.000. Fonte estadual: compare só com cidades do mesmo estado. Fora da nota.",
+  }),
+  I("seg.furtos", "seguranca", "Furtos por 100 mil hab.", "index", "seguranca_estadual", {
+    direction: "lower", derived: true,
+    method: "Furtos registrados pela polícia (todos os tipos) no ano ÷ população × 100.000. Fonte estadual: compare só com cidades do mesmo estado. Fora da nota.",
+  }),
+  I("seg.roubos_n", "seguranca", "Roubos registrados", "count", "seguranca_estadual", {
+    method: "SP: total de roubos (outros, carga, veículo, banco) da SSP; RJ: total_roubos do ISP. Ano com os 12 meses publicados.",
+  }),
+  I("seg.furtos_n", "seguranca", "Furtos registrados", "count", "seguranca_estadual", {
+    method: "SP: furtos (outros e de veículo) da SSP; RJ: total_furtos do ISP. Ano com os 12 meses publicados.",
+  }),
   I("seg.gasto", "seguranca", "Gasto municipal em segurança", "brl", "siconfi", {
     method: "DCA Anexo I-E, função 06 (guarda municipal, defesa civil), liquidado.",
   }),
