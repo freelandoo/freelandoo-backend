@@ -19,6 +19,32 @@ const { createLogger, runWithLogs } = require("../utils/logger");
 
 const log = createLogger("PoliticsSimulatorService");
 
+const UFS = new Set("AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO".split(" "));
+const SEASON_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+const RANK_CACHE_MS = 60_000;
+const rankCache = new Map(); // chave da consulta → { at, rows }
+
+/** Valida os filtros do ranking. Devolve { error } ou a consulta normalizada. */
+function rankingQuery(q = {}, currentSeasonId) {
+  const scope = q.scope || "nacional";
+  if (!["nacional", "uf", "cidade"].includes(scope)) return { error: "scope inválido (nacional, uf ou cidade).", statusCode: 400 };
+  const season = q.season || currentSeasonId;
+  if (!SEASON_RE.test(season)) return { error: "season inválida (AAAA-MM).", statusCode: 400 };
+  let uf = null;
+  let cod = null;
+  if (scope === "uf") {
+    uf = String(q.uf || "").toUpperCase();
+    if (!UFS.has(uf)) return { error: "uf inválida.", statusCode: 400 };
+  }
+  if (scope === "cidade") {
+    cod = Number(q.ibge);
+    if (!Number.isInteger(cod) || cod < 1000000 || cod > 9999999) return { error: "ibge inválido (7 dígitos).", statusCode: 400 };
+  }
+  const limit = Math.min(100, Math.max(1, Number.parseInt(q.limit, 10) || 50));
+  const page = Math.min(1000, Math.max(1, Number.parseInt(q.page, 10) || 1));
+  return { scope, season, uf, cod, limit, page, offset: (page - 1) * limit };
+}
+
 /** O modelo congelado da sessão (rulesVersion da temporada em que ela nasceu). */
 function modelOf(session) {
   return Rules.modelFor(session.model_version);
@@ -207,7 +233,84 @@ class PoliticsSimulatorService {
   static async _save(client, s) {
     const r = Engine.scoreState(s.snapshot, s.state, modelOf(s));
     await SimStorage.saveProgress(client, s.id, {
-      state: s.state, decisions: s.decisions, month: s.state.month, score: r.score, auditHash: r.auditHash,
+      state: s.state, decisions: s.decisions, month: s.state.month, score: r.score, gross: r.gross, auditHash: r.auditHash,
+    });
+  }
+
+  /**
+   * Ranking da temporada (fatia A2): nacional, por UF ou por cidade, paginado.
+   * Público e sem dado privado; cache de 60 s por consulta.
+   */
+  static async ranking(query, { now = new Date() } = {}) {
+    const q = rankingQuery(query, seasonOf(now).id);
+    if (q.error) return q;
+    const key = JSON.stringify([q.season, q.uf, q.cod, q.limit, q.offset]);
+    const hit = rankCache.get(key);
+    let rows;
+    if (hit && Date.now() - hit.at < RANK_CACHE_MS) rows = hit.rows;
+    else {
+      rows = await SimStorage.ranking(pool, { seasonId: q.season, uf: q.uf, cod: q.cod, limit: q.limit, offset: q.offset });
+      if (rankCache.size > 500) rankCache.clear();
+      rankCache.set(key, { at: Date.now(), rows });
+    }
+    const hasMore = rows.length > q.limit;
+    return {
+      season: q.season, scope: q.scope, uf: q.uf, ibge: q.cod, page: q.page, limit: q.limit, has_more: hasMore,
+      tiebreak: ["score desc", "gross desc", "audit_hash asc"],
+      items: rows.slice(0, q.limit).map((r, i) => ({
+        position: q.offset + i + 1,
+        score: r.score, gross: r.gross, month: r.month, model_version: r.model_version, audit_hash: r.audit_hash,
+        municipio: { cod: r.cod_municipio, nome: r.nome, uf: r.uf },
+        player: { username: r.username, display_name: r.display_name || r.username, avatar_url: r.avatar_url || null },
+      })),
+    };
+  }
+
+  /**
+   * Resultado do jogador numa temporada (a atual por padrão): nota, componentes,
+   * penalidades, selo de auditoria e posição nos 3 recortes. Temporada passada
+   * que o relógio ainda não fechou é fechada aqui (48 meses), de forma idempotente.
+   */
+  static async result(user, query = {}, { now = new Date() } = {}) {
+    return runWithLogs(log, "result", () => ({ id_user: user?.id_user }), async () => {
+      const current = await SimStorage.ensureSeason(pool, seasonOf(now), Rules.CURRENT);
+      const seasonId = query.season || current.id;
+      if (!SEASON_RE.test(seasonId)) return { error: "season inválida (AAAA-MM).", statusCode: 400 };
+      const season = seasonId === current.id ? current : await SimStorage.getSeason(pool, seasonId);
+      if (!season) return { error: "Temporada não encontrada.", statusCode: 404 };
+      let s;
+      if (season.id === current.id) {
+        s = await this._withSession(season, user.id_user, now, (x) => x);
+      } else {
+        const found = await SimStorage.getSession(pool, season.id, user.id_user);
+        if (found && found.state.month < modelOf(found).months) await this._advanceById(found.id, current.id, 0);
+        s = found && (await SimStorage.getSession(pool, season.id, user.id_user));
+      }
+      if (!s) return { error: "Você não jogou esta temporada.", statusCode: 404 };
+      const model = modelOf(s);
+      const r = Engine.scoreState(s.snapshot, s.state, model);
+      const pos = await SimStorage.positions(pool, { seasonId: season.id, sessionId: s.id });
+      return {
+        season: { id: season.id, starts_at: season.starts_at, ends_at: season.ends_at, model_version: season.model_version },
+        final: s.state.month >= model.months,
+        month: s.state.month,
+        months: model.months,
+        municipio: { cod: s.cod_municipio, nome: s.snapshot.nome, uf: s.snapshot.uf },
+        model_version: s.model_version,
+        seed: String(s.seed),
+        score: r.score,
+        gross: r.gross,
+        penalty: r.penalty,
+        penalties: s.state.penalties,
+        components: r.components,
+        auditHash: r.auditHash,
+        positions: pos
+          ? { nacional: pos.nacional, uf: pos.uf, cidade: pos.cidade }
+          : { nacional: null, uf: null, cidade: null },
+        totals: pos
+          ? { nacional: pos.total_nacional, uf: pos.total_uf, cidade: pos.total_cidade }
+          : { nacional: 0, uf: 0, cidade: 0 },
+      };
     });
   }
 
@@ -247,5 +350,5 @@ class PoliticsSimulatorService {
   }
 }
 
-PoliticsSimulatorService._internal = { advance, decisionsFor, modelOf };
+PoliticsSimulatorService._internal = { advance, decisionsFor, modelOf, rankingQuery };
 module.exports = PoliticsSimulatorService;

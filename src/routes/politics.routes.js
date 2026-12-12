@@ -38,6 +38,8 @@ router.get("/simulator/model", send(() => PoliticsSimulatorService.model()));
 router.post("/simulator/enroll", authMiddleware, rateLimit.politics, send((req) => PoliticsSimulatorService.enroll(req.user)));
 router.get("/simulator/me", authMiddleware, send((req) => PoliticsSimulatorService.me(req.user)));
 router.put("/simulator/me/decisions", authMiddleware, send((req) => PoliticsSimulatorService.decide(req.user, req.body || {})));
+router.get("/simulator/ranking", rateLimit.politics, send((req) => PoliticsSimulatorService.ranking(req.query || {})));
+router.get("/simulator/me/result", authMiddleware, send((req) => PoliticsSimulatorService.result(req.user, req.query || {})));
 
 router.get("/admin/rules", ...admin, send(() => PoliticsService.listRules()));
 router.put("/admin/rules/:key", ...admin, send((req) => PoliticsService.setRule(req.user, req.params.key, req.body || {})));
