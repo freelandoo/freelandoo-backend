@@ -1,7 +1,7 @@
 {
  "versao": 1,
  "base_url": "/simulador-3d/avatar/",
- "gerado": "2026-12-13T00:18:34.116Z",
+ "gerado": "2026-12-13T01:39:07.569Z",
  "esqueleto": "mixamorig (65 ossos)",
  "altura_m": 1.78,
  "frente": "+Z glTF",
@@ -16,10 +16,10 @@
  },
  "pieces": {
   "cabeca_barba": {
-   "file": "cabeca-barba-c3888b40.glb",
-   "sha256": "c3888b40692658d4269b35e3c4d9911ef510c128d540d537b5e2ba660978fd7e",
-   "bytes": 2242420,
-   "thumb": "cabeca-barba-c3888b40.webp",
+   "file": "cabeca-barba-ccee3af0.glb",
+   "sha256": "ccee3af05c211683114a4cbb7e46a7517dc489ce167b631fd56107265cf726b7",
+   "bytes": 2247036,
+   "thumb": "cabeca-barba-ccee3af0.webp",
    "tris": 2933,
    "materials": [
     "tripo_mat_01a26c71-5e5c-70b7-a01e-f51720c94f55",
@@ -28,10 +28,10 @@
    ]
   },
   "cabeca_blackpower": {
-   "file": "cabeca-blackpower-b0a3659b.glb",
-   "sha256": "b0a3659b48f0d8c25c4de14380cf64796bff2ee6412c0cd10c55cec6ece116b0",
-   "bytes": 1876660,
-   "thumb": "cabeca-blackpower-b0a3659b.webp",
+   "file": "cabeca-blackpower-380ba6d6.glb",
+   "sha256": "380ba6d601dfe2189e7f6fcbfb33ee5b1766e86406d3535cf3fbd69acc0ae5a6",
+   "bytes": 1870192,
+   "thumb": "cabeca-blackpower-380ba6d6.webp",
    "tris": 2970,
    "materials": [
     "tripo_mat_01a26c6e-ef96-7922-8826-8e17dcefead8",
@@ -40,10 +40,10 @@
    ]
   },
   "cabeca_cacheado": {
-   "file": "cabeca-cacheado-f4012d27.glb",
-   "sha256": "f4012d27ffe22d1aaaac41f8abeb061b6bed508648e3f9a275d4636fc4e3985e",
-   "bytes": 1864728,
-   "thumb": "cabeca-cacheado-f4012d27.webp",
+   "file": "cabeca-cacheado-0dd7db1b.glb",
+   "sha256": "0dd7db1b67327e4a579c6d9947029c59ad63014827ae2993524b36153c0b4d37",
+   "bytes": 1874604,
+   "thumb": "cabeca-cacheado-0dd7db1b.webp",
    "tris": 2845,
    "materials": [
     "tripo_mat_01a26c6e-f182-77bc-830c-6ee6a158bff5",
@@ -52,11 +52,11 @@
    ]
   },
   "cabeca_calvo": {
-   "file": "cabeca-calvo-115ba669.glb",
-   "sha256": "115ba669948536236a7389eaf54eb01ed606b7f75b058b28445abb08b5781171",
-   "bytes": 1973220,
-   "thumb": "cabeca-calvo-115ba669.webp",
-   "tris": 3098,
+   "file": "cabeca-calvo-60203192.glb",
+   "sha256": "60203192eff747457950fd3fc44344024d900029473e80e87fd15c904a7a4d43",
+   "bytes": 1990116,
+   "thumb": "cabeca-calvo-60203192.webp",
+   "tris": 3181,
    "materials": [
     "tripo_mat_01a26c71-6534-76df-9f93-8f19e0d72a94",
     "sim3d_pele_cabeca",
@@ -64,11 +64,11 @@
    ]
   },
   "cabeca_coque": {
-   "file": "cabeca-coque-004c0e8b.glb",
-   "sha256": "004c0e8b2d0ccfdeb189f4643d92a626ebf8533e0ee8c81947a9a3ee93b1d302",
-   "bytes": 2234992,
-   "thumb": "cabeca-coque-004c0e8b.webp",
-   "tris": 2774,
+   "file": "cabeca-coque-907530cc.glb",
+   "sha256": "907530cc7f8921c7c0fa78f6115286242e49e7a905488629591ab59219bfd318",
+   "bytes": 2227652,
+   "thumb": "cabeca-coque-907530cc.webp",
+   "tris": 2776,
    "materials": [
     "tripo_mat_01a26c6e-f5c9-74c4-b19d-abe2d601f3ed",
     "sim3d_pele_cabeca",
@@ -76,10 +76,10 @@
    ]
   },
   "cabeca_curto": {
-   "file": "cabeca-curto-40ccde1b.glb",
-   "sha256": "40ccde1b40c2f8fdce77bf453b11088559910b32ea9b2eb4aa1cbd2b1f865726",
-   "bytes": 1927892,
-   "thumb": "cabeca-curto-40ccde1b.webp",
+   "file": "cabeca-curto-a69a0e20.glb",
+   "sha256": "a69a0e20ecdf36d4bfb0c2278635ef2297e68b19887124c582bc8a22f68dfde9",
+   "bytes": 1941976,
+   "thumb": "cabeca-curto-a69a0e20.webp",
    "tris": 2744,
    "materials": [
     "tripo_mat_01a26c17-b39d-7ee1-9026-f5338ebcc1b2",
@@ -88,10 +88,10 @@
    ]
   },
   "cabeca_franja": {
-   "file": "cabeca-franja-94d86fb8.glb",
-   "sha256": "94d86fb8bf2ae6a61b17c99368fd94ba9e104671868f0ec201cd17225f37fcdb",
-   "bytes": 1874280,
-   "thumb": "cabeca-franja-94d86fb8.webp",
+   "file": "cabeca-franja-fe454404.glb",
+   "sha256": "fe45440452f4fa0ed0ead30fb64686d38083b2734c613511271d8031a5c31542",
+   "bytes": 1859040,
+   "thumb": "cabeca-franja-fe454404.webp",
    "tris": 3086,
    "materials": [
     "tripo_mat_01a26c70-9412-7d29-a277-37c09e76bd68",
@@ -100,11 +100,11 @@
    ]
   },
   "cabeca_grisalho": {
-   "file": "cabeca-grisalho-fb40d0ab.glb",
-   "sha256": "fb40d0ab11a3cd4c5e9ebd90237b6e8498f07909aa9b4dbf62a9c5a9880165fd",
-   "bytes": 2053976,
-   "thumb": "cabeca-grisalho-fb40d0ab.webp",
-   "tris": 3018,
+   "file": "cabeca-grisalho-3f4afb1e.glb",
+   "sha256": "3f4afb1e40d7547a00e50f2c760eca19757f331497193401527329e2e82e21ac",
+   "bytes": 2052796,
+   "thumb": "cabeca-grisalho-3f4afb1e.webp",
+   "tris": 3046,
    "materials": [
     "tripo_mat_01a26c71-6279-74c4-a403-196abca6a5c0",
     "sim3d_pele_cabeca",
@@ -112,11 +112,11 @@
    ]
   },
   "cabeca_rabo": {
-   "file": "cabeca-rabo-e88368f5.glb",
-   "sha256": "e88368f51124b61c3020fa75ffde12f6d497575d925c6b032ca88eedb4878e5d",
-   "bytes": 2297172,
-   "thumb": "cabeca-rabo-e88368f5.webp",
-   "tris": 3200,
+   "file": "cabeca-rabo-e3356b4e.glb",
+   "sha256": "e3356b4eb490bac13cc8afe04351ed197796c7cd558d677fb30e10751131d8fc",
+   "bytes": 2299060,
+   "thumb": "cabeca-rabo-e3356b4e.webp",
+   "tris": 3203,
    "materials": [
     "tripo_mat_01a26c6e-f3a9-7584-a576-0dfe31d4c655",
     "sim3d_pele_cabeca",
@@ -124,10 +124,10 @@
    ]
   },
   "cabeca_raspado": {
-   "file": "cabeca-raspado-f5574939.glb",
-   "sha256": "f557493907e0feabb1a175f5fa45932e1302bf646149b35daa845dde7559cfaa",
-   "bytes": 1644480,
-   "thumb": "cabeca-raspado-f5574939.webp",
+   "file": "cabeca-raspado-660a171c.glb",
+   "sha256": "660a171c0b3a49e5fcf9f943d13f47f687db5797956e1a500a359519545ca75c",
+   "bytes": 1644740,
+   "thumb": "cabeca-raspado-660a171c.webp",
    "tris": 2774,
    "materials": [
     "tripo_mat_01a26c6e-ed58-7c1f-9bb1-98c5ee9fe72c",
@@ -263,10 +263,10 @@
    ]
   },
   "tronco_camiseta": {
-   "file": "tronco-camiseta-a65f70bf.glb",
-   "sha256": "a65f70bf6ccbbf360eca87bd5291ff18d4ea233c9f3e9531aa1096131b5a8512",
-   "bytes": 1345264,
-   "thumb": "tronco-camiseta-a65f70bf.webp",
+   "file": "tronco-camiseta-2aa4f645.glb",
+   "sha256": "2aa4f6456d293785d0324d7fbc73f841a2b96809edc4899dc6678db1b826f4a9",
+   "bytes": 1345084,
+   "thumb": "tronco-camiseta-2aa4f645.webp",
    "tris": 5467,
    "materials": [
     "tripo_mat_01a26c67-3f61-781f-9928-f46a6b781a25",
@@ -274,21 +274,21 @@
    ]
   },
   "tronco_jaqueta": {
-   "file": "tronco-jaqueta-15c72400.glb",
-   "sha256": "15c72400acc45d8b2169d54a640cfc68cc0f72384d5ebe7cd07615893bd1d074",
-   "bytes": 2241584,
-   "thumb": "tronco-jaqueta-15c72400.webp",
-   "tris": 5352,
+   "file": "tronco-jaqueta-af0463ed.glb",
+   "sha256": "af0463ed8d6aa21af88b5c3cab2eca0c7ae860f812193bfa6b7c73d35a26dd85",
+   "bytes": 2241256,
+   "thumb": "tronco-jaqueta-af0463ed.webp",
+   "tris": 5342,
    "materials": [
     "tripo_mat_01a26c67-43a3-794e-a2e6-09be0ae1e60a",
     "sim3d_pele_maos"
    ]
   },
   "tronco_moletom": {
-   "file": "tronco-moletom-d3b7eeca.glb",
-   "sha256": "d3b7eecab26c6555278d961afa06f857de10d7b6af7c03ccbcf8fdfe261d96ea",
-   "bytes": 1654096,
-   "thumb": "tronco-moletom-d3b7eeca.webp",
+   "file": "tronco-moletom-4069e5f5.glb",
+   "sha256": "4069e5f506cbcedc3e09d67bc347fbc738a3a3eb0ab5523ee9eea0d4078bb03a",
+   "bytes": 1654028,
+   "thumb": "tronco-moletom-4069e5f5.webp",
    "tris": 5434,
    "materials": [
     "tripo_mat_01a26c67-419d-7072-a959-9b9391a4f64b",
@@ -296,10 +296,10 @@
    ]
   },
   "tronco_polo": {
-   "file": "tronco-polo-38ad78b1.glb",
-   "sha256": "38ad78b1d9806b065fbb41611734e45297bddbb84c70cc04a105ab79fae08fb0",
-   "bytes": 1603228,
-   "thumb": "tronco-polo-38ad78b1.webp",
+   "file": "tronco-polo-6f2faea3.glb",
+   "sha256": "6f2faea32fcb7d8de7278c145fe656569d0033eee0d411aa66f7c8a0bea46837",
+   "bytes": 1603184,
+   "thumb": "tronco-polo-6f2faea3.webp",
    "tris": 5520,
    "materials": [
     "tripo_mat_01a26c67-3d34-7d8e-aa6d-b7c36f5c6ee3",
@@ -307,21 +307,21 @@
    ]
   },
   "tronco_regata": {
-   "file": "tronco-regata-5d8da331.glb",
-   "sha256": "5d8da331c69bec87caa53c7569440befed2699ee6dc333bfabecfd94fc4c214b",
-   "bytes": 1455524,
-   "thumb": "tronco-regata-5d8da331.webp",
-   "tris": 5895,
+   "file": "tronco-regata-3a9d9bfb.glb",
+   "sha256": "3a9d9bfb3f3a5f33a25d5baba7d00040cbb319c3d6a0f0e83f544b249ee3c2e9",
+   "bytes": 1455512,
+   "thumb": "tronco-regata-3a9d9bfb.webp",
+   "tris": 5897,
    "materials": [
     "tripo_mat_01a26c69-2453-7739-b65b-2917248769c3",
     "sim3d_pele_maos"
    ]
   },
   "tronco_social": {
-   "file": "tronco-social-6d67f2cc.glb",
-   "sha256": "6d67f2ccf11322e28cf304661a22a5c6fdab10e577a812abe71ce729849219c7",
-   "bytes": 932900,
-   "thumb": "tronco-social-6d67f2cc.webp",
+   "file": "tronco-social-7fed8b70.glb",
+   "sha256": "7fed8b70fbc180aa4fc616cb386e2c54f9a501a11d7b44b2887040450ce8e460",
+   "bytes": 932796,
+   "thumb": "tronco-social-7fed8b70.webp",
    "tris": 5605,
    "materials": [
     "tripo_mat_01a26c17-b58b-7e3c-92c4-96830fce6c60",
@@ -329,22 +329,22 @@
    ]
   },
   "tronco_terno": {
-   "file": "tronco-terno-c03383a0.glb",
-   "sha256": "c03383a05a6881a1709d246b882d848aff2e378f2318c2bad12591b8e80e5e6e",
-   "bytes": 1686304,
-   "thumb": "tronco-terno-c03383a0.webp",
-   "tris": 5718,
+   "file": "tronco-terno-511173ee.glb",
+   "sha256": "511173ee20878e02b6b09b273e5320dcfc6bf5965604bc536dde5f69f80b3290",
+   "bytes": 1683832,
+   "thumb": "tronco-terno-511173ee.webp",
+   "tris": 5609,
    "materials": [
     "tripo_mat_01a26c67-3afd-71b2-8f41-85f9f53d84eb",
     "sim3d_pele_maos"
    ]
   },
   "tronco_time": {
-   "file": "tronco-time-19266611.glb",
-   "sha256": "19266611c43c7c09de463ce203b6e06829f64117d686e125ad9e5784ad9d3940",
-   "bytes": 1383356,
-   "thumb": "tronco-time-19266611.webp",
-   "tris": 5345,
+   "file": "tronco-time-2487c43d.glb",
+   "sha256": "2487c43d88088ce0089f4c32537e07c818e1c974c8961bb87df367d7265ac194",
+   "bytes": 1383032,
+   "thumb": "tronco-time-2487c43d.webp",
+   "tris": 5347,
    "materials": [
     "tripo_mat_01a26c69-2699-77a4-ac4f-213291725e7b",
     "sim3d_pele_maos"
