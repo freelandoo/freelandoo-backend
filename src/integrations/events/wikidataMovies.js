@@ -10,7 +10,7 @@
 // O front nunca fala com o Wikidata: só o varredor e o serviço (busca do
 // cadastro de sessão), com folga entre chamadas.
 
-const UA = "FreelandooEventos/1.0 (https://www.freelandoo.com)";
+const UA = "FreelandooEventos/1.0 (https://www.freelandoo.com.br)";
 const SPARQL = "https://query.wikidata.org/sparql";
 const WD_API = "https://www.wikidata.org/w/api.php";
 const COMMONS_API = "https://commons.wikimedia.org/w/api.php";

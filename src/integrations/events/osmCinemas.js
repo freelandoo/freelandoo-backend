@@ -5,7 +5,7 @@
 // e a tela credita "© colaboradores do OpenStreetMap". O município é achado
 // pelo limite administrativo com o código IBGE (`IBGE:GEOCODIGO`).
 
-const UA = "FreelandooEventos/1.0 (https://www.freelandoo.com)";
+const UA = "FreelandooEventos/1.0 (https://www.freelandoo.com.br)";
 const DEFAULT_URL = "https://overpass-api.de/api/interpreter";
 
 function buildQuery(cod) {
