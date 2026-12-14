@@ -105,8 +105,15 @@ function normalizeSpace(s) {
   if (!s) return null;
   const lat = Number(s.location?.latitude);
   const lon = Number(s.location?.longitude);
-  const addr = clip(s.endereco, 400) ||
-    clip([s.En_Nome_Logradouro, s.En_Num].filter(Boolean).join(", "), 400);
+  // Algumas instâncias montam o endereço com campo vazio escrito "undefined"/"null".
+  const cleanAddr = (v) =>
+    String(v || "")
+      .split(",")
+      .map((p) => p.trim())
+      .filter((p) => p && !/^(undefined|null)$/i.test(p))
+      .join(", ");
+  const addr = clip(cleanAddr(s.endereco), 400) ||
+    clip(cleanAddr([s.En_Nome_Logradouro, s.En_Num].filter(Boolean).join(", ")), 400);
   return {
     external_id: String(s.id),
     name: clip(s.name, 240) || "Local",
