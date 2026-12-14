@@ -26,6 +26,11 @@ router.get("/cities", rateLimit.events, send((req) => EventsService.searchCities
 router.get("/active-cities", rateLimit.events, send(() => EventsService.activeCities()));
 router.get("/", rateLimit.events, optionalAuthMiddleware, send((req) => EventsService.list(req.query, req.user)));
 router.get("/mine", rateLimit.events, authMiddleware, send((req) => EventsService.mine(req.user, req.query)));
+// Plataforma (E4): categorias favoritas ("Minhas categorias" do feed) e séries.
+router.get("/my-categories", authMiddleware, send((req) => EventsService.myCategories(req.user)));
+router.put("/my-categories", rateLimit.eventsWrite, authMiddleware,
+  send((req) => EventsService.setMyCategories(req.user, req.body)));
+router.get("/series/:key", rateLimit.events, send((req) => EventsService.series(req.params.key)));
 router.get("/:id", rateLimit.events, optionalAuthMiddleware, send((req) => EventsService.get(req.params.id, req.user)));
 
 // Social (E3) — autodeclarado; nota/resenha e lista de quem foi só depois do fim.

@@ -24,6 +24,8 @@ const QUICK_PILL_KEYS = [
   "children",
   // Política (mig 474): a plataforma nacional — da pessoa só a porta.
   "politica",
+  // Eventos (mig 765): a plataforma de eventos, cinema e experiências.
+  "eventos",
 ];
 
 /** Chaves antigas que hoje abrem outro pill. */

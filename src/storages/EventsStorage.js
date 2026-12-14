@@ -496,6 +496,98 @@ const EventsStorage = {
       [id_source, ok, error ? String(error).slice(0, 2000) : null]
     );
   },
+
+  // ─── Espaço do evento e plataforma (E4, mig 765) ──────────────────────────
+  /** Evento que pode receber post (aprovado e não duplicado) → id + categoria. */
+  async eventTag(db, id_event) {
+    const r = await db.query(
+      `SELECT e.id_event, COALESCE(e.override_category, e.category) AS category, e.duplicate_of
+         FROM public.tb_event e
+        WHERE e.id_event = $1 AND e.moderation = 'approved'`,
+      [id_event]
+    );
+    const row = r.rows[0];
+    if (!row) return null;
+    // Post num duplicado vai para o evento que ficou (o espaço é um só).
+    if (row.duplicate_of) return this.eventTag(db, row.duplicate_of);
+    return { id_event: Number(row.id_event), category: row.category };
+  },
+
+  async favoriteCategories(db, id_user) {
+    const r = await db.query(`SELECT categories FROM public.tb_user_event_category WHERE id_user = $1`, [id_user]);
+    return r.rows[0] ? r.rows[0].categories : null; // null = nunca escolheu
+  },
+
+  async setFavoriteCategories(db, id_user, categories) {
+    await db.query(
+      `INSERT INTO public.tb_user_event_category (id_user, categories) VALUES ($1, $2::text[])
+       ON CONFLICT (id_user) DO UPDATE SET categories = EXCLUDED.categories, updated_at = NOW()`,
+      [id_user, categories]
+    );
+  },
+
+  /** Quantos posts/recados o espaço do evento tem (contador da página). */
+  async postsCount(db, id_event) {
+    const r = await db.query(
+      `SELECT COUNT(*)::int AS n FROM public.tb_community_feed_item WHERE id_event = $1`,
+      [id_event]
+    );
+    return r.rows[0]?.n || 0;
+  },
+
+  /**
+   * As marcas de evento dos itens de uma página do feed da plataforma: o
+   * cartão do post diz de qual evento ele fala (link para o espaço).
+   * Posts chegam pelo id do item do portfólio; recados por 'r<id>'.
+   */
+  async feedRefs(db, id_community, postIds) {
+    const uuids = postIds.filter((x) => /^[0-9a-f-]{36}$/i.test(x));
+    const recs = postIds.filter((x) => /^r\d+$/.test(x)).map((x) => x.slice(1));
+    if (!uuids.length && !recs.length) return new Map();
+    const r = await db.query(
+      `SELECT COALESCE(cfi.id_portfolio_item::text, 'r' || cfi.id::text) AS pid,
+              cfi.event_category, e.id_event, COALESCE(e.override_title, e.title) AS title
+         FROM public.tb_community_feed_item cfi
+         LEFT JOIN public.tb_event e ON e.id_event = cfi.id_event
+        WHERE cfi.id_community_profile = $1
+          AND (cfi.id_portfolio_item = ANY($2::uuid[]) OR cfi.id = ANY($3::bigint[]))`,
+      [id_community, uuids, recs]
+    );
+    return new Map(r.rows.map((x) => [x.pid, x]));
+  },
+
+  /** Série por slug ou id numérico. */
+  async series(db, key) {
+    const byId = /^\d+$/.test(String(key));
+    const r = await db.query(
+      `SELECT id_series, slug, name, category, description, image_url, created_at
+         FROM public.tb_event_series WHERE ${byId ? "id_series = $1::bigint" : "slug = $1"}`,
+      [String(key)]
+    );
+    return r.rows[0] || null;
+  },
+
+  /** As edições da série: as próximas primeiro (por data), depois as passadas (mais recente primeiro). */
+  async seriesEditions(db, id_series) {
+    const r = await db.query(
+      `SELECT ${PUBLIC_EVENT_COLS},
+              (e.ends_at IS NOT NULL AND e.ends_at < NOW()) AS ended,
+              (SELECT COUNT(*)::int FROM public.tb_event_interaction i
+                WHERE i.id_event = e.id_event AND i.attended) AS attended_count,
+              (SELECT ROUND(AVG(i.rating)::numeric, 1) FROM public.tb_event_interaction i
+                WHERE i.id_event = e.id_event AND i.rating IS NOT NULL) AS rating_avg
+         FROM public.tb_event e
+         LEFT JOIN public.tb_ibge_municipio m ON m.cod_municipio = e.cod_municipio
+         LEFT JOIN public.tb_event_venue v ON v.id_venue = e.id_venue
+        WHERE e.id_series = $1 AND e.moderation = 'approved' AND e.duplicate_of IS NULL
+        ORDER BY (e.ends_at IS NOT NULL AND e.ends_at < NOW()),
+                 CASE WHEN e.ends_at IS NULL OR e.ends_at >= NOW() THEN e.starts_at END ASC,
+                 e.starts_at DESC
+        LIMIT 60`,
+      [id_series]
+    );
+    return r.rows;
+  },
 };
 
 module.exports = EventsStorage;

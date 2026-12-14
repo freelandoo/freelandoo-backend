@@ -111,13 +111,15 @@ class EventsService {
       if (!Number.isSafeInteger(id_event) || id_event <= 0) return { error: "Evento inválido.", statusCode: 400 };
       const ev = await EventsStorage.get(pool, id_event);
       if (!ev || ev.moderation !== "approved") return { error: "Evento não encontrado.", statusCode: 404 };
-      const [occurrences, counts, similar, timing, mine, viewer] = await Promise.all([
+      const [occurrences, counts, similar, timing, mine, viewer, postsCount, platform] = await Promise.all([
         EventsStorage.occurrences(pool, id_event),
         EventsStorage.counts(pool, id_event),
         ev.cod_municipio ? EventsStorage.similar(pool, ev) : [],
         EventsStorage.timing(pool, id_event),
         user?.id_user ? EventsStorage.interaction(pool, id_event, user.id_user) : null,
         user?.id_user ? EventsStorage.viewerState(pool, user.id_user) : null,
+        EventsStorage.postsCount(pool, id_event),
+        PlatformStorage.getOrCreatePlatform(pool, PlatformStorage.EVENTS_KIND).catch(() => null),
       ]);
       const tm = Social.eventTiming(timing);
       const { moderation: _moderation, ...pub } = ev;
@@ -127,9 +129,12 @@ class EventsService {
         me: user?.id_user ? Social.publicMe(mine) : null,
         viewer: { logged: !!user?.id_user, adult: !!viewer?.is_adult },
         occurrences,
-        counts,
+        counts: { ...counts, posts: postsCount },
         similar,
         duplicate_of: ev.duplicate_of || null,
+        // Espaço do evento (E4): o feed da plataforma recortado por este evento.
+        // Vai aqui porque /events/platform pede login e o espaço é público.
+        platform_id: platform?.id_profile || null,
       };
     });
   }
@@ -231,6 +236,34 @@ class EventsService {
       const page = Math.max(0, Math.min(100, Number.parseInt(query.page, 10) || 0));
       const { rows, hasMore } = await EventsStorage.reviews(pool, c.id_event, user?.id_user || null, { limit: 20, offset: page * 20 });
       return { items: rows, page, hasMore };
+    });
+  }
+
+  // ─── Plataforma (E4) ──────────────────────────────────────────────────────
+  /** GET /events/my-categories — `categories: null` = nunca escolheu (a tela abre a escolha). */
+  static async myCategories(user) {
+    const categories = await EventsStorage.favoriteCategories(pool, user.id_user);
+    return { categories, options: Cat.CATEGORIES.filter((c) => !c.virtual) };
+  }
+
+  /** PUT /events/my-categories {categories: string[]} — vazio vale (= "todas"). */
+  static async setMyCategories(user, body = {}) {
+    const raw = Array.isArray(body.categories) ? body.categories : null;
+    if (!raw) return { error: "Escolha as categorias.", statusCode: 400 };
+    const categories = [...new Set(raw.map(String).filter(Cat.isCategory))];
+    await EventsStorage.setFavoriteCategories(pool, user.id_user, categories);
+    return { categories, options: Cat.CATEGORIES.filter((c) => !c.virtual) };
+  }
+
+  /** GET /events/series/:key — a série (por slug ou id) e as edições. */
+  static async series(key) {
+    return runWithLogs(log, "series", () => ({ key }), async () => {
+      const k = String(key || "").slice(0, 160);
+      if (!k) return { error: "Série inválida.", statusCode: 400 };
+      const series = await EventsStorage.series(pool, k);
+      if (!series) return { error: "Série não encontrada.", statusCode: 404 };
+      const editions = await EventsStorage.seriesEditions(pool, series.id_series);
+      return { series, editions };
     });
   }
 

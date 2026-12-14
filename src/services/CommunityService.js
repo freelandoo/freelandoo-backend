@@ -18,6 +18,8 @@ const { PLATFORM_KINDS } = require("../utils/gamesScore");
 const { parseSport } = require("../utils/sports");
 const { parseTopic } = require("../utils/politicsTopics");
 const PoliticsStorage = require("../storages/PoliticsStorage");
+const EventsStorage = require("../storages/EventsStorage");
+const { isCategory: isEventCategory } = require("../utils/eventCategories");
 
 /**
  * As marcas da PLATAFORMA POLÍTICA num post/recado (mig 474): o tema escolhido
@@ -28,6 +30,28 @@ const PoliticsStorage = require("../storages/PoliticsStorage");
 async function politicsTagsFor(community, id_user, body) {
   if (community?.kind !== "politics") return {};
   return { topic: parseTopic(body?.topic), cod_municipio: await PoliticsStorage.cityCodeOfUser(pool, id_user) };
+}
+
+/**
+ * As marcas da PLATAFORMA EVENTOS num post/recado (mig 765): o evento de que o
+ * post fala (`event_id` → o espaço do evento) e a categoria (a do evento, ou a
+ * escolhida no composer) — o recorte "Minhas categorias". Evento inválido vira
+ * post geral; fora de Eventos, nada.
+ */
+async function eventsTagsFor(community, body) {
+  if (community?.kind !== "events") return {};
+  const id = Number(body?.event_id);
+  if (Number.isSafeInteger(id) && id > 0) {
+    const tag = await EventsStorage.eventTag(pool, id);
+    if (tag) return { id_event: tag.id_event, event_category: tag.category };
+  }
+  const cat = String(body?.event_category || "");
+  return { event_category: isEventCategory(cat) ? cat : null };
+}
+
+/** As marcas de plataforma de um post/recado (Política + Eventos; cada uma só na sua). */
+async function platformTagsFor(community, id_user, body) {
+  return { ...(await politicsTagsFor(community, id_user, body)), ...(await eventsTagsFor(community, body)) };
 }
 const SubjectCommunityStorage = require("../storages/SubjectCommunityStorage");
 const Subject = require("../utils/subjectCommunities");
@@ -817,6 +841,8 @@ class CommunityService {
         let sport = null;
         let topic = null;
         let cod_municipio = null;
+        let id_event = null;
+        let event_categories = null;
         const scopeInfo = {};
         const empty = (extra) => ({ items: [], next_cursor: null, has_more: false, ...scopeInfo, ...extra });
         const kind = gate.community?.kind;
@@ -876,6 +902,25 @@ class CommunityService {
             if (!cod_municipio) return empty({ needs_municipio: true });
             scopeInfo.cod_municipio = cod_municipio;
           }
+        } else if (kind === "events") {
+          // EVENTOS (mig 765): o ESPAÇO DO EVENTO é este feed recortado pelo
+          // evento do post (`?event_id=`) — não existe comunidade por evento.
+          // "Minhas categorias" (`?scope=my_categories`) = categoria do post
+          // entre as favoritas de quem olha (escolha feita como a do esporte).
+          const ev = Number(query?.event_id);
+          if (Number.isSafeInteger(ev) && ev > 0) {
+            id_event = ev;
+            scopeInfo.event_id = ev;
+          }
+          const scope = query?.scope === "my_categories" ? "my_categories" : "all";
+          scopeInfo.category_scope = scope;
+          if (scope === "my_categories") {
+            if (!viewer?.id_user) return empty({ needs_categories: true });
+            const favs = await EventsStorage.favoriteCategories(pool, viewer.id_user);
+            if (!favs || !favs.length) return empty({ needs_categories: true });
+            event_categories = favs;
+            scopeInfo.categories = favs;
+          }
         }
 
         const [postRows, recadoRows] = await Promise.all([
@@ -889,6 +934,8 @@ class CommunityService {
             sport,
             topic,
             cod_municipio,
+            id_event,
+            event_categories,
           }),
           CommunityStorage.listCommunityRecados(pool, feedScope, {
             limit: limit + 1,
@@ -899,6 +946,8 @@ class CommunityService {
             sport,
             topic,
             cod_municipio,
+            id_event,
+            event_categories,
           }),
         ]);
 
@@ -934,6 +983,15 @@ class CommunityService {
         const hasMore = merged.length > limit;
         const page = hasMore ? merged.slice(0, limit) : merged;
         const items = page.map((x) => x.item);
+        if (kind === "events" && items.length) {
+          // O cartão diz de qual evento o post fala (link para o espaço dele).
+          const refs = await EventsStorage.feedRefs(pool, params.id_profile, items.map((it) => String(it.post_id)));
+          for (const it of items) {
+            const ref = refs.get(String(it.post_id));
+            it.event_ref = ref?.id_event ? { id_event: Number(ref.id_event), title: ref.title } : null;
+            it.event_category = ref?.event_category || null;
+          }
+        }
         let next_cursor = null;
         if (hasMore && page.length) {
           const last = page[page.length - 1];
@@ -1005,7 +1063,7 @@ class CommunityService {
           body: text,
           id_author_user: id_user,
           sport: community.kind === "fitness" ? parseSport(body?.sport) : null,
-          ...(await politicsTagsFor(community, id_user, body)),
+          ...(await platformTagsFor(community, id_user, body)),
         });
         return { ok: true, id };
       }
@@ -1156,7 +1214,7 @@ class CommunityService {
           id_portfolio_item,
           id_user,
           community.kind === "fitness" ? parseSport(body?.sport) : null,
-          await politicsTagsFor(community, id_user, body)
+          await platformTagsFor(community, id_user, body)
         );
         if (isExclusive) {
           await CommunityStorage.setItemExclusiveCommunity(pool, id_portfolio_item, params.id_profile);
