@@ -6,9 +6,13 @@
 // `{ inactive: "motivo" }` e a corrida é registrada como pulada.
 
 const mapasCulturais = require("./mapasCulturais");
+const wikidataMovies = require("./wikidataMovies");
 
 const PROVIDERS = Object.freeze({
   mapas_culturais: mapasCulturais,
+  // Devolve `{ kind: "movies", movies }` (fichas de filmes, não eventos). O
+  // OpenStreetMap (cinemas) é sob demanda por cidade, fora do varredor.
+  wikidata_movies: wikidataMovies,
 });
 
 function providerFor(name) {

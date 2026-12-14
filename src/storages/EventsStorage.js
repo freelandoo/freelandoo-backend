@@ -445,10 +445,16 @@ const EventsStorage = {
     const r = await db.query(
       `SELECT * FROM public.tb_event_source
         WHERE is_enabled AND next_run_at <= NOW()
+          AND COALESCE((config->>'on_demand')::boolean, FALSE) = FALSE
         ORDER BY next_run_at LIMIT $1`,
       [limit]
     );
     return r.rows;
+  },
+
+  async sourceByKey(db, source_key) {
+    const r = await db.query(`SELECT * FROM public.tb_event_source WHERE source_key = $1`, [source_key]);
+    return r.rows[0] || null;
   },
 
   async sourceById(db, id_source) {

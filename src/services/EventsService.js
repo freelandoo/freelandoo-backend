@@ -14,6 +14,20 @@ const Social = require("../utils/eventSocial");
 const Showcase = require("../utils/eventShowcase");
 const { assertSenderEligible } = require("../utils/socialPolicy");
 const ChatModerationService = require("./ChatModerationService");
+const CinemaStorage = require("../storages/CinemaStorage");
+
+// Filme "vi" na vitrine (E6): ficha, ano do filme, nota e destaque — nunca
+// quando nem onde a pessoa assistiu.
+function shapeShowcaseMovie(r, { forOwner = false } = {}) {
+  const d = r.release_br || r.release_date;
+  const out = {
+    id_movie: Number(r.id_movie), title: r.title, genres: r.genres || [], poster_url: r.poster_url || null,
+    poster_credit: r.poster_credit || null, year: d ? new Date(d).getUTCFullYear() : null,
+    rating: r.rating ?? null, favorite: !!r.favorite,
+  };
+  if (forOwner) out.hidden = !!r.hidden;
+  return out;
+}
 
 const log = createLogger("EventsService");
 
@@ -282,10 +296,11 @@ class EventsService {
   /** GET /events/showcase/me — o dono: configuração, todos os itens (com ocultos) e removidos. */
   static async myShowcase(user) {
     return runWithLogs(log, "myShowcase", () => ({}), async () => {
-      const [row, me, rows] = await Promise.all([
+      const [row, me, rows, movies] = await Promise.all([
         EventsStorage.showcaseSettings(pool, user.id_user),
         EventsStorage.viewerState(pool, user.id_user),
         EventsStorage.showcaseItems(pool, user.id_user, { includeHidden: true, includeRemoved: true }),
+        CinemaStorage.showcaseMovies(pool, user.id_user, { includeHidden: true }),
       ]);
       const minor = !me?.is_adult;
       const settings = Showcase.settingsOf(row);
@@ -297,6 +312,7 @@ class EventsService {
         items: Showcase.sortItems(items),
         removed: all.filter((i) => i.removed),
         stats: Showcase.stats(items.filter((i) => !i.hidden)),
+        movies: movies.map((m) => shapeShowcaseMovie(m, { forOwner: true })),
       };
     });
   }
@@ -351,7 +367,10 @@ class EventsService {
         isOwner, logged: !!user, ownerHidden: !!owner.hidden, ownerMinor: minor, ...rel,
       });
       if (!ok) return none;
-      const rows = await EventsStorage.showcaseItems(pool, owner.id_user);
+      const [rows, movies] = await Promise.all([
+        EventsStorage.showcaseItems(pool, owner.id_user),
+        CinemaStorage.showcaseMovies(pool, owner.id_user),
+      ]);
       const items = Showcase.sortItems(rows.map((r) => Showcase.shapeItem(r, { ownerAdult: !minor })));
       return {
         owner: { username: owner.username, display_name: owner.display_name, avatar_url: owner.avatar_url },
@@ -359,6 +378,7 @@ class EventsService {
         enabled: settings.enabled,
         audience: Showcase.effectiveAudience(settings, minor),
         items,
+        movies: movies.map((m) => shapeShowcaseMovie(m)),
         stats: settings.show_stats || isOwner ? Showcase.stats(items) : null,
       };
     });
@@ -377,6 +397,12 @@ class EventsService {
       if (res.inactive) {
         stats.ok = true;
         stats.error = `inativo: ${res.inactive}`;
+      } else if (res.kind === "movies") {
+        // Cinema (E6): fichas de filmes do Wikidata.
+        stats.requests = res.requests;
+        stats.fetched = res.fetched;
+        stats.upserted = await require("./CinemaService").saveMovies(res.movies);
+        stats.ok = true;
       } else {
         stats.requests = res.requests;
         stats.fetched = res.fetched;
