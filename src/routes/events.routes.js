@@ -11,6 +11,7 @@ const { sendServiceResult } = require("../utils/sendServiceResult");
 const EventsService = require("../services/EventsService");
 const CinemaService = require("../services/CinemaService");
 const EventsManualService = require("../services/EventsManualService");
+const EventsNotifyService = require("../services/EventsNotifyService");
 const uploadAvatar = require("../middlewares/uploadAvatar");
 
 const router = Router();
@@ -19,6 +20,8 @@ const send = (fn) => asyncHandler(async (req, res) => sendServiceResult(res, awa
 
 // Admin antes da flag: dá para encher e conferir o catálogo com ela desligada.
 router.post("/admin/sources/:id/sync", ...admin, send((req) => EventsService.adminSync(req.params.id)));
+// Avisos (E8): roda o varredor agora, fora do horário inclusive (teste/admin).
+router.post("/admin/notify/run", ...admin, send(() => EventsNotifyService.tick(new Date(), { force: true })));
 // Cinema (E6): fila de cinemas/sessões cadastrados à mão (a tela é da E9).
 router.get("/admin/cinema/pending", ...admin, send(() => CinemaService.adminPending()));
 router.post("/admin/cinema/moderate", ...admin, send((req) => CinemaService.adminModerate(req.body)));
@@ -45,6 +48,12 @@ router.get("/mine", rateLimit.events, authMiddleware, send((req) => EventsServic
 router.get("/my-categories", authMiddleware, send((req) => EventsService.myCategories(req.user)));
 router.put("/my-categories", rateLimit.eventsWrite, authMiddleware,
   send((req) => EventsService.setMyCategories(req.user, req.body)));
+// Recomendações + avisos (E8) — antes de "/:id".
+router.get("/recommended", rateLimit.events, optionalAuthMiddleware,
+  send((req) => EventsNotifyService.recommended(req.query, req.user)));
+router.get("/notify-prefs", authMiddleware, send((req) => EventsNotifyService.getPrefs(req.user)));
+router.put("/notify-prefs", rateLimit.eventsWrite, authMiddleware,
+  send((req) => EventsNotifyService.setPrefs(req.user, req.body)));
 // Vitrine "Experiências" no perfil (E5) — antes de "/:id".
 router.get("/showcase/me", rateLimit.events, authMiddleware, send((req) => EventsService.myShowcase(req.user)));
 router.put("/showcase/settings", rateLimit.eventsWrite, authMiddleware,

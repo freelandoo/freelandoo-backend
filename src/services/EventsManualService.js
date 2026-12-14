@@ -20,6 +20,7 @@ const Rules = require("../utils/eventManual");
 const { assertSenderEligible } = require("../utils/socialPolicy");
 const ChatModerationService = require("./ChatModerationService");
 const uploadEventCoverToR2 = require("../integrations/r2/uploadEventCover");
+const EventsNotifyService = require("./EventsNotifyService");
 
 const log = createLogger("EventsManualService");
 
@@ -195,6 +196,12 @@ class EventsManualService {
         });
       });
       if (!out || out.error) return out || { error: "Evento não encontrado.", statusCode: 404 };
+      // E8: mudou status ou data de um evento que já estava (e continua) no ar → avisa quem salvou.
+      if (ev.moderation === "approved" && out.moderation === "approved") {
+        void EventsNotifyService.notifyChange(id_event, ev,
+          { status: v.status, starts_at: v.occurrences[0]?.starts_at || ev.starts_at },
+          { actor: user.id_user, title: v.title });
+      }
       return { id_event, moderation: out.moderation, pending: out.moderation === "pending" };
     });
   }
@@ -209,6 +216,11 @@ class EventsManualService {
       if (!ev || ev.origin !== "manual" || ev.created_by !== user.id_user) return { error: "Evento não encontrado.", statusCode: 404 };
       if (!Rules.canEdit(ev, user.id_user)) return { error: "Este evento já acabou.", statusCode: 409, code: "event_ended" };
       await Store.setStatus(pool, id_event, body.status);
+      // E8: cancelado/adiado/reativado → avisa quem salvou, vai ou tem interesse.
+      if (ev.moderation === "approved") {
+        void EventsNotifyService.notifyChange(id_event, ev, { status: body.status, starts_at: ev.starts_at },
+          { actor: user.id_user, title: ev.title });
+      }
       return { id_event, status: body.status };
     });
   }
@@ -327,6 +339,11 @@ class EventsManualService {
         decision, note: decision === "rejected" ? note || "Não aprovado pela moderação." : null,
         id_admin: user.id_user, id_series, duplicate_of: decision === "rejected" ? duplicate_of : null,
       });
+      if (ok) {
+        // E8: o autor fica sabendo (fora da transação, sem atrasar a resposta).
+        setImmediate(() => void EventsNotifyService.notifyModerated(ev, decision === "approved",
+          decision === "rejected" ? note || "Não aprovado pela moderação." : null));
+      }
       return ok ? { ok: true } : { error: "Não encontrado.", statusCode: 404 };
     });
   }

@@ -478,6 +478,7 @@ class EventsService {
     this._timer = setInterval(() => void this.tick(), 10 * 60_000);
     if (this._timer.unref) this._timer.unref();
     log.info("sweeper.started", {});
+    require("./EventsNotifyService").startSweeper();
   }
 }
 

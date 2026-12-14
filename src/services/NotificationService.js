@@ -892,6 +892,24 @@ class NotificationService {
     });
   }
 
+  /**
+   * Eventos (E8, mig 769). O id do evento é BIGINT e `entity_id` é UUID: vai
+   * no payload (`id_event`) e o front abre `/eventos/<id>`. Quem decide se a
+   * pessoa quer o aviso (preferência + teto diário) é EventsNotifyService.
+   */
+  static async notifyEvent({ recipient_user_id, actor_user_id, type, id_event, payload }) {
+    const TYPES = ["event_changed", "event_reminder", "event_friends_going", "event_recommended", "event_moderated"];
+    if (!recipient_user_id || !id_event || !TYPES.includes(type)) return null;
+    return safeNotify({
+      id_recipient_user: recipient_user_id,
+      type,
+      id_actor_user: actor_user_id || null,
+      entity_type: "event",
+      entity_id: null,
+      payload: { ...(payload || {}), id_event: Number(id_event) },
+    });
+  }
+
   static async notifyCondoDisputeDecided({
     recipient_user_id,
     actor_user_id,
