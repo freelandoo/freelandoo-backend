@@ -10,6 +10,8 @@ const asyncHandler = require("../utils/asyncHandler");
 const { sendServiceResult } = require("../utils/sendServiceResult");
 const EventsService = require("../services/EventsService");
 const CinemaService = require("../services/CinemaService");
+const EventsManualService = require("../services/EventsManualService");
+const uploadAvatar = require("../middlewares/uploadAvatar");
 
 const router = Router();
 const admin = [authMiddleware, roleMiddleware("Administrator")];
@@ -20,6 +22,15 @@ router.post("/admin/sources/:id/sync", ...admin, send((req) => EventsService.adm
 // Cinema (E6): fila de cinemas/sessões cadastrados à mão (a tela é da E9).
 router.get("/admin/cinema/pending", ...admin, send(() => CinemaService.adminPending()));
 router.post("/admin/cinema/moderate", ...admin, send((req) => CinemaService.adminModerate(req.body)));
+// Cadastro manual + moderação (E7): eventos pendentes, sugestões, denúncias e o cinema numa fila só.
+router.get("/admin/moderation", ...admin, send(() => EventsManualService.adminQueue()));
+router.post("/admin/moderation/event", ...admin, send((req) => EventsManualService.adminModerateEvent(req.user, req.body)));
+router.post("/admin/moderation/suggestion", ...admin,
+  send((req) => EventsManualService.adminDecideSuggestion(req.user, req.body)));
+router.post("/admin/moderation/report", ...admin, send((req) => EventsManualService.adminResolveReports(req.user, req.body)));
+router.put("/admin/events/:id/override", ...admin, send((req) => EventsManualService.adminOverride(req.params.id, req.body)));
+router.post("/admin/events/:id/duplicate", ...admin,
+  send((req) => EventsManualService.adminSetDuplicate(req.params.id, req.body)));
 
 router.use(requireFeature("eventos"));
 
@@ -63,6 +74,21 @@ router.put("/movies/:id/review", rateLimit.eventsWrite, authMiddleware,
   send((req) => CinemaService.setReview(req.params.id, req.user, req.body)));
 router.delete("/movies/:id/review", rateLimit.eventsWrite, authMiddleware,
   send((req) => CinemaService.deleteReview(req.params.id, req.user)));
+// Cadastro manual (E7) — antes de "/:id".
+router.post("/uploads/cover", rateLimit.eventsWrite, authMiddleware, uploadAvatar.single("cover"),
+  send((req) => EventsManualService.uploadCover(req.user, req.file)));
+router.get("/venues", rateLimit.events, authMiddleware, send((req) => EventsManualService.venues(req.query)));
+router.get("/series-search", rateLimit.events, authMiddleware, send((req) => EventsManualService.searchSeries(req.query)));
+router.get("/submissions/mine", rateLimit.events, authMiddleware, send((req) => EventsManualService.mine(req.user)));
+router.post("/submissions", rateLimit.eventsWrite, authMiddleware, send((req) => EventsManualService.create(req.user, req.body)));
+router.get("/submissions/:id", rateLimit.events, authMiddleware,
+  send((req) => EventsManualService.getForEdit(req.params.id, req.user)));
+router.put("/submissions/:id", rateLimit.eventsWrite, authMiddleware,
+  send((req) => EventsManualService.update(req.params.id, req.user, req.body)));
+router.patch("/submissions/:id/status", rateLimit.eventsWrite, authMiddleware,
+  send((req) => EventsManualService.setStatus(req.params.id, req.user, req.body)));
+router.delete("/submissions/:id", rateLimit.eventsWrite, authMiddleware,
+  send((req) => EventsManualService.remove(req.params.id, req.user)));
 router.get("/series/:key", rateLimit.events, send((req) => EventsService.series(req.params.key)));
 router.get("/:id", rateLimit.events, optionalAuthMiddleware, send((req) => EventsService.get(req.params.id, req.user)));
 
@@ -77,5 +103,10 @@ router.get("/:id/attendees", rateLimit.events, authMiddleware,
   send((req) => EventsService.attendees(req.params.id, req.user, req.query)));
 router.get("/:id/reviews", rateLimit.events, optionalAuthMiddleware,
   send((req) => EventsService.reviews(req.params.id, req.user, req.query)));
+// Denúncia e sugestão de correção (E7).
+router.post("/:id/report", rateLimit.eventsWrite, authMiddleware,
+  send((req) => EventsManualService.report(req.params.id, req.user, req.body)));
+router.post("/:id/suggest", rateLimit.eventsWrite, authMiddleware,
+  send((req) => EventsManualService.suggest(req.params.id, req.user, req.body)));
 
 module.exports = router;

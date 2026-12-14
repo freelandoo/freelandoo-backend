@@ -425,8 +425,11 @@ const EventsStorage = {
   },
 
   async similar(db, ev, limit = 6) {
+    // Um card por título: a mesma atração em várias datas cadastradas como
+    // eventos separados na fonte (ex. CE) não pode encher a lista.
     const r = await db.query(
-      `SELECT ${PUBLIC_EVENT_COLS}, nx.next_at
+      `SELECT * FROM (
+       SELECT DISTINCT ON (e.title_norm) ${PUBLIC_EVENT_COLS}, nx.next_at
          FROM public.tb_event e
          JOIN LATERAL (SELECT MIN(starts_at) AS next_at FROM public.tb_event_occurrence o
                         WHERE o.id_event = e.id_event AND o.starts_at >= NOW()) nx ON nx.next_at IS NOT NULL
@@ -434,7 +437,9 @@ const EventsStorage = {
          LEFT JOIN public.tb_event_venue v ON v.id_venue = e.id_venue
         WHERE e.id_event <> $1 AND e.moderation = 'approved' AND e.duplicate_of IS NULL
           AND COALESCE(e.override_category, e.category) = $2 AND e.cod_municipio = $3
-        ORDER BY nx.next_at LIMIT $4`,
+          AND e.title_norm <> (SELECT title_norm FROM public.tb_event WHERE id_event = $1)
+        ORDER BY e.title_norm, nx.next_at
+       ) x ORDER BY x.next_at LIMIT $4`,
       [ev.id_event, ev.category, ev.cod_municipio, limit]
     );
     return r.rows;

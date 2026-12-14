@@ -468,3 +468,19 @@ class ChatModerationService {
 
 module.exports = ChatModerationService;
 module.exports.normalizeText = normalizeText;
+
+/**
+ * Só termos bloqueados + palavrão, sem flood, sem limite de tamanho e sem
+ * gravar no balde do chat — para cadastros longos (eventos), que ainda passam
+ * por moderação humana. Devolve { action: allow|mask|block|…, masked_content }.
+ */
+module.exports.screenText = async function screenText(raw) {
+  const text = String(raw || "").trim();
+  if (!text) return { action: "allow", masked_content: null };
+  const normalized = normalizeText(text);
+  const matched_terms = await checkCustomBlockedTerms(text, normalized);
+  const profanity = checkProfanityLib(normalized);
+  const risk = calculateRiskScore(matched_terms, [], 0, profanity);
+  const action = decideAction(risk, matched_terms, { mask: 21, review: 41, block: 61, mute: 81 });
+  return { action, masked_content: action === "mask" ? applyMask(text, matched_terms) : null };
+};
