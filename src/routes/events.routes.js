@@ -22,6 +22,8 @@ router.use(requireFeature("eventos"));
 router.get("/platform", authMiddleware, send(() => EventsService.getPlatform()));
 router.get("/categories", send(() => EventsService.categories()));
 router.get("/sources", send(() => EventsService.sources()));
+router.get("/cities", rateLimit.events, send((req) => EventsService.searchCities(req.query.q)));
+router.get("/active-cities", rateLimit.events, send(() => EventsService.activeCities()));
 router.get("/", rateLimit.events, optionalAuthMiddleware, send((req) => EventsService.list(req.query, req.user)));
 router.get("/:id", rateLimit.events, send((req) => EventsService.get(req.params.id)));
 

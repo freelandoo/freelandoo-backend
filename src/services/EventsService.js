@@ -39,6 +39,20 @@ class EventsService {
     });
   }
 
+  /** GET /events/cities?q= — até 12 municípios (mín. 2 letras). */
+  static async searchCities(q) {
+    const term = String(q || "").trim().slice(0, 60);
+    if (term.length < 2) return { items: [] };
+    return { items: await EventsStorage.searchCities(pool, term) };
+  }
+
+  /** GET /events/active-cities — onde já há agenda nos próximos 60 dias. */
+  static async activeCities() {
+    const from = new Date();
+    const to = new Date(from.getTime() + 60 * 86_400_000);
+    return { items: await EventsStorage.activeCities(pool, { from, to }) };
+  }
+
   static async sources() {
     return { sources: await EventsStorage.publicSources(pool) };
   }

@@ -39,6 +39,38 @@ const EventsStorage = {
     return r.rows[0]?.cod_municipio ?? null;
   },
 
+  /** Busca de município por nome (o seletor de cidade de quem não tem perfil). */
+  async searchCities(db, q, limit = 12) {
+    const { normCity } = require("../integrations/politics/transparencia");
+    const term = normCity(q);
+    if (!term) return [];
+    const r = await db.query(
+      `SELECT cod_municipio, nome, uf FROM public.tb_ibge_municipio
+        WHERE municipio_norm LIKE $1
+        ORDER BY (municipio_norm = $2) DESC, (municipio_norm LIKE $3) DESC, nome, uf
+        LIMIT $4`,
+      [`%${term}%`, term, `${term}%`, limit]
+    );
+    return r.rows;
+  },
+
+  /** Cidades que já têm evento por vir (o estado vazio mostra onde a agenda existe). */
+  async activeCities(db, { from, to, limit = 12 }) {
+    const r = await db.query(
+      `SELECT m.cod_municipio, m.nome, m.uf, COUNT(DISTINCT e.id_event)::int AS n
+         FROM public.tb_event e
+         JOIN public.tb_ibge_municipio m ON m.cod_municipio = e.cod_municipio
+        WHERE e.moderation = 'approved' AND e.duplicate_of IS NULL
+          AND EXISTS (SELECT 1 FROM public.tb_event_occurrence o
+                       WHERE o.id_event = e.id_event AND o.starts_at >= $1 AND o.starts_at < $2)
+        GROUP BY 1, 2, 3
+        ORDER BY n DESC, m.nome
+        LIMIT $3`,
+      [from, to, limit]
+    );
+    return r.rows;
+  },
+
   async municipioByCode(db, cod) {
     const r = await db.query(
       `SELECT cod_municipio, nome, uf, lat, lon FROM public.tb_ibge_municipio WHERE cod_municipio = $1`,
