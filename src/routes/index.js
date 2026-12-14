@@ -166,6 +166,7 @@ const partnerRoutes = require("./partner.routes");
 const academyOnboardingRoutes = require("./academyOnboarding.routes");
 const fitnessRoutes = require("./fitness.routes");
 const politicsRoutes = require("./politics.routes");
+const eventsRoutes = require("./events.routes");
 const workoutRoutes = require("./workout.routes");
 const functionStoreRoutes = require("./functionStore.routes");
 const functionStoreAdminRoutes = require("./functionStoreAdmin.routes");
@@ -200,6 +201,8 @@ module.exports = (app) => {
   // O feed é a máquina de comunidade; aqui moram residência, observatório,
   // ranking de indicadores e o simulador.
   app.use("/politics", politicsRoutes);
+  // Eventos (mig 763): cedo pelo mesmo motivo da Política.
+  app.use("/events", eventsRoutes);
   app.use("/partner/v1", partnerRoutes);
   app.use("/academy-onboarding", academyOnboardingRoutes);
   app.use("/admin/message-reports", socialSafetyRoutes.adminReports);

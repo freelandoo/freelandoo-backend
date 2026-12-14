@@ -93,6 +93,9 @@ const server = app.listen(PORT, () => {
   // esta linha a página do município ainda busca sob demanda, mas o ranking
   // fica parado. POLITICS_SWEEPER=off desliga.
   require("./src/services/PoliticsService").startSweeper();
+  // Eventos (mig 763): puxa as fontes abertas (Mapas Culturais) no intervalo
+  // de cada uma. EVENTS_SWEEPER=off desliga.
+  require("./src/services/EventsService").startSweeper();
   // Relógio do Simulador de Governo (mig 751): avança as sessões e fecha a
   // temporada que acabou. POLITICS_SIM_CLOCK=off desliga.
   require("./src/services/PoliticsSimulatorService").startClock();

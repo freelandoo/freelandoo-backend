@@ -91,7 +91,7 @@ const TERRITORIAL_KINDS = new Set(["condo", "neighborhood"]);
 // sempre, sem erro nenhum aparecer.
 // `fitness` (mig 276) idem: plataforma do site inteiro, feed de todo mundo.
 // `politics` (mig 474) idem: a plataforma nacional de política.
-const SUBJECT_KINDS = new Set(["pet", "car", "games", "finance", "fitness", "politics"]);
+const SUBJECT_KINDS = new Set(["pet", "car", "games", "finance", "fitness", "politics", "events"]);
 
 /**
  * Política da comunidade. Modalidade desconhecida cai na MAIS RESTRITIVA de

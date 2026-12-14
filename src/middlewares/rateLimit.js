@@ -98,6 +98,14 @@ const politics = makeLimiter({
   max: 30,
 });
 
+// Eventos (mig 763): só lê o banco (o varredor é que fala com as fontes).
+// 90/min por IP cobre filtrar e paginar à vontade.
+const events = makeLimiter({
+  name: "events",
+  windowMs: 60 * 1000,
+  max: 90,
+});
+
 // Ler o link de um produto (mig 479): cada chamada faz o servidor abrir uma
 // página de fora. 20 por minuto cobre colar, corrigir e colar de novo.
 const productLink = makeLimiter({
@@ -130,4 +138,4 @@ const global = rateLimit({
   skip: (req) => isDev || req.method === "OPTIONS" || req.path === "/health",
 });
 
-module.exports = { auth, lookup, upload, chat, checkout, mmItems, politics, productLink, global };
+module.exports = { auth, lookup, upload, chat, checkout, mmItems, politics, events, productLink, global };
