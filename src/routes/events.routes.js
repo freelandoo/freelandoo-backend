@@ -25,6 +25,19 @@ router.get("/sources", send(() => EventsService.sources()));
 router.get("/cities", rateLimit.events, send((req) => EventsService.searchCities(req.query.q)));
 router.get("/active-cities", rateLimit.events, send(() => EventsService.activeCities()));
 router.get("/", rateLimit.events, optionalAuthMiddleware, send((req) => EventsService.list(req.query, req.user)));
-router.get("/:id", rateLimit.events, send((req) => EventsService.get(req.params.id)));
+router.get("/mine", rateLimit.events, authMiddleware, send((req) => EventsService.mine(req.user, req.query)));
+router.get("/:id", rateLimit.events, optionalAuthMiddleware, send((req) => EventsService.get(req.params.id, req.user)));
+
+// Social (E3) — autodeclarado; nota/resenha e lista de quem foi só depois do fim.
+router.post("/:id/interaction", rateLimit.eventsWrite, authMiddleware,
+  send((req) => EventsService.setInteraction(req.params.id, req.user, req.body)));
+router.put("/:id/review", rateLimit.eventsWrite, authMiddleware,
+  send((req) => EventsService.setReview(req.params.id, req.user, req.body)));
+router.delete("/:id/review", rateLimit.eventsWrite, authMiddleware,
+  send((req) => EventsService.deleteReview(req.params.id, req.user)));
+router.get("/:id/attendees", rateLimit.events, authMiddleware,
+  send((req) => EventsService.attendees(req.params.id, req.user, req.query)));
+router.get("/:id/reviews", rateLimit.events, optionalAuthMiddleware,
+  send((req) => EventsService.reviews(req.params.id, req.user, req.query)));
 
 module.exports = router;

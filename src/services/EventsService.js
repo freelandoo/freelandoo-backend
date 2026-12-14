@@ -10,6 +10,9 @@ const PlatformStorage = require("../storages/PlatformStorage");
 const EventsStorage = require("../storages/EventsStorage");
 const Cat = require("../utils/eventCategories");
 const { providerFor } = require("../integrations/events");
+const Social = require("../utils/eventSocial");
+const { assertSenderEligible } = require("../utils/socialPolicy");
+const ChatModerationService = require("./ChatModerationService");
 
 const log = createLogger("EventsService");
 
@@ -102,27 +105,142 @@ class EventsService {
     });
   }
 
-  static async get(id) {
+  static async get(id, user = null) {
     return runWithLogs(log, "get", () => ({ id }), async () => {
       const id_event = Number(id);
       if (!Number.isSafeInteger(id_event) || id_event <= 0) return { error: "Evento inválido.", statusCode: 400 };
       const ev = await EventsStorage.get(pool, id_event);
       if (!ev || ev.moderation !== "approved") return { error: "Evento não encontrado.", statusCode: 404 };
-      const [occurrences, counts, similar] = await Promise.all([
+      const [occurrences, counts, similar, timing, mine, viewer] = await Promise.all([
         EventsStorage.occurrences(pool, id_event),
         EventsStorage.counts(pool, id_event),
         ev.cod_municipio ? EventsStorage.similar(pool, ev) : [],
+        EventsStorage.timing(pool, id_event),
+        user?.id_user ? EventsStorage.interaction(pool, id_event, user.id_user) : null,
+        user?.id_user ? EventsStorage.viewerState(pool, user.id_user) : null,
       ]);
-      const now = Date.now();
-      const ended = ev.ends_at ? new Date(ev.ends_at).getTime() < now : ev.starts_at ? new Date(ev.starts_at).getTime() < now - 6 * 3_600_000 : false;
+      const tm = Social.eventTiming(timing);
       const { moderation: _moderation, ...pub } = ev;
       return {
-        event: { ...pub, ended: ended && !occurrences.length },
+        event: { ...pub, ended: tm.ended, started: tm.started },
+        // Social (E3): o estado de quem olha e o que ele pode ver/fazer.
+        me: user?.id_user ? Social.publicMe(mine) : null,
+        viewer: { logged: !!user?.id_user, adult: !!viewer?.is_adult },
         occurrences,
         counts,
         similar,
         duplicate_of: ev.duplicate_of || null,
       };
+    });
+  }
+
+  // ─── Social (E3) ──────────────────────────────────────────────────────────
+  /** Evento aprovado + começo/fim + regras de quem age. */
+  static async _socialCtx(id, id_user) {
+    const id_event = Number(id);
+    if (!Number.isSafeInteger(id_event) || id_event <= 0) return { error: "Evento inválido.", statusCode: 400 };
+    const t = await EventsStorage.timing(pool, id_event);
+    if (!t || t.moderation !== "approved") return { error: "Evento não encontrado.", statusCode: 404 };
+    const viewer = id_user ? await EventsStorage.viewerState(pool, id_user) : null;
+    const tm = Social.eventTiming(t);
+    return {
+      id_event,
+      ctx: { ...tm, cancelled: t.status === "cancelled", adult: !!viewer?.is_adult },
+    };
+  }
+
+  static async _afterWrite(id_event, state) {
+    return { me: Social.publicMe(state), counts: await EventsStorage.counts(pool, id_event) };
+  }
+
+  /** POST /events/:id/interaction {interest?, going?, attended?, saved?, show_in_attendees?} */
+  static async setInteraction(id, user, body) {
+    return runWithLogs(log, "setInteraction", () => ({ id }), async () => {
+      const denied = await assertSenderEligible(pool, user.id_user);
+      if (denied) return denied;
+      const c = await this._socialCtx(id, user.id_user);
+      if (c.error) return c;
+      const prev = await EventsStorage.interaction(pool, c.id_event, user.id_user);
+      const r = Social.applyInteraction(prev, body, c.ctx);
+      if (r.error) return r;
+      const saved = await EventsStorage.saveInteraction(pool, c.id_event, user.id_user, r.state);
+      return this._afterWrite(c.id_event, saved);
+    });
+  }
+
+  /** PUT /events/:id/review {rating, review?} — só depois do fim. */
+  static async setReview(id, user, body) {
+    return runWithLogs(log, "setReview", () => ({ id }), async () => {
+      const denied = await assertSenderEligible(pool, user.id_user);
+      if (denied) return denied;
+      const c = await this._socialCtx(id, user.id_user);
+      if (c.error) return c;
+      const prev = await EventsStorage.interaction(pool, c.id_event, user.id_user);
+      const r = Social.applyReview(prev, body, c.ctx);
+      if (r.error) return r;
+      if (r.state.review) {
+        // Mesma régua do chat público: termos bloqueados, links, flood.
+        const mod = await ChatModerationService.moderateMessage({
+          id_user: user.id_user,
+          room_type: "event_review",
+          original_text: r.state.review,
+        });
+        if (mod?.action === "mask" && mod.masked_content) r.state.review = mod.masked_content;
+        else if (mod && mod.action !== "allow") {
+          return { error: mod.user_facing_error || "Resenha não aceita. Revise o texto.", statusCode: 422, code: "moderated" };
+        }
+      }
+      const saved = await EventsStorage.saveInteraction(pool, c.id_event, user.id_user, r.state);
+      return this._afterWrite(c.id_event, saved);
+    });
+  }
+
+  /** DELETE /events/:id/review — tira nota e resenha (continua "fui"). */
+  static async deleteReview(id, user) {
+    return runWithLogs(log, "deleteReview", () => ({ id }), async () => {
+      const c = await this._socialCtx(id, user.id_user);
+      if (c.error) return c;
+      const prev = await EventsStorage.interaction(pool, c.id_event, user.id_user);
+      if (!prev) return this._afterWrite(c.id_event, null);
+      const saved = await EventsStorage.saveInteraction(pool, c.id_event, user.id_user, { ...prev, rating: null, review: null });
+      return this._afterWrite(c.id_event, saved);
+    });
+  }
+
+  /**
+   * GET /events/:id/attendees — quem DISSE que foi e quis aparecer. Só depois
+   * do fim, só para quem olha sendo adulto; bloqueio esconde nos dois sentidos.
+   */
+  static async attendees(id, user, query = {}) {
+    return runWithLogs(log, "attendees", () => ({ id }), async () => {
+      const c = await this._socialCtx(id, user.id_user);
+      if (c.error) return c;
+      if (!c.ctx.adult) return { error: "A lista de quem foi é só para maiores de 18.", statusCode: 403, code: "adults_only" };
+      if (!c.ctx.ended) return { error: "A lista abre depois que o evento acabar.", statusCode: 409, code: "not_ended" };
+      const page = Math.max(0, Math.min(100, Number.parseInt(query.page, 10) || 0));
+      const { rows, hasMore } = await EventsStorage.attendees(pool, c.id_event, user.id_user, { limit: 30, offset: page * 30 });
+      return { items: rows, page, hasMore };
+    });
+  }
+
+  /** GET /events/:id/reviews — texto só de adulto; bloqueio vale para quem está logado. */
+  static async reviews(id, user, query = {}) {
+    return runWithLogs(log, "reviews", () => ({ id }), async () => {
+      const c = await this._socialCtx(id, null);
+      if (c.error) return c;
+      const page = Math.max(0, Math.min(100, Number.parseInt(query.page, 10) || 0));
+      const { rows, hasMore } = await EventsStorage.reviews(pool, c.id_event, user?.id_user || null, { limit: 20, offset: page * 20 });
+      return { items: rows, page, hasMore };
+    });
+  }
+
+  /** GET /events/mine?kind=saved|going|interest|attended&page= */
+  static async mine(user, query = {}) {
+    return runWithLogs(log, "mine", () => ({ kind: query.kind }), async () => {
+      const kind = ["saved", "going", "interest", "attended"].includes(query.kind) ? query.kind : "saved";
+      const page = Math.max(0, Math.min(100, Number.parseInt(query.page, 10) || 0));
+      const { rows, hasMore } = await EventsStorage.mine(pool, user.id_user, kind, { limit: 24, offset: page * 24 });
+      return { kind, events: rows, page, hasMore };
     });
   }
 

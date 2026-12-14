@@ -26,6 +26,22 @@ function hashOf(ev) {
   return crypto.createHash("sha256").update(JSON.stringify(pick)).digest("hex");
 }
 
+// Maioridade: a flag denormalizada E a data (sem data = adulto, como em
+// utils/supervision.isAdultBirthdate).
+const ADULT_SQL = (t) =>
+  `(COALESCE(${t}.is_minor, FALSE) = FALSE AND (${t}.data_nascimento IS NULL OR ${t}.data_nascimento <= (CURRENT_DATE - INTERVAL '18 years')))`;
+
+// Nenhum dos dois bloqueou o outro (bloqueio social, mig 283 — chave é a CONTA).
+const NO_BLOCK = (a, b) => `NOT EXISTS (
+  SELECT 1 FROM public.tb_user_block ub
+   WHERE (ub.blocker_user_id = ${a} AND ub.blocked_user_id = ${b})
+      OR (ub.blocker_user_id = ${b} AND ub.blocked_user_id = ${a}))`;
+
+// A pessoa aparece pelo perfil-conta (a pessoa), nunca por perfil profissional.
+const PERSON_COLS = `tu.username, COALESCE(pa.display_name, tu.username) AS display_name, pa.avatar_url`;
+const PERSON_JOIN = `LEFT JOIN public.tb_profile pa
+    ON pa.id_user = tu.id_user AND pa.is_user_account = TRUE AND pa.deleted_at IS NULL`;
+
 const EventsStorage = {
   hashOf,
 
@@ -295,6 +311,117 @@ const EventsStorage = {
       [id_event]
     );
     return r.rows[0];
+  },
+
+  // ─── Social (E3) — participação AUTODECLARADA, nunca prova de presença ───
+  /** O que decide se dá para dizer "fui" ou dar nota: começo, fim e futuro. */
+  async timing(db, id_event) {
+    const r = await db.query(
+      `SELECT e.id_event, e.moderation, e.duplicate_of, e.status, e.starts_at, e.ends_at,
+              (SELECT MIN(o.starts_at) FROM public.tb_event_occurrence o WHERE o.id_event = e.id_event) AS first_at,
+              EXISTS (SELECT 1 FROM public.tb_event_occurrence o
+                       WHERE o.id_event = e.id_event AND o.starts_at >= NOW() - INTERVAL '6 hours') AS has_future
+         FROM public.tb_event e WHERE e.id_event = $1`,
+      [id_event]
+    );
+    return r.rows[0] || null;
+  },
+
+  async interaction(db, id_event, id_user) {
+    const r = await db.query(
+      `SELECT interest, going, attended, saved, rating, review, show_in_attendees, updated_at
+         FROM public.tb_event_interaction WHERE id_event = $1 AND id_user = $2`,
+      [id_event, id_user]
+    );
+    return r.rows[0] || null;
+  },
+
+  /** Grava o estado INTEIRO já decidido pelo serviço; linha vazia é apagada. */
+  async saveInteraction(db, id_event, id_user, st) {
+    const empty = !st.interest && !st.going && !st.attended && !st.saved && st.rating == null && !st.review;
+    if (empty) {
+      await db.query(`DELETE FROM public.tb_event_interaction WHERE id_event = $1 AND id_user = $2`, [id_event, id_user]);
+      return null;
+    }
+    const r = await db.query(
+      `INSERT INTO public.tb_event_interaction
+              (id_event, id_user, interest, going, attended, saved, rating, review, show_in_attendees)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+       ON CONFLICT (id_event, id_user) DO UPDATE SET
+              interest = EXCLUDED.interest, going = EXCLUDED.going, attended = EXCLUDED.attended,
+              saved = EXCLUDED.saved, rating = EXCLUDED.rating, review = EXCLUDED.review,
+              show_in_attendees = EXCLUDED.show_in_attendees, updated_at = NOW()
+       RETURNING interest, going, attended, saved, rating, review, show_in_attendees, updated_at`,
+      [id_event, id_user, !!st.interest, !!st.going, !!st.attended, !!st.saved, st.rating ?? null, st.review || null, !!st.show_in_attendees]
+    );
+    return r.rows[0];
+  },
+
+  /** Conta adulta, ativa e sem sanção (régua da lista de quem disse que foi). */
+  async viewerState(db, id_user) {
+    const r = await db.query(
+      `SELECT ${ADULT_SQL("tu")} AS is_adult, (tu.ativo AND tu.blocked_at IS NULL) AS active
+         FROM public.tb_user tu WHERE tu.id_user = $1`,
+      [id_user]
+    );
+    return r.rows[0] || null;
+  },
+
+  /**
+   * Quem DISSE que foi e quis aparecer: só adulto, conta ativa, opt-in, e
+   * nenhum bloqueio com quem olha (nos dois sentidos).
+   */
+  async attendees(db, id_event, viewer, { limit, offset }) {
+    const r = await db.query(
+      `SELECT ${PERSON_COLS}
+         FROM public.tb_event_interaction i
+         JOIN public.tb_user tu ON tu.id_user = i.id_user
+         ${PERSON_JOIN}
+        WHERE i.id_event = $1 AND i.attended AND i.show_in_attendees
+          AND tu.ativo AND tu.blocked_at IS NULL AND ${ADULT_SQL("tu")}
+          AND ${NO_BLOCK("$2::uuid", "tu.id_user")}
+        ORDER BY i.updated_at DESC, tu.id_user
+        LIMIT $3 OFFSET $4`,
+      [id_event, viewer, limit + 1, offset]
+    );
+    return { rows: r.rows.slice(0, limit), hasMore: r.rows.length > limit };
+  },
+
+  /** Resenhas: texto só de adulto; bloqueio vale quando há quem olha. */
+  async reviews(db, id_event, viewer, { limit, offset }) {
+    const r = await db.query(
+      `SELECT ${PERSON_COLS}, i.rating, i.review, i.updated_at
+         FROM public.tb_event_interaction i
+         JOIN public.tb_user tu ON tu.id_user = i.id_user
+         ${PERSON_JOIN}
+        WHERE i.id_event = $1 AND i.review IS NOT NULL
+          AND tu.ativo AND tu.blocked_at IS NULL AND ${ADULT_SQL("tu")}
+          AND ($2::uuid IS NULL OR ${NO_BLOCK("$2::uuid", "tu.id_user")})
+        ORDER BY i.updated_at DESC, tu.id_user
+        LIMIT $3 OFFSET $4`,
+      [id_event, viewer || null, limit + 1, offset]
+    );
+    return { rows: r.rows.slice(0, limit), hasMore: r.rows.length > limit };
+  },
+
+  /** "Meus eventos": salvos / vou / interesse / fui de quem pede. */
+  async mine(db, id_user, kind, { limit, offset }) {
+    const col = { saved: "saved", going: "going", interest: "interest", attended: "attended" }[kind];
+    if (!col) return { rows: [], hasMore: false };
+    const r = await db.query(
+      `SELECT ${PUBLIC_EVENT_COLS}, nx.next_at, i.rating, i.updated_at AS marked_at
+         FROM public.tb_event_interaction i
+         JOIN public.tb_event e ON e.id_event = i.id_event
+         LEFT JOIN LATERAL (SELECT MIN(starts_at) AS next_at FROM public.tb_event_occurrence o
+                             WHERE o.id_event = e.id_event AND o.starts_at >= NOW() - INTERVAL '6 hours') nx ON TRUE
+         LEFT JOIN public.tb_ibge_municipio m ON m.cod_municipio = e.cod_municipio
+         LEFT JOIN public.tb_event_venue v ON v.id_venue = e.id_venue
+        WHERE i.id_user = $1 AND i.${col} AND e.moderation = 'approved'
+        ORDER BY (nx.next_at IS NULL), nx.next_at, i.updated_at DESC
+        LIMIT $2 OFFSET $3`,
+      [id_user, limit + 1, offset]
+    );
+    return { rows: r.rows.slice(0, limit), hasMore: r.rows.length > limit };
   },
 
   async similar(db, ev, limit = 6) {

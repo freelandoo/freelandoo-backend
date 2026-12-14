@@ -106,6 +106,14 @@ const events = makeLimiter({
   max: 90,
 });
 
+// Eventos E3: tocar interesse/vou/fui/salvar e mandar nota. 40/min por IP
+// cobre ir e voltar nos botões; corta robô marcando milhares de eventos.
+const eventsWrite = makeLimiter({
+  name: "events-write",
+  windowMs: 60 * 1000,
+  max: 40,
+});
+
 // Ler o link de um produto (mig 479): cada chamada faz o servidor abrir uma
 // página de fora. 20 por minuto cobre colar, corrigir e colar de novo.
 const productLink = makeLimiter({
@@ -138,4 +146,4 @@ const global = rateLimit({
   skip: (req) => isDev || req.method === "OPTIONS" || req.path === "/health",
 });
 
-module.exports = { auth, lookup, upload, chat, checkout, mmItems, politics, events, productLink, global };
+module.exports = { auth, lookup, upload, chat, checkout, mmItems, politics, events, eventsWrite, productLink, global };
