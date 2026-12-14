@@ -11,6 +11,7 @@ const EventsStorage = require("../storages/EventsStorage");
 const Cat = require("../utils/eventCategories");
 const { providerFor } = require("../integrations/events");
 const Social = require("../utils/eventSocial");
+const Showcase = require("../utils/eventShowcase");
 const { assertSenderEligible } = require("../utils/socialPolicy");
 const ChatModerationService = require("./ChatModerationService");
 
@@ -274,6 +275,92 @@ class EventsService {
       const page = Math.max(0, Math.min(100, Number.parseInt(query.page, 10) || 0));
       const { rows, hasMore } = await EventsStorage.mine(pool, user.id_user, kind, { limit: 24, offset: page * 24 });
       return { kind, events: rows, page, hasMore };
+    });
+  }
+
+  // ─── Vitrine "Experiências" (E5) ──────────────────────────────────────────
+  /** GET /events/showcase/me — o dono: configuração, todos os itens (com ocultos) e removidos. */
+  static async myShowcase(user) {
+    return runWithLogs(log, "myShowcase", () => ({}), async () => {
+      const [row, me, rows] = await Promise.all([
+        EventsStorage.showcaseSettings(pool, user.id_user),
+        EventsStorage.viewerState(pool, user.id_user),
+        EventsStorage.showcaseItems(pool, user.id_user, { includeHidden: true, includeRemoved: true }),
+      ]);
+      const minor = !me?.is_adult;
+      const settings = Showcase.settingsOf(row);
+      const all = rows.map((r) => Showcase.shapeItem(r, { ownerAdult: !minor, forOwner: true }));
+      const items = all.filter((i) => !i.removed);
+      return {
+        settings: { ...settings, audience: Showcase.effectiveAudience(settings, minor) },
+        minor,
+        items: Showcase.sortItems(items),
+        removed: all.filter((i) => i.removed),
+        stats: Showcase.stats(items.filter((i) => !i.hidden)),
+      };
+    });
+  }
+
+  /** PUT /events/showcase/settings {enabled?, audience?, show_stats?} */
+  static async setShowcaseSettings(user, body) {
+    return runWithLogs(log, "setShowcaseSettings", () => ({}), async () => {
+      const [row, me] = await Promise.all([
+        EventsStorage.showcaseSettings(pool, user.id_user),
+        EventsStorage.viewerState(pool, user.id_user),
+      ]);
+      const r = Showcase.applySettings(row, body, { ownerMinor: !me?.is_adult });
+      if (r.error) return r;
+      return { settings: Showcase.settingsOf(await EventsStorage.saveShowcaseSettings(pool, user.id_user, r.state)) };
+    });
+  }
+
+  /** PATCH /events/showcase/items/:id {hidden?, favorite?, removed?} */
+  static async setShowcaseItem(id, user, body) {
+    return runWithLogs(log, "setShowcaseItem", () => ({ id }), async () => {
+      const id_event = Number(id);
+      if (!Number.isSafeInteger(id_event) || id_event <= 0) return { error: "Evento inválido.", statusCode: 400 };
+      const prev = await EventsStorage.showcaseItemState(pool, id_event, user.id_user);
+      const r = Showcase.applyItem(prev, body);
+      if (r.error) return r;
+      const saved = await EventsStorage.saveShowcaseItem(pool, id_event, user.id_user, r.state);
+      if (!saved) return { error: "Item não encontrado.", statusCode: 404 };
+      return {
+        item: { id_event, hidden: !saved.show_in_showcase, favorite: saved.favorite, removed: saved.showcase_removed },
+      };
+    });
+  }
+
+  /**
+   * GET /events/showcase/u/:username — a vitrine no perfil. Sem permissão a
+   * resposta é a MESMA de quem não tem vitrine (404), para não vazar que existe.
+   */
+  static async showcase(username, user = null) {
+    return runWithLogs(log, "showcase", () => ({ username }), async () => {
+      const name = String(username || "").replace(/^@/, "").slice(0, 40);
+      const none = { error: "Vitrine não encontrada.", statusCode: 404, code: "no_showcase" };
+      if (!/^[a-z0-9][a-z0-9_.]{1,39}$/i.test(name)) return none;
+      const owner = await EventsStorage.showcaseOwner(pool, name);
+      if (!owner) return none;
+      const isOwner = !!user && String(user.id_user) === String(owner.id_user);
+      const minor = !owner.is_adult;
+      const settings = Showcase.settingsOf(await EventsStorage.showcaseSettings(pool, owner.id_user));
+      const rel = user && !isOwner
+        ? await EventsStorage.showcaseRelation(pool, user.id_user, owner.id_user)
+        : { blocked: false, follows: false, mutual: false };
+      const ok = Showcase.canView(settings, {
+        isOwner, logged: !!user, ownerHidden: !!owner.hidden, ownerMinor: minor, ...rel,
+      });
+      if (!ok) return none;
+      const rows = await EventsStorage.showcaseItems(pool, owner.id_user);
+      const items = Showcase.sortItems(rows.map((r) => Showcase.shapeItem(r, { ownerAdult: !minor })));
+      return {
+        owner: { username: owner.username, display_name: owner.display_name, avatar_url: owner.avatar_url },
+        is_owner: isOwner,
+        enabled: settings.enabled,
+        audience: Showcase.effectiveAudience(settings, minor),
+        items,
+        stats: settings.show_stats || isOwner ? Showcase.stats(items) : null,
+      };
     });
   }
 

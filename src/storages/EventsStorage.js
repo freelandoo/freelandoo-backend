@@ -588,6 +588,131 @@ const EventsStorage = {
     );
     return r.rows;
   },
+
+  // ─── Vitrine "Experiências" (E5, mig 766) ─────────────────────────────────
+  /** Dono da vitrine pelo username: conta ativa, maioridade e perfil-conta oculto. */
+  async showcaseOwner(db, username) {
+    const r = await db.query(
+      `SELECT tu.id_user, ${PERSON_COLS}, ${ADULT_SQL("tu")} AS is_adult,
+              (pa.id_profile IS NOT NULL AND pa.is_visible = FALSE) AS hidden
+         FROM public.tb_user tu
+         ${PERSON_JOIN}
+        WHERE lower(tu.username) = lower($1) AND tu.ativo AND tu.blocked_at IS NULL
+        LIMIT 1`,
+      [username]
+    );
+    return r.rows[0] || null;
+  },
+
+  async showcaseSettings(db, id_user) {
+    const r = await db.query(
+      `SELECT enabled, audience, show_stats FROM public.tb_user_event_showcase WHERE id_user = $1`,
+      [id_user]
+    );
+    return r.rows[0] || null;
+  },
+
+  async saveShowcaseSettings(db, id_user, st) {
+    const r = await db.query(
+      `INSERT INTO public.tb_user_event_showcase (id_user, enabled, audience, show_stats)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (id_user) DO UPDATE SET enabled = EXCLUDED.enabled, audience = EXCLUDED.audience,
+              show_stats = EXCLUDED.show_stats, updated_at = NOW()
+       RETURNING enabled, audience, show_stats`,
+      [id_user, !!st.enabled, st.audience, st.show_stats !== false]
+    );
+    return r.rows[0];
+  },
+
+  /** Quem olha × dono: bloqueio (qualquer sentido), segue, seguem-se. */
+  async showcaseRelation(db, viewer, owner) {
+    const follow = (a, b) => `EXISTS (
+      SELECT 1 FROM public.entity_follows f
+        JOIN public.tb_profile pf ON pf.id_profile = f.follower_id
+        JOIN public.tb_profile pt ON pt.id_profile = f.target_id
+       WHERE f.deleted_at IS NULL AND f.follower_type = 'profile' AND f.target_type = 'profile'
+         AND pf.id_user = ${a} AND pt.id_user = ${b})`;
+    const r = await db.query(
+      `SELECT NOT ${NO_BLOCK("$1::uuid", "$2::uuid")} AS blocked,
+              ${follow("$1::uuid", "$2::uuid")} AS follows,
+              ${follow("$2::uuid", "$1::uuid")} AS followed_by`,
+      [viewer, owner]
+    );
+    const x = r.rows[0] || {};
+    return { blocked: !!x.blocked, follows: !!x.follows, mutual: !!(x.follows && x.followed_by) };
+  },
+
+  /**
+   * Os "fui" da pessoa para a vitrine. Lista BRANCA de colunas: título,
+   * categoria, capa, cidade e a data (que o serviço reduz a ano/mês) —
+   * nunca local, sala ou horário. Posts/fotos = o que a própria pessoa
+   * publicou no espaço do evento.
+   */
+  async showcaseItems(db, id_user, { includeHidden = false, includeRemoved = false, limit = 400 } = {}) {
+    const r = await db.query(
+      `SELECT e.id_event,
+              COALESCE(e.override_title, e.title)           AS title,
+              COALESCE(e.override_category, e.category)     AS category,
+              COALESCE(e.override_image_url, e.image_url)   AS image_url,
+              m.nome AS municipio, m.uf,
+              COALESCE(lo.last_at, e.starts_at, i.created_at) AS when_at,
+              i.rating, i.review, i.favorite, i.show_in_showcase, i.showcase_removed,
+              COALESCE(pc.n, 0) AS posts_count, ph.photos
+         FROM public.tb_event_interaction i
+         JOIN public.tb_event e ON e.id_event = i.id_event
+         LEFT JOIN public.tb_ibge_municipio m ON m.cod_municipio = e.cod_municipio
+         LEFT JOIN LATERAL (SELECT MAX(o.starts_at) AS last_at FROM public.tb_event_occurrence o
+                             WHERE o.id_event = e.id_event AND o.starts_at <= NOW()) lo ON TRUE
+         LEFT JOIN LATERAL (
+           SELECT COUNT(*)::int AS n
+             FROM public.tb_community_feed_item cfi
+             LEFT JOIN public.tb_profile_portfolio_item ppi ON ppi.id_portfolio_item = cfi.id_portfolio_item
+            WHERE cfi.id_event = e.id_event AND cfi.id_author_user = i.id_user
+              AND (cfi.id_portfolio_item IS NULL
+                   OR (ppi.status = 'published' AND ppi.is_active AND ppi.is_banned = FALSE))
+         ) pc ON TRUE
+         LEFT JOIN LATERAL (
+           SELECT jsonb_agg(x.u) AS photos FROM (
+             SELECT COALESCE(ppm.thumbnail_url, ppm.media_url) AS u
+               FROM public.tb_community_feed_item cfi
+               JOIN public.tb_profile_portfolio_item ppi ON ppi.id_portfolio_item = cfi.id_portfolio_item
+               JOIN public.tb_profile_portfolio_media ppm
+                 ON ppm.id_portfolio_item = ppi.id_portfolio_item AND ppm.is_active = TRUE
+              WHERE cfi.id_event = e.id_event AND cfi.id_author_user = i.id_user
+                AND ppi.status = 'published' AND ppi.is_active AND ppi.is_banned = FALSE
+                AND COALESCE(ppm.media_type, '') <> 'video'
+              ORDER BY ppi.published_at DESC, ppm.sort_order
+              LIMIT 3) x
+         ) ph ON TRUE
+        WHERE i.id_user = $1 AND i.attended AND e.moderation = 'approved'
+          AND ($2::boolean OR i.show_in_showcase)
+          AND ($3::boolean OR i.showcase_removed = FALSE)
+        ORDER BY i.favorite DESC, when_at DESC NULLS LAST, e.id_event DESC
+        LIMIT $4`,
+      [id_user, !!includeHidden, !!includeRemoved, limit]
+    );
+    return r.rows;
+  },
+
+  async showcaseItemState(db, id_event, id_user) {
+    const r = await db.query(
+      `SELECT attended, show_in_showcase, favorite, showcase_removed
+         FROM public.tb_event_interaction WHERE id_event = $1 AND id_user = $2`,
+      [id_event, id_user]
+    );
+    return r.rows[0] || null;
+  },
+
+  async saveShowcaseItem(db, id_event, id_user, st) {
+    const r = await db.query(
+      `UPDATE public.tb_event_interaction
+          SET show_in_showcase = $3, favorite = $4, showcase_removed = $5, updated_at = NOW()
+        WHERE id_event = $1 AND id_user = $2 AND attended
+        RETURNING attended, show_in_showcase, favorite, showcase_removed`,
+      [id_event, id_user, !!st.show_in_showcase, !!st.favorite, !!st.showcase_removed]
+    );
+    return r.rows[0] || null;
+  },
 };
 
 module.exports = EventsStorage;
