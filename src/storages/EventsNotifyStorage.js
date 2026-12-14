@@ -79,7 +79,7 @@ const EventsNotifyStorage = {
     if (withUser) params.push(id_user);
     const r = await db.query(
       `WITH ${withUser ? FRIENDS_CTE("$5::uuid") : "friends AS (SELECT NULL::uuid AS id_user WHERE FALSE)"}
-       SELECT ${CARD_COLS}, nx.next_at,
+       SELECT ${CARD_COLS}, e.title_norm, nx.next_at,
               (SELECT COUNT(*)::int FROM public.tb_event_interaction ii
                 WHERE ii.id_event = e.id_event AND ii.interest) AS interested,
               (SELECT COUNT(*)::int FROM public.tb_event_interaction fi JOIN friends fr ON fr.id_user = fi.id_user

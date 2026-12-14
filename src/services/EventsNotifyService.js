@@ -61,7 +61,16 @@ class EventsNotifyService {
       personalize ? EventsStorage.favoriteCategories(pool, id_user) : null,
       personalize ? Store.historyCategories(pool, id_user) : [],
     ]);
-    const cands = rows.map((e) => ({
+    // A mesma atração cadastrada 2× pela fonte (ids diferentes) vira 1 card:
+    // fica a sessão mais cedo (as linhas já vêm por data).
+    const seen = new Set();
+    const unique = rows.filter((e) => {
+      const k = `${e.title_norm}|${e.cod_municipio}`;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+    const cands = unique.map(({ title_norm: _t, ...e }) => ({
       ...e,
       distance_km: km.get(e.cod_municipio) ?? null,
       same_city: e.cod_municipio === city.cod_municipio,
