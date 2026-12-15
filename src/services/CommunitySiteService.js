@@ -231,12 +231,15 @@ async function loadShowcase(id_community, id_leader_user) {
   const services = [];
   const professionals = [];
 
+  // Uma consulta para a equipe inteira (G-18): antes eram 2 por profissional,
+  // em série. A 1ª foto de cada serviço vem junto, pela mesma ordem de antes.
+  const byProfile = await ProfileServiceStorage.listShowcaseByProfiles(
+    pool,
+    roster.map((p) => p.id_profile)
+  );
+
   for (const person of roster) {
-    const rows = await ProfileServiceStorage.list(pool, person.id_profile, { only_active: true });
-    const ids = rows.map((r) => Number(r.id_profile_service));
-    const mediaMap = ids.length
-      ? await ProfileServiceMediaStorage.listByServices(pool, ids)
-      : new Map();
+    const rows = byProfile.get(String(person.id_profile)) || [];
 
     professionals.push({
       // O alvo do agendamento: é a agenda DESTE perfil que a página consulta.
@@ -253,7 +256,6 @@ async function loadShowcase(id_community, id_leader_user) {
     });
 
     for (const r of rows) {
-      const media = mediaMap.get(String(r.id_profile_service)) || [];
       services.push({
         id_profile_service: Number(r.id_profile_service),
         name: r.name,
@@ -267,7 +269,7 @@ async function loadShowcase(id_community, id_leader_user) {
         price_amount: r.price_on_request ? null : r.price_amount,
         price_on_request: r.price_on_request === true,
         duration_minutes: r.duration_minutes,
-        image_url: media[0]?.media_url || null,
+        image_url: r.image_url || null,
         // De quem é o serviço. Sem isto a tela de agendamento não sabe qual
         // agenda abrir depois da escolha — serviço pertence a UM perfil.
         provider_profile_id: person.id_profile,
@@ -1492,5 +1494,8 @@ class CommunitySiteService {
     );
   }
 }
+
+// Só para teste (G-18): a vitrine não é exportada pela API pública do serviço.
+CommunitySiteService.__test = { loadShowcase };
 
 module.exports = CommunitySiteService;
