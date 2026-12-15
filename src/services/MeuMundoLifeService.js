@@ -32,6 +32,7 @@ const { characterHeight, speciesOf } = require("../utils/meuMundoSpecies");
 const Chars = require("../utils/meuMundoCharacters");
 const { createLogger } = require("../utils/logger");
 const presence = require("../realtime/meuMundoPresence");
+const gameBridge = require("../realtime/gameBridge");
 /** LONGEVITY (10/12/2026): o tipo da espécie para a base da expectativa — linhas (Brasa, Bruxa…) contam como a classe. */
 const longevityKind = (sp) => (Chars.lineClan(sp) ? "clan" : Chars.speciesById(sp)?.kind || "clan");
 
@@ -563,8 +564,9 @@ class MeuMundoLifeService {
         surge: surge || null,
       });
       for (const n of notices) require("./MeuMundoInboxService").push(idUser, n);
-      for (const r of care) presence.send(idUser, "receipt", r);
-      if (trainerReceipt) presence.send(idUser, "trainer", { trainer: trainerReceipt.deltas.trainer });
+      // Pela ponte (S3): a vida pode mudar num processo e a pessoa estar jogando noutro.
+      for (const r of care) gameBridge.deliver(idUser, "receipt", r);
+      if (trainerReceipt) gameBridge.deliver(idUser, "trainer", { trainer: trainerReceipt.deltas.trainer });
     };
     return { out, after, idCharacter };
   }

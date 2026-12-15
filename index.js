@@ -20,6 +20,9 @@ const jobs = createScheduler({
 require("./src/utils/schedulerLeader").setProcessScheduler(jobs);
 const gameServerRegistry = require("./src/realtime/gameServerRegistry");
 let gameServer = null; // batimento do servidor do jogo (S2), só com GAME_SERVER_ID
+// Servidores do jogo S3: ponte site ↔ jogo por LISTEN/NOTIFY (só nos papéis separados).
+const gameBridge = require("./src/realtime/gameBridge");
+const bridgeListeners = [];
 
 // Migrations rodam automaticamente no boot pelo próprio `start` (run-migrations.js && node index.js;
 // NÃO `prestart`: o .npmrc tem ignore-scripts=true desde a 0B e isso cala pre/post-scripts),
@@ -40,6 +43,10 @@ const server = app.listen(PORT, () => {
     // Endpoint: /realtime. Eventos: conversation:message, notification:new,
     // nav-counts:changed. Frontend conecta via wss://<railway-host>/realtime.
     realtime.init(server);
+    // S3: no papel `site`, os avisos do jogo (deus solto, estátua) chegam por `mm_site`.
+    if (processRole === "site") {
+      bridgeListeners.push(gameBridge.startSiteListener({ pool: require("./src/databases") }));
+    }
   }
 
   if (processRoleUtil.runsGame(processRole)) {
@@ -57,6 +64,13 @@ const server = app.listen(PORT, () => {
         config: gsConfig,
         listUsers: () => require("./src/realtime/meuMundoPresence").onlineUsers(),
       });
+      // S3: no papel `game`, o que o site (ou outro servidor) manda a quem joga aqui
+      // chega por `mm_bridge` com este id de destino.
+      if (processRole === "game") {
+        bridgeListeners.push(gameBridge.startGameListener({ pool: require("./src/databases"), serverId: gsConfig.id }));
+      }
+    } else if (processRole === "game") {
+      bootLog.warn("game_bridge.no_server_id", { hint: "sem GAME_SERVER_ID este servidor não recebe avisos do site" });
     }
     // mm3d-09: convites pendentes expiram e visitas com alguém fora além da
     // tolerância terminam (parâmetros em src/utils/meuMundoVisits.js).
@@ -533,6 +547,13 @@ gracefulShutdown.install({
   steps: [
     { name: "jobs", run: () => jobs.stop() },
     { name: "game_server", run: () => (gameServer ? gameServer.stop() : undefined) },
+    {
+      name: "game_bridge",
+      run: async () => {
+        await gameBridge.flush().catch(() => {});
+        await Promise.all(bridgeListeners.map((l) => l.stop()));
+      },
+    },
     {
       name: "socket.io",
       run: () => new Promise((resolve) => {

@@ -15,6 +15,7 @@ const ConversationService = require("./ConversationService");
 const MeuMundoChatStorage = require("../storages/MeuMundoChatStorage");
 const ProfileStorage = require("../storages/ProfileStorage");
 const presence = require("../realtime/meuMundoPresence");
+const gameBridge = require("../realtime/gameBridge");
 const { toLine, authorOf, recipients, bubbleText } = require("../utils/meuMundoChat");
 
 const fail = (error, code, statusCode) => ({ error, code, statusCode });
@@ -100,15 +101,17 @@ class MeuMundoChatService {
    */
   static async relayDirect({ fromUserId, actorId, to, conversationId, body }) {
     if (!to || !to.is_user_account || !to.id_user || String(to.id_user) === String(fromUserId)) return false;
-    if (!presence.get(to.id_user)) return false;
+    // Separado (S3): o destinatário pode estar noutro processo; a ponte acha o servidor dele.
+    if (!presence.get(to.id_user) && !gameBridge.crossProcess()) return false;
     const text = bubbleText(body);
     if (!text) return false;
     const actor = await ProfileStorage.getProfileById(pool, actorId);
     if (!actor || !actor.is_user_account || String(actor.id_user) !== String(fromUserId)) return false;
-    return require("../realtime/meuMundo").directInGame(to.id_user, fromUserId, {
-      conversationId,
-      name: actor.display_name || actor.username || "",
-      text,
+    return gameBridge.deliver(to.id_user, "dm", {
+      from: String(fromUserId),
+      c: conversationId,
+      n: actor.display_name || actor.username || "",
+      t: text,
     });
   }
 

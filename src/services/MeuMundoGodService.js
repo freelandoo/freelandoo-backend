@@ -43,7 +43,8 @@ const wireHunt = (h) => ({ id: h.id, god: h.god, clan: h.clan, prey: h.prey, loo
 
 function emit(payload) {
   try {
-    require("../realtime/socket").emitToAll("mm:god", payload);
+    // Pela ponte (S3): no papel `game` não há socket.io; o site repassa.
+    require("../realtime/gameBridge").toSite("mm:god", payload);
   } catch (err) {
     log.warn("emit_fail", { message: err.message });
   }

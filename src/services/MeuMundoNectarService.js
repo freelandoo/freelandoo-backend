@@ -39,7 +39,8 @@ const lockKey = (week) => Number(week.replace(/-/g, "")) % 2147483647;
 function push(idUser, notice) {
   if (!notice) return;
   try {
-    require("../realtime/meuMundo").pushNotice(idUser, notice);
+    // Pela ponte (S3): o aviso pode nascer no site (webhook) ou noutro servidor do jogo.
+    require("../realtime/gameBridge").deliver(idUser, "notice", notice);
   } catch (err) {
     log.warn("push_fail", { message: err.message });
   }

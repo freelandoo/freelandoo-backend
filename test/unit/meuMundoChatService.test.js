@@ -28,6 +28,11 @@ stub("realtime/meuMundo.js", {
   playerInMyRoom: (viewer, sid) => w.rooms.get(`${viewer}:${sid}`) || null,
   directInGame: (to, from, p) => { w.direct.push([to, from, p]); return true; },
 });
+// S3: o 1:1 sai pela ponte (aqui em modo `all`: só entrega local).
+stub("realtime/gameBridge.js", {
+  crossProcess: () => false,
+  deliver: (to, type, p) => { w.direct.push([to, p.from, { conversationId: p.c, name: p.n, text: p.t }, type]); return true; },
+});
 stub("realtime/meuMundoPresence.js", { onlineUsers: () => w.online, get: (u) => (w.online.includes(u) ? { room: {} } : null) });
 stub("storages/MeuMundoChatStorage.js", {
   ensureRoom: async () => ({ id_chat_room: "00000000-0000-4000-8000-000000000001", type: "meu_mundo" }),
@@ -161,9 +166,10 @@ test("relayDirect: perfil-conta para perfil-conta jogando → só o destinatári
   const ok = await S.relayDirect({ fromUserId: 1, actorId: P1, to: ACC2, conversationId: "c1", body: `  oi   ${"x".repeat(200)}` });
   assert.equal(ok, true);
   assert.equal(w.direct.length, 1);
-  const [to, from, p] = w.direct[0];
+  const [to, from, p, type] = w.direct[0];
   assert.equal(to, 2);
-  assert.equal(from, 1);
+  assert.equal(from, "1");
+  assert.equal(type, "dm");
   assert.equal(p.conversationId, "c1");
   assert.equal(p.name, "Alex");
   assert.equal(p.text.length, 90, "corte do balão");

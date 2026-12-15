@@ -70,7 +70,8 @@ let timer = null;
 function send(payload) {
   lastSent = Date.now();
   try {
-    require("../realtime/socket").emitToAll("mm:statue", payload);
+    // Pela ponte (S3): no papel `game` não há socket.io; o site repassa.
+    require("../realtime/gameBridge").toSite("mm:statue", payload);
   } catch (err) {
     log.warn("emit_fail", { message: err.message });
   }

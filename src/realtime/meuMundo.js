@@ -2208,9 +2208,15 @@ function init(httpServer) {
   // Socket de upgrade sem ouvinte de erro derruba o PROCESSO num ECONNRESET
   // (o navegador fecha a conexão no meio da troca de ambiente). O ouvinte
   // entra ANTES do transporte, para valer desde o primeiro byte.
+  // Processo só do jogo (S1) não tem socket.io: upgrade fora de /mm-ws/ ficaria
+  // pendurado sem ouvinte e o primeiro ECONNRESET derrubaria o servidor. Fecha na hora.
+  const onlyGame = !require("../utils/processRole").runsSite(require("../utils/processRole").getProcessRole());
   httpServer.on("upgrade", (req, socket) => {
     if (typeof req.url === "string" && req.url.startsWith(WS_PREFIX)) {
       socket.on("error", (err) => log.warn("ws.socket_error", { code: err && err.code }));
+    } else if (onlyGame) {
+      socket.on("error", () => {});
+      socket.destroy();
     }
   });
   transport = new WebSocketTransport({ noServer: true, pingInterval: 5000, pingMaxRetries: 3 });
