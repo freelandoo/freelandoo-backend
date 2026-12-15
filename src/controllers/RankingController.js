@@ -7,20 +7,33 @@ const NotificationService = require("../services/NotificationService");
 // derruba o cache pra próxima carga do feed já refletir.
 const { markHeatStale } = require("../services/portfolioFeed/feedHeat");
 const ReachStorage = require("../storages/ReachStorage");
+const { createLogger } = require("../utils/logger");
+
+const log = createLogger("RankingController");
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 module.exports = {
   // POST /ranking/visit  (público, sem auth obrigatória)
+  // Responde 204 na hora; a gravação (dedupe diário + XP) roda depois, fora
+  // do caminho da resposta. Erro na gravação só vai para o log.
   async recordVisit(req, res) {
-    const { id_profile } = req.body;
-    if (!id_profile) return res.status(400).json({ error: "id_profile obrigatório" });
+    const id_profile = req.body?.id_profile;
+    if (!id_profile || !UUID_RE.test(String(id_profile))) {
+      return res.status(400).json({ error: "id_profile obrigatório" });
+    }
 
     const id_user = req.user?.id_user ?? null;
-    const visitor_ip = req.headers["x-forwarded-for"]?.split(",")[0]?.trim() ?? req.socket?.remoteAddress ?? null;
+    // req.ip respeita o "trust proxy" do app (o 1º item do X-Forwarded-For
+    // vem do cliente e pode ser forjado).
+    const visitor_ip = req.ip ?? req.socket?.remoteAddress ?? null;
 
-    await RankingStorage.recordVisit(pool, { id_profile, id_user, visitor_ip });
-    return res.status(204).end();
+    res.status(204).end();
+    setImmediate(() => {
+      RankingStorage.recordVisit(pool, { id_profile, id_user, visitor_ip }).catch((err) => {
+        log.warn("recordVisit.fail", { id_profile, error: err.message });
+      });
+    });
   },
 
   // POST /ranking/like  (requer auth)

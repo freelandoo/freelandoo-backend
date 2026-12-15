@@ -49,35 +49,61 @@ module.exports = {
   // ──────────────────────────────────────────────────────────────────────────
   // VISITAS
   // ──────────────────────────────────────────────────────────────────────────
+  // Uma visita por visitante, por perfil, por dia (dia de São Paulo). Visitante
+  // = a pessoa logada, ou o IP quando anônima. O lock consultivo da transação
+  // serializa pedidos simultâneos do mesmo par, então o "já visitou hoje?" e o
+  // INSERT não correm entre si. Não grava auto-visita do dono, nem perfil
+  // apagado/inexistente. XP só para visita logada e só quando gravou.
+  // Retorna { inserted, dia }.
   async recordVisit(db, { id_profile, id_user, visitor_ip }) {
-    if (id_user) {
-      // Deduplicação diária: verifica se já registrou visita hoje
-      const exists = await db.query(
-        `SELECT 1 FROM profile_visits
-          WHERE id_profile = $1 AND id_user = $2
-            AND visited_at >= CURRENT_DATE AND visited_at < CURRENT_DATE + INTERVAL '1 day'
-          LIMIT 1`,
-        [id_profile, id_user]
+    const visitorKey = id_user ? `u:${id_user}` : visitor_ip ? `ip:${visitor_ip}` : null;
+    if (!id_profile || !visitorKey) return { inserted: false, dia: null };
+
+    const client = await db.connect();
+    let dia = null;
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+        `profile_visit:${id_profile}:${visitorKey}`,
+      ]);
+      const r = await client.query(
+        `WITH dia AS (SELECT (NOW() AT TIME ZONE 'America/Sao_Paulo')::date AS d)
+         INSERT INTO profile_visits (id_profile, id_user, visitor_ip)
+         SELECT p.id_profile, $2::uuid, $3::varchar
+           FROM tb_profile p, dia
+          WHERE p.id_profile = $1::uuid
+            AND p.deleted_at IS NULL
+            AND ($2::uuid IS NULL OR p.id_user IS DISTINCT FROM $2::uuid)
+            AND NOT EXISTS (
+              SELECT 1 FROM profile_visits v
+               WHERE v.id_profile = $1::uuid
+                 AND CASE WHEN $2::uuid IS NOT NULL THEN v.id_user = $2::uuid
+                          ELSE v.id_user IS NULL AND v.visitor_ip = $3::varchar END
+                 AND v.visited_at >= (dia.d::timestamp AT TIME ZONE 'America/Sao_Paulo')
+                 AND v.visited_at <  ((dia.d + 1)::timestamp AT TIME ZONE 'America/Sao_Paulo')
+            )
+         RETURNING (SELECT d FROM dia)::text AS dia`,
+        [id_profile, id_user || null, visitor_ip || null]
       );
-      if (exists.rows.length > 0) return;
-      await db.query(
-        `INSERT INTO profile_visits (id_profile, id_user, visitor_ip) VALUES ($1, $2, $3)`,
-        [id_profile, id_user, visitor_ip]
-      );
-      // XP por visita ao perfil (autenticado, dedup diário via source_id)
-      const today = new Date().toISOString().slice(0, 10);
-      XpStorage.award(pool, {
+      await client.query("COMMIT");
+      dia = r.rows[0]?.dia ?? null;
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+
+    if (dia && id_user) {
+      // XP por visita ao perfil (autenticado; source_id também dedupa por dia)
+      await XpStorage.award(db, {
         id_profile,
         event_type: "profile_visit",
         source_type: "user_visit",
-        source_id: `${id_user}_${id_profile}_${today}`,
-      }).catch(() => {});
-    } else {
-      await db.query(
-        `INSERT INTO profile_visits (id_profile, visitor_ip) VALUES ($1, $2)`,
-        [id_profile, visitor_ip]
-      );
+        source_id: `${id_user}_${id_profile}_${dia}`,
+      });
     }
+    return { inserted: !!dia, dia };
   },
 
   // ──────────────────────────────────────────────────────────────────────────
