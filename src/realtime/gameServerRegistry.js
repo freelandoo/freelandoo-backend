@@ -84,7 +84,7 @@ const SQL_BEAT = `
                   THEN 'draining' ELSE 'on' END,
     jogadores = EXCLUDED.jogadores,
     heartbeat_at = now()
-  RETURNING url_publica`;
+  RETURNING url_publica, vaga_publica, vaga_convite`;
 
 // Duas escritas disjuntas na mesma tabela: sai quem não está mais aqui; entra (ou
 // muda de servidor) quem está. Só ids que existem em tb_user (robôs de teste não).
@@ -125,7 +125,7 @@ async function listOnline(pool, staleMs = STALE_MS) {
  * Liga o batimento. `listUsers()` devolve os ids de quem está no servidor agora.
  * Devolve `{ beat, stop }`; `stop()` marca `off` e limpa os jogadores (desligamento gracioso).
  */
-function start({ pool, config, listUsers, intervalMs = HEARTBEAT_MS, staleMs = STALE_MS, logger = log }) {
+function start({ pool, config, listUsers, onRow = null, intervalMs = HEARTBEAT_MS, staleMs = STALE_MS, logger = log }) {
   let timer = null;
   let running = null;
   let stopped = false;
@@ -142,6 +142,8 @@ function start({ pool, config, listUsers, intervalMs = HEARTBEAT_MS, staleMs = S
       const res = await pool.query(SQL_BEAT, [config.id, config.nome, config.url, online.length, staleMs / 1000]);
       const row = res && Array.isArray(res.rows) ? res.rows[0] : null;
       publicUrl = (row && row.url_publica) || config.url || null;
+      // S7: as vagas (pública e de convite) são relidas do banco a cada batimento.
+      if (row && onRow) onRow(row);
       await pool.query(SQL_PLAYERS, [config.id, users]);
       if (failing) logger.info("heartbeat.recovered", { id: config.id });
       failing = false;

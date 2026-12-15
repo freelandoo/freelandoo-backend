@@ -38,6 +38,13 @@ const server = app.listen(PORT, () => {
   }
   jobs.startElection();
 
+  // Todo socket de upgrade (WebSocket) ganha um ouvinte de erro ANTES de qualquer
+  // outro: um upgrade num caminho que ninguém atende (nem /mm-ws/ nem o socket.io)
+  // ficava sem ouvinte, e um ECONNRESET do cliente derrubava o processo inteiro.
+  server.on("upgrade", (req, socket) => {
+    if (socket.listenerCount("error") === 0) socket.on("error", () => {});
+  });
+
   if (processRoleUtil.runsSite(processRole)) {
     // Realtime (socket.io) — autenticado por JWT, attach no mesmo HTTP server.
     // Endpoint: /realtime. Eventos: conversation:message, notification:new,
@@ -59,10 +66,22 @@ const server = app.listen(PORT, () => {
     if (gsConfig && gsConfig.invalid) {
       bootLog.warn("game_server.invalid_id", { value: gsConfig.value });
     } else if (gsConfig) {
+      // S7: limite de entrada e vaga de convite. Dentro = quem está numa sala deste
+      // processo (rua, casa, centro ou minijogo); as vagas vêm de mm_game_server.
+      const admission = require("./src/realtime/meuMundoAdmission");
+      const insideUsers = () => {
+        const ids = new Set(require("./src/realtime/meuMundoPresence").onlineUsers());
+        for (const m of ["Jetpack", "Paint", "Corrida", "Noturno", "Gincana"]) {
+          for (const u of require(`./src/realtime/meuMundo${m}`).playingUsers()) ids.add(u);
+        }
+        return [...ids];
+      };
+      admission.configure({ serverId: gsConfig.id, insideFn: insideUsers });
       gameServer = gameServerRegistry.start({
         pool: require("./src/databases"),
         config: gsConfig,
-        listUsers: () => require("./src/realtime/meuMundoPresence").onlineUsers(),
+        listUsers: insideUsers,
+        onRow: (row) => admission.setLimits({ vagaPublica: row.vaga_publica, vagaConvite: row.vaga_convite }),
       });
       // S3: no papel `game`, o que o site (ou outro servidor) manda a quem joga aqui
       // chega por `mm_bridge` com este id de destino.

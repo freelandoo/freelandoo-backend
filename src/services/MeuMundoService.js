@@ -25,6 +25,7 @@ const MeuMundoVehicleStorage = require("../storages/MeuMundoVehicleStorage");
 const AuthStorage = require("../storages/AuthStorage");
 const realtime = require("../realtime/meuMundo");
 const gameServerRegistry = require("../realtime/gameServerRegistry");
+const admission = require("../realtime/meuMundoAdmission");
 
 // Para onde o cliente conecta (servidores do jogo S4): `wsPath` de sempre (o front
 // antigo soma ao endereço do back) e, num servidor do jogo com endereço público,
@@ -298,6 +299,9 @@ class MeuMundoService {
   }
 
   static async enter(idUser) {
+    // S7: porta do servidor (vaga pública / convite aceito). Quem já está dentro passa.
+    const full = admission.admit(idUser);
+    if (full) return full;
     // mm3d-58: sem classe não entra — a tela de escolha abre antes do bairro.
     const mine = await MeuMundoStorage.getClan(pool, idUser);
     if (!mine.clan) return { error: "Escolha sua classe", statusCode: 409, code: "needs_clan" };
@@ -372,6 +376,8 @@ class MeuMundoService {
    * cliente troca de ambiente em vez de entrar na sala errada.
    */
   static async reconnect(idUser) {
+    const full = admission.admit(idUser);
+    if (full) return full;
     const residence = await MeuMundoStorage.getActiveResidence(pool, idUser);
     if (!residence) return { error: "Sem residência ativa", statusCode: 409 };
     const [body, name] = await Promise.all([MeuMundoStorage.getBody(pool, idUser), MeuMundoStorage.getPublicName(pool, idUser)]);

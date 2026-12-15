@@ -671,7 +671,13 @@ async function paintStatus() {
   return { paintRooms: list.length, paintClients: list.reduce((n, r) => n + (r.clients || 0), 0) };
 }
 
+/** Quem está numa sala deste minijogo agora (S7: conta como dentro do servidor). */
+function playingUsers() {
+  return [...byUser.keys()];
+}
+
 module.exports = {
+  playingUsers,
   define,
   reservePaintSeat,
   leavePaint,
