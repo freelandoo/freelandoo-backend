@@ -29,6 +29,7 @@ function shapeShowcaseMovie(r, { forOwner = false } = {}) {
   return out;
 }
 
+const Badges = require("../utils/eventBadges");
 const log = createLogger("EventsService");
 
 const PAGE = 24;
@@ -313,6 +314,8 @@ class EventsService {
         removed: all.filter((i) => i.removed),
         stats: Showcase.stats(items.filter((i) => !i.hidden)),
         movies: movies.map((m) => shapeShowcaseMovie(m, { forOwner: true })),
+        // E10: selos do que está visível (o dono vê o que os outros veriam).
+        badges: Badges.badgesOf(items, movies.map((m) => shapeShowcaseMovie(m, { forOwner: true }))),
       };
     });
   }
@@ -380,6 +383,7 @@ class EventsService {
         items,
         movies: movies.map((m) => shapeShowcaseMovie(m)),
         stats: settings.show_stats || isOwner ? Showcase.stats(items) : null,
+        badges: Badges.badgesOf(items, movies),
       };
     });
   }

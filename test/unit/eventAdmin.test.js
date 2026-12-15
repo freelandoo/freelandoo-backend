@@ -52,3 +52,40 @@ test("mergeIds: tira o principal, repetidos e lixo", () => {
   assert.equal(A.mergeIds(2, [2]), null);
   assert.equal(A.mergeIds("x", [1]), null);
 });
+
+test("sponsorPatch (E10): desmarcar limpa; link só http(s)", () => {
+  assert.deepEqual(A.sponsorPatch({ sponsored: false, sponsor_label: "x" }).value, { sponsored: false, sponsor_label: null, affiliate_url: null });
+  assert.ok(A.sponsorPatch({}).error);
+  assert.ok(A.sponsorPatch({ sponsored: true, affiliate_url: "javascript:alert(1)" }).error);
+  assert.equal(A.sponsorPatch({ sponsored: true, sponsor_label: "  Banco X ", affiliate_url: "https://a.b/c" }).value.sponsor_label, "Banco X");
+});
+
+test("adaptadores desligados (E10): sem credencial devolvem inactive", async () => {
+  const P = require("../../src/integrations/events");
+  const keep = { tm: process.env.TICKETMASTER_API_KEY, tmdb: process.env.TMDB_COMMERCIAL_OK };
+  delete process.env.TICKETMASTER_API_KEY;
+  delete process.env.TMDB_COMMERCIAL_OK;
+  for (const k of ["ticketmaster", "sympla", "tmdb", "ingresso_partner"]) {
+    const r = await P.providerFor(k).pull({}, { from: new Date(), to: new Date(), helpers: {} });
+    assert.ok(r.inactive, k);
+  }
+  if (keep.tm) process.env.TICKETMASTER_API_KEY = keep.tm;
+  if (keep.tmdb) process.env.TMDB_COMMERCIAL_OK = keep.tmdb;
+});
+
+test("ticketmaster.normalize: evento com local e status", () => {
+  const T = require("../../src/integrations/events/ticketmaster");
+  const C = require("../../src/utils/eventCategories");
+  const ev = T.normalize({
+    id: "Z1", name: "Show", url: "https://www.ticketmaster.com.br/x",
+    dates: { start: { dateTime: "2027-01-10T23:00:00Z" }, status: { code: "cancelled" } },
+    classifications: [{ segment: { name: "Music" }, genre: { name: "Rock" } }],
+    priceRanges: [{ currency: "BRL", min: 80, max: 200 }],
+    _embedded: { venues: [{ id: "V1", name: "Arena", city: { name: "São Paulo" }, state: { stateCode: "SP" }, location: { latitude: "-23.5", longitude: "-46.6" } }] },
+  }, { categoryFromTerms: C.categoryFromTerms });
+  assert.equal(ev.venue.uf, "SP");
+  assert.equal(ev.price_min_cents, 8000);
+  assert.equal(ev.status_hint, "cancelled");
+  assert.equal(ev.occurrences.length, 1);
+  assert.equal(T.normalize({ id: "x", dates: {} }, { categoryFromTerms: C.categoryFromTerms }), null);
+});

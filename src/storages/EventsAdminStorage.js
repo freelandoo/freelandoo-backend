@@ -274,7 +274,7 @@ const EventsAdminStorage = {
     params.push(limit);
     const r = await db.query(
       `SELECT e.id_event, COALESCE(e.override_title, e.title) AS title, e.status, e.status_by_admin,
-              e.moderation, e.origin, e.duplicate_of, m.nome AS municipio, m.uf, s.label AS source_label,
+              e.moderation, e.origin, e.duplicate_of, e.sponsored, e.sponsor_label, e.affiliate_url, m.nome AS municipio, m.uf, s.label AS source_label,
               (SELECT MIN(o.starts_at) FROM public.tb_event_occurrence o
                 WHERE o.id_event = e.id_event AND o.starts_at >= NOW() - INTERVAL '6 hours') AS next_at
          FROM public.tb_event e
@@ -301,6 +301,29 @@ const EventsAdminStorage = {
       `UPDATE public.tb_event SET status = $2::varchar, status_by_admin = ($2::varchar <> 'scheduled'), updated_at = NOW() WHERE id_event = $1`,
       [id_event, status]
     );
+  },
+
+  /** Patrocínio (E10, Q17): só marca; nenhuma cobrança passa por aqui. */
+  async setSponsor(db, id_event, { sponsored, sponsor_label, affiliate_url }) {
+    const r = await db.query(
+      `UPDATE public.tb_event SET sponsored = $2, sponsor_label = $3, affiliate_url = $4,
+              sponsored_at = CASE WHEN $2 THEN COALESCE(sponsored_at, NOW()) ELSE NULL END, updated_at = NOW()
+        WHERE id_event = $1 RETURNING id_event`,
+      [id_event, sponsored, sponsor_label, affiliate_url]
+    );
+    return r.rowCount > 0;
+  },
+
+  async sponsoredList(db, limit = 50) {
+    const r = await db.query(
+      `SELECT e.id_event, COALESCE(e.override_title, e.title) AS title, e.sponsor_label, e.affiliate_url, e.sponsored_at,
+              m.nome AS municipio, m.uf
+         FROM public.tb_event e
+         LEFT JOIN public.tb_ibge_municipio m ON m.cod_municipio = e.cod_municipio
+        WHERE e.sponsored ORDER BY e.sponsored_at DESC NULLS LAST LIMIT $1`,
+      [limit]
+    );
+    return r.rows;
   },
 
   // ─── Cinemas ──────────────────────────────────────────────────────────────

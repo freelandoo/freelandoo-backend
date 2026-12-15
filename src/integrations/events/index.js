@@ -7,12 +7,21 @@
 
 const mapasCulturais = require("./mapasCulturais");
 const wikidataMovies = require("./wikidataMovies");
+const ticketmaster = require("./ticketmaster");
+const sympla = require("./sympla");
+const tmdb = require("./tmdb");
+const ingressoPartner = require("./ingressoPartner");
 
 const PROVIDERS = Object.freeze({
   mapas_culturais: mapasCulturais,
   // Devolve `{ kind: "movies", movies }` (fichas de filmes, não eventos). O
   // OpenStreetMap (cinemas) é sob demanda por cidade, fora do varredor.
   wikidata_movies: wikidataMovies,
+  // E10: desligados sem credencial (devolvem { inactive }).
+  ticketmaster,
+  sympla,
+  tmdb,
+  ingresso_partner: ingressoPartner,
 });
 
 function providerFor(name) {

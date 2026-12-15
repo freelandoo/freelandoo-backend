@@ -95,4 +95,22 @@ function mergeIds(main, ids) {
   return list.length ? { main: m, ids: list.slice(0, 50) } : null;
 }
 
-module.exports = { STATUSES, sourcePatch, fetchErrorText, pickMain, groupDuplicates, mergeIds };
+/** Patrocínio: rótulo curto e link só http(s). */
+function sponsorPatch(body = {}) {
+  if (typeof body.sponsored !== "boolean") return { error: "sponsored precisa ser verdadeiro ou falso." };
+  if (!body.sponsored) return { value: { sponsored: false, sponsor_label: null, affiliate_url: null } };
+  const label = body.sponsor_label == null ? null : String(body.sponsor_label).trim().slice(0, 120) || null;
+  let url = null;
+  if (body.affiliate_url) {
+    try {
+      const u = new URL(String(body.affiliate_url).trim());
+      if (u.protocol !== "https:" && u.protocol !== "http:") return { error: "Link precisa ser http(s)." };
+      url = u.toString();
+    } catch {
+      return { error: "Link inválido." };
+    }
+  }
+  return { value: { sponsored: true, sponsor_label: label, affiliate_url: url } };
+}
+
+module.exports = { sponsorPatch, STATUSES, sourcePatch, fetchErrorText, pickMain, groupDuplicates, mergeIds };

@@ -36,6 +36,8 @@ router.post("/admin/duplicates/unmerge", ...admin, send((req) => EventsAdminServ
 router.post("/admin/duplicates/possible", ...admin, send((req) => EventsAdminService.decidePossible(req.user, req.body)));
 router.get("/admin/status", ...admin, send((req) => EventsAdminService.statusList(req.query)));
 router.post("/admin/events/:id/status", ...admin, send((req) => EventsAdminService.setStatus(req.user, req.params.id, req.body)));
+router.put("/admin/events/:id/sponsor", ...admin, send((req) => EventsAdminService.setSponsor(req.user, req.params.id, req.body)));
+router.get("/admin/sponsored", ...admin, send(() => EventsAdminService.sponsored()));
 router.get("/admin/cinemas", ...admin, send(() => EventsAdminService.cinemas()));
 router.post("/admin/cinemas/resync", ...admin, send((req) => EventsAdminService.resyncCinemas(req.user, req.body)));
 // Cinema (E6): fila de cinemas/sessões cadastrados à mão (a tela é da E9).

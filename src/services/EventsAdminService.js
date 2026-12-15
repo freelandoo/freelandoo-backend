@@ -200,6 +200,22 @@ class EventsAdminService {
     return { ok: true, notified };
   }
 
+  /** PUT /events/admin/events/:id/sponsor {sponsored, sponsor_label?, affiliate_url?} — selo "Patrocinado" (E10). */
+  static async setSponsor(admin, id, body = {}) {
+    const id_event = parseId(id);
+    if (!id_event) return { error: "Evento inválido.", statusCode: 400 };
+    const p = Rules.sponsorPatch(body);
+    if (p.error) return { error: p.error, statusCode: 400 };
+    const ok = await Store.setSponsor(pool, id_event, p.value);
+    if (!ok) return { error: "Evento não encontrado.", statusCode: 404 };
+    await Store.log(pool, admin?.id_user, "sponsor", id_event, p.value);
+    return { ok: true, ...p.value };
+  }
+
+  static async sponsored() {
+    return { events: await Store.sponsoredList(pool, 50) };
+  }
+
   // ─── Cinemas ──────────────────────────────────────────────────────────────
   /** GET /events/admin/cinemas */
   static async cinemas() {
