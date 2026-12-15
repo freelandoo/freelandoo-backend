@@ -137,6 +137,27 @@ function toSite(event, payload) {
   return false;
 }
 
+/**
+ * S8: aviso do jogo aos sockets de UMA pessoa no site (sino da Freelandoo). No papel
+ * que roda o site entrega direto (`all` = igual a hoje); no `game` vai por `mm_site`.
+ */
+function toSiteUser(userId, event, payload) {
+  const u = String(userId || "");
+  if (!u || !event) return false;
+  if (runsSite(role())) {
+    require("./socket").emitToUser(u, event, payload);
+    return true;
+  }
+  if (!UUID_RE.test(u)) return false;
+  if (state.siteQueue.length >= MAX_QUEUE) {
+    warnOnce("site_queue.full", { max: MAX_QUEUE });
+    return false;
+  }
+  state.siteQueue.push({ ev: String(event), u, p: payload === undefined ? null : payload });
+  schedule();
+  return false;
+}
+
 /** Junta os itens em envelopes de até MAX_NOTIFY_BYTES (item grande demais sozinho cai). */
 function pack(items, envelope) {
   const out = [];
@@ -263,7 +284,11 @@ function handleSiteNotify(text) {
   }
   if (!msg || !Array.isArray(msg.e)) return 0;
   const socket = require("./socket");
-  for (const e of msg.e) if (e && e.ev) socket.emitToAll(e.ev, e.p);
+  for (const e of msg.e) {
+    if (!e || !e.ev) continue;
+    if (e.u) socket.emitToUser(String(e.u), e.ev, e.p);
+    else socket.emitToAll(e.ev, e.p);
+  }
   return msg.e.length;
 }
 
@@ -366,6 +391,7 @@ module.exports = {
   crossProcess,
   deliver,
   toSite,
+  toSiteUser,
   flush,
   pack,
   handleGameNotify,

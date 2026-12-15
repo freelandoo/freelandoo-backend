@@ -45,8 +45,8 @@ let state = null; // { serverId, vagaPublica, vagaConvite, insideFn }
 const pending = new Map(); // userId → { until, invite }
 
 /** Liga a trava neste processo (só com `GAME_SERVER_ID`). `insideFn()` = ids dentro agora. */
-function configure({ serverId, insideFn, vagaPublica = DEFAULT_PUBLIC, vagaConvite = DEFAULT_INVITE }) {
-  state = { serverId, insideFn, vagaPublica: DEFAULT_PUBLIC, vagaConvite: DEFAULT_INVITE };
+function configure({ serverId, nome = null, insideFn, vagaPublica = DEFAULT_PUBLIC, vagaConvite = DEFAULT_INVITE }) {
+  state = { serverId, nome: nome || serverId, insideFn, vagaPublica: DEFAULT_PUBLIC, vagaConvite: DEFAULT_INVITE };
   setLimits({ vagaPublica, vagaConvite });
 }
 
@@ -104,7 +104,7 @@ function admit(userId, now = Date.now()) {
 function status(now = Date.now()) {
   if (!state) return null;
   const { total } = snapshot(now);
-  return { server_id: state.serverId, jogadores: total, vaga_publica: state.vagaPublica, vaga_convite: state.vagaConvite };
+  return { server_id: state.serverId, nome: state.nome, jogadores: total, vaga_publica: state.vagaPublica, vaga_convite: state.vagaConvite };
 }
 
 // ── Convite ────────────────────────────────────────────────────────────────

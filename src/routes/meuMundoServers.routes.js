@@ -14,6 +14,8 @@ const roleMiddleware = require("../middlewares/roleMiddleware");
 const asyncHandler = require("../utils/asyncHandler");
 const MeuMundoServerListService = require("../services/MeuMundoServerListService");
 const MeuMundoServerInviteService = require("../services/MeuMundoServerInviteService");
+const MeuMundoServerFriendService = require("../services/MeuMundoServerFriendService");
+const MeuMundoServerSwitchService = require("../services/MeuMundoServerSwitchService");
 
 const router = Router();
 const jogador = [authMiddleware, roleMiddleware("Administrator", { audit: false })];
@@ -48,6 +50,22 @@ router.post(
   "/convite/aceitar",
   ...jogador,
   asyncHandler(async (req, res) => reply(res, await MeuMundoServerInviteService.aceitar(req.user.id_user, req.body || {}))),
+);
+
+// S8: em que servidor um AMIGO está (seguimento mútuo; quem não é amigo = 404) e o que
+// o front precisa para ir até lá.
+router.get(
+  "/amigo/:id",
+  ...jogador,
+  asyncHandler(async (req, res) => reply(res, await MeuMundoServerFriendService.ondeEsta(req.user.id_user, req.params.id))),
+);
+
+// S8: sair deste servidor para entrar noutro. Responde só depois de gravar no banco o
+// que a sala guardava na memória (lugar, veículo, vida). Sem GAME_SERVER_ID = 409.
+router.post(
+  "/sair",
+  ...jogador,
+  asyncHandler(async (req, res) => reply(res, await MeuMundoServerSwitchService.sair(req.user.id_user))),
 );
 
 module.exports = router;

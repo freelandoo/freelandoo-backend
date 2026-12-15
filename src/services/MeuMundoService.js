@@ -35,6 +35,19 @@ function multiplayerFor(reservation) {
   const endpoint = gameServerRegistry.endpoint(wsPath);
   return endpoint ? { wsPath, endpoint, reservation } : { wsPath, reservation };
 }
+// S8 (servidores do jogo): servidor NO AR em que `idUser` está, quando é OUTRO que não este
+// processo (ou `null`). Sem GAME_SERVER_ID (produção de hoje) é sempre `null` e nada consulta.
+async function otherServerOf(idUser) {
+  if (!admission.enabled()) return null;
+  try {
+    const srv = await require("./MeuMundoServerFriendService").serverOf(idUser);
+    const mine = admission.status();
+    return srv && mine && srv.id !== mine.server_id ? srv : null;
+  } catch (err) {
+    log.warn("other_server.lookup_fail", { message: err.message });
+    return null;
+  }
+}
 const presence = require("../realtime/meuMundoPresence");
 const lastPlace = require("../realtime/meuMundoLastPlace");
 const { reserveJetpackSeat, leaveJetpack } = require("../realtime/meuMundoJetpack");
@@ -772,10 +785,18 @@ class MeuMundoService {
     const outgoing = rows.find((v) => v.id_host === idUser && v.status === "pending");
     const incoming = rows.filter((v) => v.id_guest === idUser && v.status === "pending");
     const active = rows.find((v) => v.status === "active");
+    let activeOut = null;
+    if (active) {
+      const role = active.id_host === idUser ? "host" : "guest";
+      activeOut = { ...pub(active), role };
+      // S8: o outro lado da visita está noutro servidor → o front oferece a troca.
+      const other = await otherServerOf(role === "host" ? active.id_guest : active.id_host);
+      if (other) activeOut.otherServer = other;
+    }
     return {
       outgoing: outgoing ? pub(outgoing) : null,
       incoming: incoming.map(pub),
-      active: active ? { ...pub(active), role: active.id_host === idUser ? "host" : "guest" } : null,
+      active: activeOut,
       rules: { inviteTtlMs: VISIT_RULES.inviteTtlMs, disconnectGraceMs: VISIT_RULES.disconnectGraceMs },
     };
   }
@@ -818,7 +839,14 @@ class MeuMundoService {
     if (!guest) return { error: "Pessoa não encontrada", statusCode: 404 };
     if (guest.id_user === idHost) return { error: "Você não pode convidar a si mesmo", statusCode: 400 };
     if (!(await AuthStorage.isAdmin(pool, guest.id_user))) return { error: "Esta pessoa ainda não tem acesso ao Meu Mundo", statusCode: 403 };
-    if (!presence.get(guest.id_user)) return { error: "Esta pessoa não está no Meu Mundo agora", statusCode: 409, code: "offline" };
+    if (!presence.get(guest.id_user)) {
+      // S8: está jogando, mas noutro servidor → a resposta indica qual (o front oferece a troca).
+      const other = await otherServerOf(guest.id_user);
+      if (other) {
+        return { error: "Esta pessoa está em outro servidor", statusCode: 409, code: "other_server", key: "mmVisitOtherServer", server: other };
+      }
+      return { error: "Esta pessoa não está no Meu Mundo agora", statusCode: 409, code: "offline" };
+    }
     if (await MeuMundoVisitStorage.activeAsGuest(pool, idHost)) return { error: "Você está visitando outra casa", statusCode: 409 };
     if (!rateOk(idHost)) return { error: "Muitos convites seguidos. Espere um pouco.", statusCode: 429 };
     const guestLive = await MeuMundoVisitStorage.listLiveFor(pool, guest.id_user);
@@ -898,6 +926,10 @@ class MeuMundoService {
     }
     log.info("visit.accept", { lot: visit.lot_number });
     await MeuMundoService.pushVisitState(visit.id_host, idGuest);
+    // S8: o anfitrião está noutro servidor → a visita vale, mas a casa dele com ele dentro é
+    // a daquele servidor: a resposta indica qual, para o front oferecer a troca.
+    const hostServer = await otherServerOf(visit.id_host);
+    if (hostServer) return { stay: false, otherServer: hostServer, visits: await MeuMundoService.visitState(idGuest) };
     // Mesmo bairro: nada de transferir — a casa é indicada e ele vai a pé.
     const guestRes = await MeuMundoStorage.getActiveResidence(pool, idGuest);
     if (guestRes && guestRes.id_neighborhood === visit.id_neighborhood) {

@@ -4,6 +4,8 @@ const assert = require("node:assert");
 
 const adm = require("../../src/realtime/meuMundoAdmission");
 const invites = require("../../src/services/MeuMundoServerInviteService");
+// S8: emitir também avisa no sino (banco de verdade); aqui não.
+require("../../src/services/NotificationService").notifyMmServerInvite = async () => null;
 
 const KEY = "chave-de-teste";
 const NOW = Date.parse("2026-12-15T12:00:00Z");

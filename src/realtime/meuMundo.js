@@ -281,6 +281,18 @@ const RIDE_REACH = 1.6;
 const INTERIOR_RIDE_RADIUS = 0.3;
 
 // Salas vivas (processo único — ver o topo do arquivo).
+// S8 (servidores do jogo): gravações de veículo em andamento. A troca de servidor espera
+// todas terminarem antes de responder, para o outro servidor ler o banco já atualizado.
+const pendingWrites = new Set();
+function trackWrite(p) {
+  pendingWrites.add(p);
+  const done = () => pendingWrites.delete(p);
+  p.then(done, done);
+  return p;
+}
+async function settleWrites() {
+  while (pendingWrites.size) await Promise.allSettled([...pendingWrites]);
+}
 const roomsByNeighborhood = new Map();
 const roomsByHouse = new Map();
 
@@ -637,12 +649,12 @@ class BairroRoom extends Room {
   persistVehicle(id) {
     const c = this.state.cars.get(String(id));
     if (!c) return;
-    MeuMundoVehicleStorage.save(pool, this.neighborhoodId, Number(id), {
+    trackWrite(MeuMundoVehicleStorage.save(pool, this.neighborhoodId, Number(id), {
       x: c.x,
       z: c.z,
       facing: c.facing,
       layout: LAYOUT_VERSION,
-    }).catch((err) => log.error("vehicle.persist_fail", { message: err.message }));
+    })).catch((err) => log.error("vehicle.persist_fail", { message: err.message }));
   }
 
   /** Monta `sid` no veículo `id` (quem chama já conferiu dono, distância e ocupação). */
@@ -1325,14 +1337,14 @@ class CasaRoom extends Room {
     const onStairs = Math.abs(s.body.y - floorY) > 0.05;
     Object.assign(r, { rider: "", sp: 0, x: s.body.x, z: s.body.z, y: floorY, floor: s.body.floor, facing: s.body.facing });
     if (onStairs || force) this.addRide(id, r);
-    MeuMundoVehicleStorage.save(pool, this.nbId, id, {
+    trackWrite(MeuMundoVehicleStorage.save(pool, this.nbId, id, {
       x: r.x,
       z: r.z,
       facing: r.facing,
       houseId: this.houseId,
       floor: r.floor,
       layout: LAYOUT_VERSION,
-    }).catch((err) => log.error("vehicle.persist_fail", { message: err.message }));
+    })).catch((err) => log.error("vehicle.persist_fail", { message: err.message }));
   }
 
   /** Sair pela porta montado: o veículo sai da casa com a pessoa. Devolve o id (0 = a pé). */
@@ -2447,6 +2459,37 @@ function dropFromHouse(houseId, userId) {
   }
 }
 
+/**
+ * S8 (servidores do jogo): sair deste servidor para entrar noutro. Tudo o que a sala
+ * guarda só na memória vai ao banco ANTES de responder: o lugar ("voltar onde parou"),
+ * o veículo que a pessoa dirigia/montava (estaciona onde está; o que foi levado ao
+ * centro volta para o bairro) e a vida trazida até agora. A conexão é fechada com
+ * MOVED (o cliente não tenta reconectar aqui) e a pessoa sai da presença na hora.
+ * Minijogo não troca (a partida é deste processo). Devolve `{ left, scene }` ou `{ error }`.
+ */
+async function leaveForSwitch(userId) {
+  const u = String(userId || "");
+  for (const m of ["Jetpack", "Paint", "Corrida", "Noturno", "Gincana"]) {
+    if (require(`./meuMundo${m}`).playingUsers().includes(u)) return { error: "in_minigame" };
+  }
+  const p = presence.get(u);
+  let scene = null;
+  if (p) {
+    const { room, sessionId } = p;
+    scene = p.scene;
+    const s = room.sim && room.sim.get(sessionId);
+    if (s && room.placeOf) lastPlace.note(u, room.placeOf(s));
+    presence.kick(u, { code: CLOSE.MOVED, message: { type: "server_switch", payload: {} } });
+    // Sai já (sem esperar o socket fechar): estaciona/devolve o veículo e libera a vaga.
+    if (room.dropSession) room.dropSession(sessionId);
+    presence.release(u, room, sessionId);
+  }
+  await settleWrites();
+  await lastPlace.flush();
+  await MeuMundoLifeService.peek(u);
+  return { left: !!p, scene };
+}
+
 /** A vida do usuário mudou (MeuMundoLifeService): leva à sala em que ele está e avisa o cliente. */
 function applyLife(userId, life) {
   const p = presence.get(userId);
@@ -2612,6 +2655,8 @@ const _centerTiming = timing;
 
 module.exports = {
   init,
+  leaveForSwitch,
+  settleWrites,
   broadcastStatue,
   reserveSeat,
   reserveHouseSeat,

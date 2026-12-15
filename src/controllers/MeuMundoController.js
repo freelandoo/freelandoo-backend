@@ -13,7 +13,7 @@ function reply(res, out) {
   res.set("Cache-Control", "no-store");
   // F6: prédio fechado manda o nível que abre (o cliente desenha o cadeado com ele)
   // D1: Domínio fechado diz também se falta o nível ("trainer") ou a travessia ("crossing", de onde)
-  if (out && out.error) return res.status(out.statusCode || 400).json({ error: out.error, code: out.code, ...(out.level ? { level: out.level } : {}), ...(out.key ? { key: out.key } : {}), ...(Number.isInteger(out.wait) ? { wait: out.wait } : {}), ...(out.need ? { need: out.need } : {}), ...(out.from ? { from: out.from } : {}), ...(Array.isArray(out.errors) ? { errors: out.errors } : {}), ...(Array.isArray(out.keys) ? { keys: out.keys } : {}), ...(Number.isInteger(out.version) ? { version: out.version } : {}) });
+  if (out && out.error) return res.status(out.statusCode || 400).json({ error: out.error, code: out.code, ...(out.level ? { level: out.level } : {}), ...(out.key ? { key: out.key } : {}), ...(Number.isInteger(out.wait) ? { wait: out.wait } : {}), ...(out.need ? { need: out.need } : {}), ...(out.from ? { from: out.from } : {}), ...(out.server ? { server: out.server } : {}), ...(Array.isArray(out.errors) ? { errors: out.errors } : {}), ...(Array.isArray(out.keys) ? { keys: out.keys } : {}), ...(Number.isInteger(out.version) ? { version: out.version } : {}) });
   return res.json(out);
 }
 

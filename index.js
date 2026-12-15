@@ -76,7 +76,7 @@ const server = app.listen(PORT, () => {
         }
         return [...ids];
       };
-      admission.configure({ serverId: gsConfig.id, insideFn: insideUsers });
+      admission.configure({ serverId: gsConfig.id, nome: gsConfig.nome, insideFn: insideUsers });
       gameServer = gameServerRegistry.start({
         pool: require("./src/databases"),
         config: gsConfig,

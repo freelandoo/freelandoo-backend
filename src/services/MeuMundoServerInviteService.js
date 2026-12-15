@@ -10,6 +10,10 @@
  * (`/meu-mundo/admin/neighborhood` ou `/session`) dentro desse prazo.
  */
 const admission = require("../realtime/meuMundoAdmission");
+const gameBridge = require("../realtime/gameBridge");
+const gameServerRegistry = require("../realtime/gameServerRegistry");
+const MeuMundoStorage = require("../storages/MeuMundoStorage");
+const NotificationService = require("./NotificationService");
 
 const defaultDb = () => require("../databases");
 
@@ -46,9 +50,52 @@ async function emitir(idUser, body = {}, db = defaultDb()) {
   if (!(await areFriends(db, idUser, to))) {
     return { statusCode: 403, code: "invite_not_friend", key: "mmInviteNotFriend", error: "Só dá para convidar amigos (vocês se seguem)." };
   }
+  const now = Date.now();
+  const pair = `${idUser}>${to}`;
+  if ((lastSent.get(pair) || 0) > now - RESEND_MS) {
+    return { statusCode: 429, code: "invite_too_soon", key: "mmInviteTooSoon", error: "Você acabou de convidar este amigo. Espere um pouco." };
+  }
   const st = admission.status();
   const { token, expira_em } = admission.issueInvite({ serverId: st.server_id, from: idUser, to });
+  lastSent.set(pair, now);
+  if (lastSent.size > 5000) for (const [k, t] of lastSent) if (t <= now - RESEND_MS) lastSent.delete(k);
+  // S8: o convite chega ao amigo no jogo (pela ponte, onde quer que ele esteja jogando)
+  // e no sino da Freelandoo. Falha aqui não desfaz o convite: o token já vale.
+  avisar({ db, from: idUser, to, token, expira_em, server: st }).catch(() => {});
   return { token, server_id: st.server_id, expira_em };
+}
+
+const RESEND_MS = 30 * 1000;
+const lastSent = new Map(); // "de>para" → ms do último convite (só neste processo)
+
+const INVITE_KEY = "mmServerInviteNotice";
+
+/** Payload do aviso (o mesmo no jogo e no sino): texto em i18n = `key` + `text` pt + `vars`. */
+function invitePayload({ fromId, fromName, token, expira_em, server }) {
+  const servidor = server.nome || server.server_id;
+  return {
+    key: INVITE_KEY,
+    text: `${fromName} convidou você para jogar no servidor ${servidor}.`,
+    vars: { nome: fromName, servidor },
+    token,
+    server_id: server.server_id,
+    server_nome: servidor,
+    endpoint: gameServerRegistry.endpoint("/mm-ws"),
+    expira_em,
+    from: { id_user: String(fromId), nome: fromName },
+  };
+}
+
+async function avisar({ db, from, to, token, expira_em, server }) {
+  const fromName = await MeuMundoStorage.getPublicName(db, from);
+  const payload = invitePayload({ fromId: from, fromName, token, expira_em, server });
+  try {
+    gameBridge.deliver(to, "server_invite", payload);
+  } catch {
+    /* aviso no jogo é best-effort */
+  }
+  await NotificationService.notifyMmServerInvite({ invited_user_id: to, actor_user_id: from, payload });
+  return payload;
 }
 
 /** `POST /meu-mundo/servers/convite/aceitar` `{ token }` → `{ ok, server_id, reservada_ate }`. */
@@ -56,4 +103,8 @@ async function aceitar(idUser, body = {}) {
   return admission.acceptInvite(idUser, body && body.token);
 }
 
-module.exports = { emitir, aceitar, areFriends, SQL_FRIENDS };
+function _reset() {
+  lastSent.clear();
+}
+
+module.exports = { emitir, aceitar, areFriends, invitePayload, avisar, SQL_FRIENDS, INVITE_KEY, RESEND_MS, _reset };

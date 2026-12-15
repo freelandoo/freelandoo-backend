@@ -2,6 +2,7 @@ const pool = require("../databases");
 const NotificationStorage = require("../storages/NotificationStorage");
 const ExpiringStorage = require("../storages/ExpiringStorage");
 const realtime = require("../realtime/socket");
+const { getProcessRole, runsSite } = require("../utils/processRole");
 const { createLogger, runWithLogs } = require("../utils/logger");
 
 const log = createLogger("NotificationService");
@@ -49,11 +50,16 @@ async function safeNotify(data) {
     const row = await NotificationStorage.insert(pool, data);
     if (row) {
       try {
-        realtime.emitToUser(data.id_recipient_user, "notification:new", {
+        // S8 (servidores do jogo): num processo sem socket.io (papel `game`) o aviso vai
+        // ao site pela ponte; com socket.io (site/all) entrega direto, como sempre.
+        const emit = runsSite(getProcessRole())
+          ? realtime.emitToUser
+          : (u, ev, p) => require("../realtime/gameBridge").toSiteUser(u, ev, p);
+        emit(data.id_recipient_user, "notification:new", {
           type: data.type,
           id_notification: row.id_notification,
         });
-        realtime.emitToUser(data.id_recipient_user, "nav-counts:changed", {
+        emit(data.id_recipient_user, "nav-counts:changed", {
           reason: "notification_new",
         });
       } catch {
@@ -532,6 +538,23 @@ class NotificationService {
       entity_type: "clan",
       entity_id: id_clan_profile,
       payload: { preview: typeof clan_name === "string" ? clan_name.slice(0, 140) : null },
+    });
+  }
+
+  /**
+   * S8 (servidores do jogo): convite de um amigo para o servidor do jogo dele. O payload
+   * leva o token (só o convidado o recebe) e o texto em i18n (`key` + `text` pt + `vars`).
+   */
+  static async notifyMmServerInvite({ invited_user_id, actor_user_id, payload }) {
+    if (!invited_user_id || !payload) return null;
+    return safeNotify({
+      id_recipient_user: invited_user_id,
+      id_recipient_profile: null,
+      type: "mm_server_invite",
+      id_actor_user: actor_user_id || null,
+      entity_type: "mm_server",
+      entity_id: null,
+      payload,
     });
   }
 
