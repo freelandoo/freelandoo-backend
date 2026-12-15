@@ -129,7 +129,55 @@ function shapeRow(b) {
     release_br: firstDate(val(b, "brs")),
     release_date: firstDate(val(b, "anys")),
     poster_file: posterFile,
+    trailer_candidates: trailerCandidates(val(b, "yts")),
   };
+}
+
+// Trailer oficial (P1651 = ID de vídeo do YouTube). Ordem: marcado como trailer
+// (P3831 = Q622550), outro papel (teaser etc.), sem papel. Só ID com o formato do YouTube.
+const YT_ID = /^[A-Za-z0-9_-]{11}$/;
+const TRAILER_ROLE = "Q622550";
+function trailerCandidates(raw) {
+  const seen = new Set();
+  return String(raw || "")
+    .split("¦")
+    .map((s) => {
+      const [id, role] = s.split("|");
+      const q = role ? role.split("/").pop() : "";
+      return { id, rank: q === TRAILER_ROLE ? 0 : q ? 1 : 2 };
+    })
+    .filter((c) => YT_ID.test(c.id) && !seen.has(c.id) && seen.add(c.id))
+    .sort((a, b) => a.rank - b.rank)
+    .map((c) => c.id)
+    .slice(0, 4);
+}
+
+/** O vídeo existe e o dono deixa incorporar? (oEmbed responde 200 só nesse caso). */
+async function embeddable(id) {
+  try {
+    const r = await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(`https://www.youtube.com/watch?v=${id}`)}`, {
+      headers: { "User-Agent": UA }, signal: AbortSignal.timeout(10_000),
+    });
+    return r.ok;
+  } catch {
+    return false;
+  }
+}
+
+/** Primeiro candidato incorporável vira `trailer_youtube_id` (sem nenhum = null). */
+async function withTrailers(movies) {
+  const out = [];
+  for (const { trailer_candidates = [], ...m } of movies) {
+    let trailer = null;
+    for (const id of trailer_candidates) {
+      if (await embeddable(id)) {
+        trailer = id;
+        break;
+      }
+    }
+    out.push({ ...m, trailer_youtube_id: trailer });
+  }
+  return out;
 }
 
 /** Fichas completas de até 40 ids por consulta. */
@@ -147,6 +195,7 @@ async function details(ids) {
       (GROUP_CONCAT(DISTINCT ?ciL;separator="¦") AS ?classind)
       (GROUP_CONCAT(DISTINCT STR(?br);separator="¦") AS ?brs)
       (GROUP_CONCAT(DISTINCT STR(?any);separator="¦") AS ?anys)
+      (GROUP_CONCAT(DISTINCT CONCAT(?yt,"|",COALESCE(STR(?ytRole),""));separator="¦") AS ?yts)
     WHERE {
       VALUES ?film { ${chunk.map((q) => `wd:${q}`).join(" ")} }
       FILTER EXISTS { ?film wdt:P31/wdt:P279* wd:Q11424 }
@@ -162,6 +211,7 @@ async function details(ids) {
       OPTIONAL { ?film wdt:P3216 ?ci . ?ci rdfs:label ?ciL FILTER(LANG(?ciL) IN ("pt","en")) }
       OPTIONAL { ?film p:P577 ?st . ?st ps:P577 ?br ; pq:P291 wd:Q155 }
       OPTIONAL { ?film wdt:P577 ?any }
+      OPTIONAL { ?film p:P1651 ?ys . ?ys ps:P1651 ?yt . OPTIONAL { ?ys pq:P3831 ?ytRole } }
     } GROUP BY ?film`, 60_000);
     for (const b of rows) {
       const m = shapeRow(b);
@@ -242,15 +292,15 @@ async function search(q) {
   const found = await details(ids);
   const order = new Map(ids.map((id, i) => [id, i]));
   found.sort((a, b) => order.get(a.wikidata_id) - order.get(b.wikidata_id));
-  return withPosters(found.slice(0, 10));
+  return withTrailers(await withPosters(found.slice(0, 10)));
 }
 
 /** Adaptador do varredor: estreias da janela (−90 dias … +window_days). */
 async function pull(source, { from, to }) {
   const start = new Date(from.getTime() - 90 * 86_400_000);
   const ids = await listWindow(start, to);
-  const movies = await withPosters(await details(ids.slice(0, 300)));
+  const movies = await withTrailers(await withPosters(await details(ids.slice(0, 300))));
   return { kind: "movies", movies, fetched: ids.length, requests: 2 + Math.ceil(Math.min(ids.length, 300) / 40) + 1 };
 }
 
-module.exports = { pull, search, details, withPosters, shapeRow, pickLabels, normClassind, firstDate, FREE_LICENSE };
+module.exports = { pull, search, details, withPosters, withTrailers, trailerCandidates, shapeRow, pickLabels, normClassind, firstDate, FREE_LICENSE };

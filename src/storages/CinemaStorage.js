@@ -19,7 +19,7 @@ const PERSON_JOIN = `LEFT JOIN public.tb_profile pa
 
 const MOVIE_COLS = `mv.id_movie, mv.wikidata_id, mv.imdb_id, mv.title, mv.title_original, mv.genres,
   mv.duration_min, mv.directors, mv.cast_names, mv.classind, mv.release_br, mv.release_date,
-  mv.poster_url, mv.poster_license, mv.poster_credit, mv.poster_page_url, mv.origin`;
+  mv.poster_url, mv.poster_license, mv.poster_credit, mv.poster_page_url, mv.trailer_youtube_id, mv.origin`;
 const MOVIE_CARD = `mv.id_movie, mv.title, mv.genres, mv.duration_min, mv.classind, mv.release_br, mv.release_date,
   mv.poster_url, mv.poster_license, mv.poster_credit`;
 
@@ -33,8 +33,8 @@ const CinemaStorage = {
         `INSERT INTO public.tb_movie
            (wikidata_id, imdb_id, title, title_original, title_norm, genres, duration_min, directors, cast_names,
             classind, release_br, release_date, poster_url, poster_license, poster_credit, poster_page_url,
-            origin, synced_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'wikidata',NOW())
+            trailer_youtube_id, origin, synced_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,'wikidata',NOW())
          ON CONFLICT (wikidata_id) DO UPDATE SET
            imdb_id = EXCLUDED.imdb_id, title = EXCLUDED.title, title_original = EXCLUDED.title_original,
            title_norm = EXCLUDED.title_norm, genres = EXCLUDED.genres, duration_min = EXCLUDED.duration_min,
@@ -42,11 +42,12 @@ const CinemaStorage = {
            release_br = EXCLUDED.release_br, release_date = EXCLUDED.release_date,
            poster_url = EXCLUDED.poster_url, poster_license = EXCLUDED.poster_license,
            poster_credit = EXCLUDED.poster_credit, poster_page_url = EXCLUDED.poster_page_url,
+           trailer_youtube_id = EXCLUDED.trailer_youtube_id,
            synced_at = NOW(), updated_at = NOW()`,
         [
           m.wikidata_id, m.imdb_id, m.title, m.title_original, normText(m.title), m.genres || [], m.duration_min,
           m.directors || [], m.cast_names || [], m.classind, m.release_br, m.release_date,
-          m.poster_url, m.poster_license, m.poster_credit, m.poster_page_url,
+          m.poster_url, m.poster_license, m.poster_credit, m.poster_page_url, m.trailer_youtube_id ?? null,
         ]
       );
       n += 1;
