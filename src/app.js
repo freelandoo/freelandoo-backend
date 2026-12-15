@@ -4,6 +4,7 @@ const helmet = require("helmet");
 const routes = require("./routes");
 const webhooksRoutes = require("./routes/webhooks.routes");
 const requestId = require("./middlewares/requestId");
+const { compressResponses } = require("./middlewares/compressResponses");
 const { createLogger } = require("./utils/logger");
 const { redactUrl } = require("./utils/redactUrl");
 const { errorHandler, notFound } = require("./middlewares/errorHandler");
@@ -97,6 +98,14 @@ app.use(
 );
 
 app.use(requestId);
+
+// G-10 (auditoria global): a borda do Railway já comprime para o cliente, mas o
+// egress do serviço é medido ANTES dela, com o corpo bruto (medido em 15/12:
+// 300 × /categories = 5 MB de NETWORK_TX, 16,8 KB cada; gzip dá 3,4 KB). Comprimir
+// aqui corta esse egress. Só tipos compressíveis acima de 1 KB; respeita
+// `Cache-Control: no-transform`. O socket.io e o WebSocket do jogo não passam
+// pelo Express (upgrade no servidor HTTP), então não são afetados.
+app.use(compressResponses());
 
 // A6: o `express.static("/storage")` saiu — nada grava nessa pasta (uploads vão
 // para o R2) e servir pasta do disco do servidor sem dono é porta à toa.
