@@ -29,6 +29,44 @@ function readConfig(env = process.env) {
   return { id: raw, nome, url };
 }
 
+// Endereço público deste processo (servidores do jogo S4): `GAME_SERVER_PUBLIC_URL` ou,
+// sem ele, a `url_publica` gravada no banco (o batimento devolve a linha). Só existe
+// num processo com `GAME_SERVER_ID`; sem ele as respostas do jogo não levam `endpoint`.
+let publicUrl = null;
+
+const WS_PROTO = { "https:": "wss:", "wss:": "wss:", "http:": "ws:", "ws:": "ws:" };
+
+/**
+ * `https://jogo-1.exemplo` + `/mm-ws` → `wss://jogo-1.exemplo/mm-ws` (http → ws).
+ * Sem esquema vale https. Endereço inválido ou de outro esquema = `null`.
+ */
+function toWsEndpoint(url, path = "") {
+  let raw = String(url == null ? "" : url).trim();
+  if (!raw) return null;
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(raw)) raw = `https://${raw}`;
+  let u;
+  try {
+    u = new URL(raw);
+  } catch {
+    return null;
+  }
+  const proto = WS_PROTO[u.protocol];
+  if (!proto || !u.host) return null;
+  const base = u.pathname.replace(/\/+$/, "");
+  const tail = path ? `/${String(path).replace(/^\/+/, "")}` : "";
+  return `${proto}//${u.host}${base}${tail}`;
+}
+
+/** `wss://…` absoluto deste servidor do jogo (com `path`), ou `null` se não houver. */
+function endpoint(path = "") {
+  return publicUrl ? toWsEndpoint(publicUrl, path) : null;
+}
+
+/** Só para teste. */
+function _setPublicUrl(url) {
+  publicUrl = url || null;
+}
+
 /** O servidor está no ar? (linha de `mm_game_server`, `now` em ms) */
 function isOnline(row, now = Date.now(), staleMs = STALE_MS) {
   if (!row || row.status === "off" || !row.heartbeat_at) return false;
@@ -45,7 +83,8 @@ const SQL_BEAT = `
     status = CASE WHEN mm_game_server.status = 'draining' AND mm_game_server.heartbeat_at > now() - make_interval(secs => $5)
                   THEN 'draining' ELSE 'on' END,
     jogadores = EXCLUDED.jogadores,
-    heartbeat_at = now()`;
+    heartbeat_at = now()
+  RETURNING url_publica`;
 
 // Duas escritas disjuntas na mesma tabela: sai quem não está mais aqui; entra (ou
 // muda de servidor) quem está. Só ids que existem em tb_user (robôs de teste não).
@@ -83,6 +122,7 @@ function start({ pool, config, listUsers, intervalMs = HEARTBEAT_MS, staleMs = S
   let running = null;
   let stopped = false;
   let failing = false;
+  publicUrl = config.url || null;
 
   async function beat() {
     if (stopped) return;
@@ -91,7 +131,9 @@ function start({ pool, config, listUsers, intervalMs = HEARTBEAT_MS, staleMs = S
     const online = [...new Set((listUsers() || []).map(String))];
     const users = online.filter((u) => UUID_RE.test(u));
     try {
-      await pool.query(SQL_BEAT, [config.id, config.nome, config.url, online.length, staleMs / 1000]);
+      const res = await pool.query(SQL_BEAT, [config.id, config.nome, config.url, online.length, staleMs / 1000]);
+      const row = res && Array.isArray(res.rows) ? res.rows[0] : null;
+      publicUrl = (row && row.url_publica) || config.url || null;
       await pool.query(SQL_PLAYERS, [config.id, users]);
       if (failing) logger.info("heartbeat.recovered", { id: config.id });
       failing = false;
@@ -131,4 +173,4 @@ function start({ pool, config, listUsers, intervalMs = HEARTBEAT_MS, staleMs = S
   return { beat, stop, first };
 }
 
-module.exports = { HEARTBEAT_MS, STALE_MS, readConfig, isOnline, listOnline, start };
+module.exports = { HEARTBEAT_MS, STALE_MS, readConfig, isOnline, listOnline, start, toWsEndpoint, endpoint, _setPublicUrl };

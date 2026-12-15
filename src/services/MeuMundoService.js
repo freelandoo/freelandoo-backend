@@ -24,6 +24,16 @@ const MeuMundoVisitStorage = require("../storages/MeuMundoVisitStorage");
 const MeuMundoVehicleStorage = require("../storages/MeuMundoVehicleStorage");
 const AuthStorage = require("../storages/AuthStorage");
 const realtime = require("../realtime/meuMundo");
+const gameServerRegistry = require("../realtime/gameServerRegistry");
+
+// Para onde o cliente conecta (servidores do jogo S4): `wsPath` de sempre (o front
+// antigo soma ao endereço do back) e, num servidor do jogo com endereço público,
+// `endpoint` = `wss://…/mm-ws` absoluto desse servidor.
+function multiplayerFor(reservation) {
+  const wsPath = realtime.WS_PREFIX.replace(/\/$/, "");
+  const endpoint = gameServerRegistry.endpoint(wsPath);
+  return endpoint ? { wsPath, endpoint, reservation } : { wsPath, reservation };
+}
 const presence = require("../realtime/meuMundoPresence");
 const lastPlace = require("../realtime/meuMundoLastPlace");
 const { reserveJetpackSeat, leaveJetpack } = require("../realtime/meuMundoJetpack");
@@ -220,7 +230,7 @@ class MeuMundoService {
         arrivalLot: target.arrivalLot,
         ride: target.ride || 0,
       });
-      multiplayer = { wsPath: realtime.WS_PREFIX.replace(/\/$/, ""), reservation };
+      multiplayer = multiplayerFor(reservation);
       // A chegada vale UMA vez (a próxima entrada volta à regra normal).
       presence.setPlacement(idUser, { scene: "nb", nbId: target.nbId });
     } catch (err) {
@@ -260,7 +270,7 @@ class MeuMundoService {
     let multiplayer = null;
     try {
       const reservation = await realtime.reserveHouseSeat({ houseId: house.id_house, userId: idUser, name, body, ride, at: placeAt(at) });
-      multiplayer = { wsPath: realtime.WS_PREFIX.replace(/\/$/, ""), reservation };
+      multiplayer = multiplayerFor(reservation);
     } catch (err) {
       multiplayer = { error: err.message };
     }
@@ -369,11 +379,11 @@ class MeuMundoService {
     try {
       if (target.scene === "center") {
         const reservation = await realtime.reserveCenterSeat({ userId: idUser, name, body, roomId: target.roomId });
-        return { sceneKey: `center:${reservation.roomId}`, multiplayer: { wsPath: realtime.WS_PREFIX.replace(/\/$/, ""), reservation } };
+        return { sceneKey: `center:${reservation.roomId}`, multiplayer: multiplayerFor(reservation) };
       }
       if (target.scene === "house") {
         const reservation = await realtime.reserveHouseSeat({ houseId: target.house.id_house, userId: idUser, name, body });
-        return { sceneKey: `house:${target.house.id_house}`, multiplayer: { wsPath: realtime.WS_PREFIX.replace(/\/$/, ""), reservation } };
+        return { sceneKey: `house:${target.house.id_house}`, multiplayer: multiplayerFor(reservation) };
       }
       const reservation = await realtime.reserveSeat({
         neighborhoodId: target.nbId,
@@ -383,7 +393,7 @@ class MeuMundoService {
         arrivalLot: target.arrivalLot,
         ride: target.ride || 0,
       });
-      return { sceneKey: `nb:${target.nbId}`, multiplayer: { wsPath: realtime.WS_PREFIX.replace(/\/$/, ""), reservation } };
+      return { sceneKey: `nb:${target.nbId}`, multiplayer: multiplayerFor(reservation) };
     } catch (err) {
       return { error: err.message, statusCode: 503 };
     }
@@ -490,7 +500,7 @@ class MeuMundoService {
       center: buildCenterPayload(),
       me: { name, body, look: "", house: 0, driving: vehicle ? Number(vehicle.id) : 0 },
       motion: { walkSpeed: MOTION.WALK_SPEED, runSpeed: MOTION.RUN_SPEED },
-      multiplayer: { wsPath: realtime.WS_PREFIX.replace(/\/$/, ""), reservation },
+      multiplayer: multiplayerFor(reservation),
       visits: await MeuMundoService.visitState(idUser),
       life: life !== undefined ? life : await lifeFor(idUser),
     };
@@ -609,7 +619,7 @@ class MeuMundoService {
       log.error("jetpack.reserve_fail", { message: err.message });
       return { error: "O jetpack não abriu agora.", statusCode: 503 };
     }
-    return { multiplayer: { wsPath: realtime.WS_PREFIX.replace(/\/$/, ""), reservation } };
+    return { multiplayer: multiplayerFor(reservation) };
   }
 
   // ── Paint (mm3d-35) ───────────────────────────────────────────────────────
@@ -635,7 +645,7 @@ class MeuMundoService {
       log.error("paint.reserve_fail", { message: err.message });
       return { error: "O Paint não abriu agora.", statusCode: 503 };
     }
-    return { multiplayer: { wsPath: realtime.WS_PREFIX.replace(/\/$/, ""), reservation }, mode };
+    return { multiplayer: multiplayerFor(reservation), mode };
   }
 
   // ── Corrida antigravidade em grupo (mm3d-39b) ─────────────────────────────
@@ -665,7 +675,7 @@ class MeuMundoService {
       log.error("corrida.reserve_fail", { message: err.message });
       return { error: "A corrida em grupo não abriu agora.", statusCode: 503 };
     }
-    return { multiplayer: { wsPath: realtime.WS_PREFIX.replace(/\/$/, ""), reservation } };
+    return { multiplayer: multiplayerFor(reservation) };
   }
 
   // ── Rolê Noturno em grupo (mm3d-42) ───────────────────────────────────────
@@ -685,7 +695,7 @@ class MeuMundoService {
       log.error("noturno.reserve_fail", { message: err.message });
       return { error: "O rolê em grupo não abriu agora.", statusCode: 503 };
     }
-    return { multiplayer: { wsPath: realtime.WS_PREFIX.replace(/\/$/, ""), reservation } };
+    return { multiplayer: multiplayerFor(reservation) };
   }
 
   // ── Gincana em grupo (mm3d-47) ────────────────────────────────────────────
@@ -705,7 +715,7 @@ class MeuMundoService {
       log.error("gincana.reserve_fail", { message: err.message });
       return { error: "A gincana em grupo não abriu agora.", statusCode: 503 };
     }
-    return { multiplayer: { wsPath: realtime.WS_PREFIX.replace(/\/$/, ""), reservation } };
+    return { multiplayer: multiplayerFor(reservation) };
   }
 
   // ── Seletor de nível (teste) ──────────────────────────────────────────────
@@ -989,5 +999,7 @@ MeuMundoService.stopSweeper = () => {
   if (sweeper) clearInterval(sweeper);
   sweeper = null;
 };
+
+MeuMundoService.multiplayerFor = multiplayerFor;
 
 module.exports = MeuMundoService;
