@@ -21,7 +21,13 @@ const LOCK_NS = 919;
 const LOCK_KEY = 1;
 const RETRY_MS = 30_000;
 
-function createScheduler({ pool, enabled = process.env.SCHEDULER_LEADER !== "off", retryMs = RETRY_MS } = {}) {
+// `lockKey`: uma chave por papel do processo (S1 dos servidores do jogo) — ver utils/processRole.js.
+function createScheduler({
+  pool,
+  enabled = process.env.SCHEDULER_LEADER !== "off",
+  retryMs = RETRY_MS,
+  lockKey = LOCK_KEY,
+} = {}) {
   let leader = !enabled;
   let client = null;
   let stopping = false;
@@ -34,7 +40,7 @@ function createScheduler({ pool, enabled = process.env.SCHEDULER_LEADER !== "off
     let c;
     try {
       c = await pool.connect();
-      const r = await c.query("SELECT pg_try_advisory_lock($1, $2) AS ok", [LOCK_NS, LOCK_KEY]);
+      const r = await c.query("SELECT pg_try_advisory_lock($1, $2) AS ok", [LOCK_NS, lockKey]);
       if (r.rows[0] && r.rows[0].ok) {
         client = c;
         leader = true;
@@ -45,7 +51,7 @@ function createScheduler({ pool, enabled = process.env.SCHEDULER_LEADER !== "off
           if (client === c) client = null;
           try { c.release(err); } catch { /* já liberado */ }
         });
-        log.info("leader.acquired", {});
+        log.info("leader.acquired", { lock_key: lockKey });
         return true;
       }
       c.release();
@@ -121,7 +127,7 @@ function createScheduler({ pool, enabled = process.env.SCHEDULER_LEADER !== "off
     if (running.size) log.warn("stop.jobs_still_running", { jobs: [...running] });
     if (client) {
       try {
-        await client.query("SELECT pg_advisory_unlock($1, $2)", [LOCK_NS, LOCK_KEY]);
+        await client.query("SELECT pg_advisory_unlock($1, $2)", [LOCK_NS, lockKey]);
       } catch { /* conexão já caiu: o lock caiu junto */ }
       try { client.release(); } catch { /* já liberado */ }
       client = null;

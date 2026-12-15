@@ -8,10 +8,14 @@ const { compressResponses } = require("./middlewares/compressResponses");
 const { createLogger } = require("./utils/logger");
 const { redactUrl } = require("./utils/redactUrl");
 const { errorHandler, notFound } = require("./middlewares/errorHandler");
+const { getProcessRole, runsSite } = require("./utils/processRole");
 
 const appLog = createLogger("app");
 
 const app = express();
+
+// Papel do processo (servidores do jogo S1): `all` (padrão) = tudo, como sempre.
+const processRole = getProcessRole();
 
 // Confia no X-Forwarded-For (Railway/Vercel terminam TLS upstream).
 // Necessário para que `req.ip` seja o IP real do cliente, usado pelo
@@ -128,7 +132,8 @@ app.use(
 // Webhooks precisam do body raw (verificação de assinatura Stripe/Melhor Envio).
 // Montado ANTES do express.json() pra não ser consumido, e ANTES do rate limit
 // pra não devolver 429 em retry legítimo do provedor.
-app.use("/webhooks", webhooksRoutes);
+// O processo só do jogo não recebe webhook de provedor nenhum.
+if (runsSite(processRole)) app.use("/webhooks", webhooksRoutes);
 
 // Teto global de requisições por IP (A3) — depois dos webhooks, antes de tudo.
 app.use(require("./middlewares/rateLimit").global);
@@ -168,7 +173,7 @@ const routeLog = require("./middlewares/routeLog");
 app.use(routeLog);
 
 // rotas
-routes(app);
+routes(app, { role: processRole });
 
 // Rota inexistente → JSON; erro → JSON sem detalhe interno (A6-03).
 app.use(notFound);

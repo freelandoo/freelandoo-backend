@@ -171,8 +171,16 @@ const workoutRoutes = require("./workout.routes");
 const functionStoreRoutes = require("./functionStore.routes");
 const functionStoreAdminRoutes = require("./functionStoreAdmin.routes");
 const classificacaoRoutes = require("./classificacao.routes");
+const { runsSite, runsGame } = require("../utils/processRole");
 
-module.exports = (app) => {
+// Rotas do jogo (Meu Mundo): sobem no processo de jogo (`PROCESS_ROLE=game`) e no
+// processo único (`all`); o processo só do site (`site`) não as monta.
+function mountGameRoutes(app) {
+  app.use("/meu-mundo/admin", meuMundoAdminRoutes);
+  app.use("/meu-mundo/public", meuMundoPublicRoutes);
+}
+
+module.exports = (app, { role = "all" } = {}) => {
   app.get("/health", (req, res) => {
     res.json({ status: "ok" });
   });
@@ -184,6 +192,12 @@ module.exports = (app) => {
     }
     return res.json({ status: "ready" });
   });
+
+  // Processo só do jogo: `/health`, `/ready` e as rotas do Meu Mundo; nada do site.
+  if (!runsSite(role)) {
+    mountGameRoutes(app);
+    return;
+  }
 
   // A4 (CSP): relatórios de violação da CSP do front (agregados) e a leitura do admin
   app.use("/csp-report", cspReportRoutes.report);
@@ -328,8 +342,7 @@ module.exports = (app) => {
   app.use("/subprofiles", xpRoutes);
   app.use("/polens", polenRoutes);
   app.use("/admin/polens", adminPolenRoutes);
-  app.use("/meu-mundo/admin", meuMundoAdminRoutes);
-  app.use("/meu-mundo/public", meuMundoPublicRoutes);
+  if (runsGame(role)) mountGameRoutes(app);
   app.use("/admin/whatsapp", adminWhatsappRoutes);
   app.use("/manifestations", manifestationRoutes);
   app.use("/admin/manifestations", manifestationAdminRoutes);

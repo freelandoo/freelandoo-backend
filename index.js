@@ -9,7 +9,14 @@ const bootLog = createLogger("boot");
 // Auditoria global F6a: jobs agendados só na instância líder + desligamento gracioso.
 const { createScheduler } = require("./src/utils/schedulerLeader");
 const gracefulShutdown = require("./src/utils/gracefulShutdown");
-const jobs = createScheduler({ pool: require("./src/databases") });
+// Servidores do jogo S1: `PROCESS_ROLE=all|site|game` (padrão `all` = tudo, como sempre).
+// Cada papel disputa a liderança com a sua chave (site e jogo não brigam pelo mesmo lock).
+const processRoleUtil = require("./src/utils/processRole");
+const { role: processRole, invalid: processRoleInvalid } = processRoleUtil.parseRole(process.env.PROCESS_ROLE);
+const jobs = createScheduler({
+  pool: require("./src/databases"),
+  lockKey: processRoleUtil.leaderLockKey(processRole),
+});
 require("./src/utils/schedulerLeader").setProcessScheduler(jobs);
 
 // Migrations rodam automaticamente no boot pelo próprio `start` (run-migrations.js && node index.js;
@@ -20,26 +27,45 @@ require("./src/utils/schedulerLeader").setProcessScheduler(jobs);
 const PORT = process.env.PORT || 3000;
 
 const server = app.listen(PORT, () => {
-  bootLog.info("server.listen", { port: PORT, node: process.version });
+  bootLog.info("server.listen", { port: PORT, node: process.version, role: processRole });
+  if (processRoleInvalid) {
+    bootLog.warn("process_role.invalid", { value: String(process.env.PROCESS_ROLE), using: processRole });
+  }
   jobs.startElection();
 
-  // Realtime (socket.io) — autenticado por JWT, attach no mesmo HTTP server.
-  // Endpoint: /realtime. Eventos: conversation:message, notification:new,
-  // nav-counts:changed. Frontend conecta via wss://<railway-host>/realtime.
-  realtime.init(server);
+  if (processRoleUtil.runsSite(processRole)) {
+    // Realtime (socket.io) — autenticado por JWT, attach no mesmo HTTP server.
+    // Endpoint: /realtime. Eventos: conversation:message, notification:new,
+    // nav-counts:changed. Frontend conecta via wss://<railway-host>/realtime.
+    realtime.init(server);
+  }
 
-  // Meu Mundo 3D (mm3d-02): multiplayer do bairro (Colyseus) no MESMO servidor
-  // HTTP, só em /mm-ws/. Processo único (ver src/realtime/meuMundo.js).
-  require("./src/realtime/meuMundo").init(server);
-  // mm3d-09: convites pendentes expiram e visitas com alguém fora além da
-  // tolerância terminam (parâmetros em src/utils/meuMundoVisits.js).
-  require("./src/services/MeuMundoService").startSweeper();
-  // lore v2 N2: depois do sábado 23:59 (Brasília) fecha a semana e credita o néctar (com trava)
-  require("./src/services/MeuMundoNectarService").startSweeper();
-  // lore v2 N4: estátua cheia → o deus solto (relê a cada 30 s, avisa por socket, leva às salas)
-  require("./src/services/MeuMundoGodService").start();
+  if (processRoleUtil.runsGame(processRole)) {
+    // Meu Mundo 3D (mm3d-02): multiplayer do bairro (Colyseus) no MESMO servidor
+    // HTTP, só em /mm-ws/. Processo único (ver src/realtime/meuMundo.js).
+    require("./src/realtime/meuMundo").init(server);
+    // mm3d-09: convites pendentes expiram e visitas com alguém fora além da
+    // tolerância terminam (parâmetros em src/utils/meuMundoVisits.js).
+    require("./src/services/MeuMundoService").startSweeper();
+    // lore v2 N2: depois do sábado 23:59 (Brasília) fecha a semana e credita o néctar (com trava)
+    require("./src/services/MeuMundoNectarService").startSweeper();
+    // lore v2 N4: estátua cheia → o deus solto (relê a cada 30 s, avisa por socket, leva às salas)
+    require("./src/services/MeuMundoGodService").start();
+    // Meu Mundo (T3, mig 334): poder dos hóspedes que ainda não têm (power NULL).
+    // Só as linhas NULL: depois da primeira passada não faz nada. Nunca derruba o boot.
+    setTimeout(() => {
+      require("./src/services/MeuMundoPowerService")
+        .backfill()
+        .then((n) => n && console.log(`[mm-power] backfill: ${n} hóspedes`))
+        .catch((err) => console.warn("[mm-power] backfill falhou:", err.message));
+    }, 15000).unref();
+  }
   // Runas v2 F8: aplica a versão da config central de design e confere a cada minuto.
+  // Nos dois papéis: é cache de configuração (não é job) e as regras dos itens a leem.
   require("./src/services/MeuMundoDesignConfigService").start();
+
+  // Daqui para baixo, só o site: o processo só do jogo não roda nenhum job do site.
+  if (!processRoleUtil.runsSite(processRole)) return;
 
   // F4.S1 — worker de mídia (fork): todo ffmpeg/sharp pesado roda fora deste
   // processo, com fila (concorrência 1) + status em media_jobs. Se o worker
@@ -120,15 +146,6 @@ const server = app.listen(PORT, () => {
   // para sempre.
   const ResidenceService = require("./src/services/ResidenceService");
   ResidenceService.startSweeper();
-
-  // Meu Mundo (T3, mig 334): poder dos hóspedes que ainda não têm (power NULL).
-  // Só as linhas NULL: depois da primeira passada não faz nada. Nunca derruba o boot.
-  setTimeout(() => {
-    require("./src/services/MeuMundoPowerService")
-      .backfill()
-      .then((n) => n && console.log(`[mm-power] backfill: ${n} hóspedes`))
-      .catch((err) => console.warn("[mm-power] backfill falhou:", err.message));
-  }, 15000).unref();
 
   // "Cancelar no fim do ciclo" (mig 251) — a capacidade que só o Stripe tem
   // nativamente. Fora dele, cancelar é IMEDIATO, então a data do ciclo pago é
