@@ -8,7 +8,7 @@
   },
   "scripts": {
     "dev": "nodemon index.js",
-    "start": "node run-migrations.js && node index.js",
+    "start": "node scripts/start.js",
     "migrate": "node run-migrations.js",
     "migrate:status": "node scripts/migrate-status.js",
     "migrate:remote": "node migrate-remote.js",

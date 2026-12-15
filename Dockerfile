@@ -19,4 +19,5 @@ COPY . .
 
 ENV NODE_ENV=production
 
-CMD ["npm", "start"]
+# Node direto (sem npm/sh no meio): recebe o SIGTERM do deploy e desliga direito.
+CMD ["node", "scripts/start.js"]

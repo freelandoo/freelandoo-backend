@@ -6,6 +6,11 @@ const { createLogger } = require("./src/utils/logger");
 
 const bootLog = createLogger("boot");
 
+// Auditoria global F6a: jobs agendados só na instância líder + desligamento gracioso.
+const { createScheduler } = require("./src/utils/schedulerLeader");
+const gracefulShutdown = require("./src/utils/gracefulShutdown");
+const jobs = createScheduler({ pool: require("./src/databases") });
+
 // Migrations rodam automaticamente no boot pelo próprio `start` (run-migrations.js && node index.js;
 // NÃO `prestart`: o .npmrc tem ignore-scripts=true desde a 0B e isso cala pre/post-scripts),
 // antes deste processo subir. Não há endpoint HTTP de migration.
@@ -15,6 +20,7 @@ const PORT = process.env.PORT || 3000;
 
 const server = app.listen(PORT, () => {
   bootLog.info("server.listen", { port: PORT, node: process.version });
+  jobs.startElection();
 
   // Realtime (socket.io) — autenticado por JWT, attach no mesmo HTTP server.
   // Endpoint: /realtime. Eventos: conversation:message, notification:new,
@@ -174,8 +180,7 @@ const server = app.listen(PORT, () => {
       bootLog.error("arch_logs.retention_error", { message: err.message });
     }
   };
-  setTimeout(tickArchLogRetention, 6 * 60 * 1000);
-  setInterval(tickArchLogRetention, 24 * 60 * 60 * 1000);
+  jobs.every("arch_log_retention", tickArchLogRetention, { firstMs: 6 * 60 * 1000, everyMs: 24 * 60 * 60 * 1000 });
 
   // Scheduler do ranking: checa e recalcula a cada 2 horas.
   const pool = require("./src/databases");
@@ -191,8 +196,7 @@ const server = app.listen(PORT, () => {
     }
   };
   // Primeira checagem 2 min após o boot, depois a cada 2 horas.
-  setTimeout(tickRanking, 2 * 60 * 1000);
-  setInterval(tickRanking, TWO_HOURS);
+  jobs.every("ranking", tickRanking, { firstMs: 2 * 60 * 1000, everyMs: TWO_HOURS });
 
   // Job CDC: libera saldos do vendedor cujo holdback de 8 dias venceu.
   const tickSellerBalances = async () => {
@@ -203,8 +207,7 @@ const server = app.listen(PORT, () => {
       bootLog.error("seller_balance.scheduler_error", { message: err.message });
     }
   };
-  setTimeout(tickSellerBalances, 3 * 60 * 1000);
-  setInterval(tickSellerBalances, TWO_HOURS);
+  jobs.every("seller_balances", tickSellerBalances, { firstMs: 3 * 60 * 1000, everyMs: TWO_HOURS });
 
   // Job CDC: libera payouts de booking (agendamentos) E os splits de clan
   // (serviço/curso) após o holdback de 8 dias. O releaseDue de clan existia mas
@@ -233,8 +236,7 @@ const server = app.listen(PORT, () => {
       bootLog.error("booking_payouts.reconcile_error", { message: err.message });
     }
   };
-  setTimeout(tickBookingPayouts, 5 * 60 * 1000);
-  setInterval(tickBookingPayouts, TWO_HOURS);
+  jobs.every("booking_payouts", tickBookingPayouts, { firstMs: 5 * 60 * 1000, everyMs: TWO_HOURS });
 
   // Job: expira bookings pending_payment abandonados (checkout nunca pago) para
   // liberar o horário da agenda. Janela generosa (env, default 24h) por causa
@@ -250,8 +252,7 @@ const server = app.listen(PORT, () => {
       bootLog.error("bookings.expire_scheduler_error", { message: err.message });
     }
   };
-  setTimeout(tickExpireBookings, 6 * 60 * 1000);
-  setInterval(tickExpireBookings, TWO_HOURS);
+  jobs.every("expire_bookings", tickExpireBookings, { firstMs: 6 * 60 * 1000, everyMs: TWO_HOURS });
 
   // Job: lembrete de horário (anti-no-show). Varre bookings confirmados dentro
   // da janela de antecedência do subperfil (reminder_hours_before, default 24h)
@@ -266,8 +267,7 @@ const server = app.listen(PORT, () => {
       bootLog.error("booking_reminders.scheduler_error", { message: err.message });
     }
   };
-  setTimeout(tickBookingReminders, 8 * 60 * 1000);
-  setInterval(tickBookingReminders, 30 * 60 * 1000);
+  jobs.every("booking_reminders", tickBookingReminders, { firstMs: 8 * 60 * 1000, everyMs: 30 * 60 * 1000 });
 
   // Job: DELIVERY entre vizinhos (mig 248). Dois varredores no mesmo tique,
   // porque eles guardam as duas pontas do tempo da corrida:
@@ -295,8 +295,7 @@ const server = app.listen(PORT, () => {
       bootLog.error("delivery.scheduler_error", { message: err.message });
     }
   };
-  setTimeout(tickDelivery, 4 * 60 * 1000);
-  setInterval(tickDelivery, TEN_MIN);
+  jobs.every("delivery", tickDelivery, { firstMs: 4 * 60 * 1000, everyMs: TEN_MIN });
 
   // Job: VENDA NA VITRINE (mig 249). Também dois varredores no mesmo tique:
   //
@@ -319,8 +318,7 @@ const server = app.listen(PORT, () => {
       bootLog.error("listing_order.scheduler_error", { message: err.message });
     }
   };
-  setTimeout(tickListingOrders, 9 * 60 * 1000);
-  setInterval(tickListingOrders, ONE_HOUR);
+  jobs.every("listing_orders", tickListingOrders, { firstMs: 9 * 60 * 1000, everyMs: ONE_HOUR });
 
   // Mensalidade de academia pela Freelandoo (mig 310): libera repasses com o
   // holdback vencido e REPETE a baixa/reabertura na API da academia que não
@@ -335,8 +333,7 @@ const server = app.listen(PORT, () => {
       bootLog.error("academy_fee.scheduler_error", { message: err.message });
     }
   };
-  setTimeout(tickAcademyFees, 11 * 60 * 1000);
-  setInterval(tickAcademyFees, 10 * 60 * 1000);
+  jobs.every("academy_fees", tickAcademyFees, { firstMs: 11 * 60 * 1000, everyMs: 10 * 60 * 1000 });
 
   // Job: bancos conectados na Carteira (mig 462). Pausa o auto-sync de quem
   // perdeu o acesso ou não abre a Carteira há 30 dias (a Malvo cobra por item
@@ -351,8 +348,7 @@ const server = app.listen(PORT, () => {
       bootLog.error("banks.sweep_error", { message: err.message });
     }
   };
-  setTimeout(tickBankSweep, 9 * 60 * 1000);
-  setInterval(tickBankSweep, 6 * 60 * 60 * 1000);
+  jobs.every("bank_sweep", tickBankSweep, { firstMs: 9 * 60 * 1000, everyMs: 6 * 60 * 60 * 1000 });
 
   // Job: reconciliação de pagamentos — para webhooks perdidos, cruza pendentes
   // antigos com o estado real da session no Stripe e re-entrega os que já foram
@@ -366,8 +362,7 @@ const server = app.listen(PORT, () => {
       bootLog.error("payments.reconcile_scheduler_error", { message: err.message });
     }
   };
-  setTimeout(tickPaymentReconcile, 7 * 60 * 1000);
-  setInterval(tickPaymentReconcile, TWO_HOURS);
+  jobs.every("payment_reconcile", tickPaymentReconcile, { firstMs: 7 * 60 * 1000, everyMs: TWO_HOURS });
 
   // Job: compra etiqueta no Melhor Envio para pedidos pagos cuja compra
   // inicial (no webhook) falhou. Roda 4 min após boot e a cada 30 min.
@@ -381,8 +376,7 @@ const server = app.listen(PORT, () => {
       bootLog.error("labels.scheduler_error", { message: err.message });
     }
   };
-  setTimeout(tickLabels, 4 * 60 * 1000);
-  setInterval(tickLabels, HALF_HOUR);
+  jobs.every("labels", tickLabels, { firstMs: 4 * 60 * 1000, everyMs: HALF_HOUR });
 
   // Snapshot de mercado (Wallet): puxa ações/cotações de fontes externas
   // (brapi.dev + CoinGecko) e guarda em tb_market_snapshot. Roda NO BACKEND
@@ -398,8 +392,7 @@ const server = app.listen(PORT, () => {
       bootLog.error("market.scheduler_error", { message: err.message });
     }
   };
-  setTimeout(tickMarket, 20 * 1000);
-  setInterval(tickMarket, FIFTEEN_MIN);
+  jobs.every("market", tickMarket, { firstMs: 20 * 1000, everyMs: FIFTEEN_MIN });
 
   // Manchetes de economia/política (Wallet): RSS público (InfoMoney/G1), sem
   // chave. Roda 2 min após boot, depois a cada 30 min. Purga > 7 dias.
@@ -412,8 +405,7 @@ const server = app.listen(PORT, () => {
       bootLog.error("market_news.scheduler_error", { message: err.message });
     }
   };
-  setTimeout(tickNews, 25 * 1000);
-  setInterval(tickNews, HALF_HOUR);
+  jobs.every("news", tickNews, { firstMs: 25 * 1000, everyMs: HALF_HOUR });
 
   // Job diário: reseta histórico do Chat ao Vivo (Global + Máquinas) toda
   // meia-noite de São Paulo. Apaga tb_chat_message, tb_chat_report,
@@ -438,8 +430,7 @@ const server = app.listen(PORT, () => {
       bootLog.error("compress.jobs_purge_error", { message: err.message });
     }
   };
-  setTimeout(tickCompressSweep, 10 * 60 * 1000);
-  setInterval(tickCompressSweep, 60 * 60 * 1000);
+  jobs.every("compress_sweep", tickCompressSweep, { firstMs: 10 * 60 * 1000, everyMs: 60 * 60 * 1000 });
 
   // Job: avisos de expiração no sino (assinatura/premium/manifestação a vencer
   // em até 3 dias). Roda no backend (não é polling do front) 9 min após boot e
@@ -453,8 +444,7 @@ const server = app.listen(PORT, () => {
       bootLog.error("notifications.expiring_error", { message: err.message });
     }
   };
-  setTimeout(tickExpiringSweep, 9 * 60 * 1000);
-  setInterval(tickExpiringSweep, 12 * 60 * 60 * 1000);
+  jobs.every("expiring_sweep", tickExpiringSweep, { firstMs: 9 * 60 * 1000, everyMs: 12 * 60 * 60 * 1000 });
 
   const ChatStorage = require("./src/storages/ChatStorage");
   const SP_TZ = "America/Sao_Paulo";
@@ -480,12 +470,12 @@ const server = app.listen(PORT, () => {
       bootLog.info("chat.daily_reset", counts);
     } catch (err) {
       bootLog.error("chat.daily_reset_error", { message: err.message });
-    } finally {
-      // Reagenda sempre — mesmo em caso de erro, tenta de novo amanhã.
-      setTimeout(tickChatDailyReset, msUntilNextMidnightSP());
     }
   };
-  setTimeout(tickChatDailyReset, msUntilNextMidnightSP());
+  // Reagenda sempre (mesmo com erro ou fora da líder): tenta de novo amanhã.
+  const scheduleChatReset = () =>
+    jobs.later("chat_daily_reset", tickChatDailyReset, msUntilNextMidnightSP(), scheduleChatReset);
+  scheduleChatReset();
   bootLog.info("chat.daily_reset_scheduled", {
     next_run_ms: msUntilNextMidnightSP(),
     tz: SP_TZ,
@@ -502,3 +492,19 @@ server.requestTimeout = 0;
 server.headersTimeout = 16 * 60 * 1000;
 server.keepAliveTimeout = 15 * 60 * 1000;
 server.timeout = 15 * 60 * 1000;
+
+gracefulShutdown.install({
+  server,
+  steps: [
+    { name: "jobs", run: () => jobs.stop() },
+    {
+      name: "socket.io",
+      run: () => new Promise((resolve) => {
+        const io = realtime.getIo && realtime.getIo();
+        if (!io) return resolve();
+        io.close(() => resolve());
+      }),
+    },
+  ],
+  afterClose: [{ name: "db_pool", run: () => require("./src/databases").end() }],
+});

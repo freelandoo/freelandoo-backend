@@ -176,6 +176,14 @@ module.exports = (app) => {
   app.get("/health", (req, res) => {
     res.json({ status: "ok" });
   });
+  // Prontidão (auditoria global F6a): 503 enquanto o processo desliga, para o
+  // balanceador parar de mandar tráfego. `/health` segue dizendo só "vivo".
+  app.get("/ready", (req, res) => {
+    if (require("../utils/gracefulShutdown").isDraining()) {
+      return res.status(503).json({ status: "draining" });
+    }
+    return res.json({ status: "ready" });
+  });
 
   // A4 (CSP): relatórios de violação da CSP do front (agregados) e a leitura do admin
   app.use("/csp-report", cspReportRoutes.report);
