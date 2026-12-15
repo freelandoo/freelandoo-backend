@@ -1,3 +1,4 @@
+const { parseListPage } = require("../utils/listPage");
 const pool = require("../databases");
 const ServiceRequestStorage = require("../storages/ServiceRequestStorage");
 const ProfileStorage = require("../storages/ProfileStorage");
@@ -373,13 +374,16 @@ class ServiceRequestService {
   }
 
   // ---------- Messages ----------
-  static async listMessages(user, id_response) {
+  static async listMessages(user, id_response, query = {}) {
     return runWithLogs(log, "listMessages", () => ({ id_user: user?.id_user, id_response }), async () => {
       if (!user?.id_user) return { error: "Não autenticado" };
       if (!isUuid(id_response)) return { error: "id_response inválido" };
+      const page = parseListPage(query);
+      if (page.error) return { error: page.error };
       const ctx = await this._loadResponseContext(id_response, user.id_user);
       if (ctx.error) return ctx;
-      const messages = await ServiceRequestStorage.listMessages(pool, id_response);
+      const { items: messages, next_cursor, has_more } =
+        await ServiceRequestStorage.listMessagesPage(pool, id_response, page);
       await ServiceRequestStorage.markRead(pool, id_response, ctx.side);
       // Selo "via atendimento" é privado: sent_via só sai nas mensagens do
       // próprio lado do viewer.
@@ -390,6 +394,8 @@ class ServiceRequestService {
         })),
         side: ctx.side,
         response: ctx.response,
+        next_cursor,
+        has_more,
       };
     });
   }

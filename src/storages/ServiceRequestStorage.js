@@ -1,3 +1,4 @@
+const { LIST_SAFETY_CAP, finishListPage } = require("../utils/listPage");
 class ServiceRequestStorage {
   // ---------- Requests ----------
   static async createRequest(conn, { id_user, id_machine, id_category, estado, municipio, description }) {
@@ -495,15 +496,30 @@ class ServiceRequestStorage {
   }
 
   // ---------- Messages ----------
-  static async listMessages(conn, id_response) {
-    const r = await conn.query(
-      `SELECT id_message, id_response, sender, content, sent_via, created_at
-         FROM public.tb_service_request_message
-        WHERE id_response = $1
-        ORDER BY created_at ASC`,
-      [id_response]
+  // G-17: conversa paginada para trás. Sem página = as LIST_SAFETY_CAP mais recentes,
+  // em ordem crescente. `cursor` = id_message mais antigo já entregue.
+  static async listMessagesPage(conn, id_response, page = {}) {
+    const limit = page.limit || LIST_SAFETY_CAP;
+    const { rows } = await conn.query(
+      `SELECT * FROM (
+         SELECT m.id_message, m.id_response, m.sender, m.content, m.sent_via, m.created_at
+           FROM public.tb_service_request_message m
+          WHERE m.id_response = $1
+            AND ($2::uuid IS NULL OR (m.created_at, m.id_message) < (
+                  SELECT c.created_at, c.id_message
+                    FROM public.tb_service_request_message c
+                   WHERE c.id_message = $2::uuid AND c.id_response = $1))
+          ORDER BY m.created_at DESC, m.id_message DESC
+          LIMIT $3
+       ) t
+       ORDER BY t.created_at ASC, t.id_message ASC`,
+      [id_response, page.cursor || null, limit + 1]
     );
-    return r.rows;
+    return finishListPage(rows, limit, "id_message", { fromEnd: true });
+  }
+
+  static async listMessages(conn, id_response, page = {}) {
+    return (await this.listMessagesPage(conn, id_response, page)).items;
   }
 
   static async createMessage(conn, { id_response, sender, content, sent_via = "app" }) {

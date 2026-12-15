@@ -75,7 +75,7 @@ class ServiceRequestController {
 
   // Messages
   static async messages(req, res) {
-    const result = await ServiceRequestService.listMessages(req.user, req.params.id_response);
+    const result = await ServiceRequestService.listMessages(req.user, req.params.id_response, req.query);
     return sendServiceResult(res, result);
   }
 

@@ -1,3 +1,4 @@
+const { parseListPage } = require("../utils/listPage");
 const pool = require("../databases");
 const EntityFollowStorage = require("../storages/EntityFollowStorage");
 const UserFollowStorage = require("../storages/UserFollowStorage");
@@ -199,18 +200,22 @@ class EntityFollowService {
     );
   }
 
-  static async myFollowing(user) {
+  static async myFollowing(user, query = {}) {
     return runWithLogs(
       log,
       "myFollowing",
       () => ({ id_user: user?.id_user }),
       async () => {
         if (!user?.id_user) return { error: "Usuário não autenticado" };
-        const items = await UserFollowStorage.listFollowedProfiles(
-          pool,
-          user.id_user
-        );
-        return { items, count: items.length };
+        const page = parseListPage(query);
+        if (page.error) return { error: page.error };
+        const { items, next_cursor, has_more } =
+          await UserFollowStorage.listFollowedProfilesPage(pool, user.id_user, page);
+        // `count` segue sendo o total de perfis acompanhados, mesmo com a lista cortada.
+        const count = !has_more && !page.cursor
+          ? items.length
+          : await UserFollowStorage.countFollowedProfiles(pool, user.id_user);
+        return { items, count, next_cursor, has_more };
       }
     );
   }

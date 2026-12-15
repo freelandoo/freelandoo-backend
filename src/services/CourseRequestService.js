@@ -1,3 +1,4 @@
+const { parseListPage } = require("../utils/listPage");
 const pool = require("../databases");
 const CourseRequestStorage = require("../storages/CourseRequestStorage");
 const ProfileStorage = require("../storages/ProfileStorage");
@@ -258,10 +259,12 @@ class CourseRequestService {
     });
   }
 
-  static async listMessages(user, id_response) {
+  static async listMessages(user, id_response, query = {}) {
     return runWithLogs(log, "listMessages", () => ({ id_response }), async () => {
       if (!user?.id_user) return { error: "Não autenticado" };
       if (!isUuid(id_response)) return { error: "id_response inválido" };
+      const page = parseListPage(query);
+      if (page.error) return { error: page.error };
       const resp = await CourseRequestStorage.getResponseById(pool, id_response);
       if (!resp) return { error: "Resposta não encontrada" };
       const req = await CourseRequestStorage.getRequestById(pool, resp.id_course_request);
@@ -273,7 +276,8 @@ class CourseRequestService {
         isPro = profile && String(profile.id_user) === String(user.id_user);
       }
       if (!isUser && !isPro) return { error: "Sem permissão" };
-      const messages = await CourseRequestStorage.listMessages(pool, id_response);
+      const { items: messages, next_cursor, has_more } =
+        await CourseRequestStorage.listMessagesPage(pool, id_response, page);
       // marca como lido pelo lado certo
       if (isUser) await CourseRequestStorage.markReadByUser(pool, id_response);
       else if (isPro) await CourseRequestStorage.markReadByPro(pool, id_response);
@@ -281,6 +285,8 @@ class CourseRequestService {
         messages,
         side: isUser ? "USER" : "PRO",
         response: { id_response: resp.id_response, status: resp.status },
+        next_cursor,
+        has_more,
       };
     });
   }

@@ -1,3 +1,4 @@
+const { parseListPage } = require("../utils/listPage");
 const pool = require("../databases");
 const ProfileStorage = require("../storages/ProfileStorage");
 const PortfolioStorage = require("../storages/PortfolioStorage");
@@ -155,28 +156,30 @@ class PortfolioService {
           return { error: "id_profile inválido" };
 
         const feed_kind = normalizeFeedKind(params?.feed_kind);
+        const page = parseListPage({ cursor: params?.cursor, limit: params?.limit });
+        if (page.error) return { error: page.error };
 
         const profile = await ProfileStorage.getProfileById(pool, id_profile);
         if (profile?.is_clan) {
           const members = await ClanStorage.listMembers(pool, id_profile);
           const memberIds = members.map((m) => m.id_member_profile);
-          const items = await PortfolioStorage.listAggregatedItemsForClanPublic(
+          return PortfolioStorage.listAggregatedItemsForClanPublicPage(
             pool,
             id_profile,
             memberIds,
             params?.id_user_viewer ?? null,
-            feed_kind
+            feed_kind,
+            page
           );
-          return { items };
         }
 
-        const items = await PortfolioStorage.listItemsWithMediaPublic(
+        return PortfolioStorage.listItemsWithMediaPublicPage(
           pool,
           id_profile,
           params?.id_user_viewer ?? null,
-          feed_kind
+          feed_kind,
+          page
         );
-        return { items };
       }
     );
   }

@@ -18,7 +18,7 @@ class EntityFollowController {
   }
 
   static async myFollowing(req, res) {
-    const result = await EntityFollowService.myFollowing(req.user);
+    const result = await EntityFollowService.myFollowing(req.user, req.query);
     return sendServiceResult(res, result);
   }
 

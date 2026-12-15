@@ -39,7 +39,7 @@ class CourseRequestController {
   }
 
   static async messages(req, res) {
-    const result = await CourseRequestService.listMessages(req.user, req.params.id_response);
+    const result = await CourseRequestService.listMessages(req.user, req.params.id_response, req.query);
     return sendServiceResult(res, result);
   }
 

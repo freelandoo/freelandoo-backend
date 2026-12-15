@@ -1,3 +1,4 @@
+const { parseListPage } = require("../utils/listPage");
 const pool = require("../databases");
 const ProductRequestStorage = require("../storages/ProductRequestStorage");
 const ProductRequestResponseStorage = require("../storages/ProductRequestResponseStorage");
@@ -243,10 +244,12 @@ class ProductRequestResponseService {
     });
   }
 
-  static async listMessages(user, id_response) {
+  static async listMessages(user, id_response, query = {}) {
     return runWithLogs(log, "listMessages", () => ({ id_user: user?.id_user, id_response }), async () => {
       if (!user?.id_user) return { error: "Não autenticado" };
       if (!UUID_RE.test(String(id_response || ""))) return { error: "id_response inválido" };
+      const page = parseListPage(query);
+      if (page.error) return { error: page.error };
       const resp = await ProductRequestResponseStorage.getById(pool, id_response);
       if (!resp) return { error: "Resposta não encontrada" };
       const request = await ProductRequestStorage.getById(pool, resp.id_product_request);
@@ -260,11 +263,18 @@ class ProductRequestResponseService {
       }
       if (!isUser && !isPro) return { error: "Sem permissão" };
 
-      const messages = await ProductRequestResponseStorage.listMessages(pool, id_response);
+      const { items: messages, next_cursor, has_more } =
+        await ProductRequestResponseStorage.listMessagesPage(pool, id_response, page);
       if (isUser) await ProductRequestResponseStorage.markReadByBuyer(pool, id_response);
       else await ProductRequestResponseStorage.markReadBySeller(pool, id_response);
 
-      return { messages, side: isUser ? "USER" : "PRO", response: { id_response: resp.id_response, status: resp.status } };
+      return {
+        messages,
+        side: isUser ? "USER" : "PRO",
+        response: { id_response: resp.id_response, status: resp.status },
+        next_cursor,
+        has_more,
+      };
     });
   }
 

@@ -1,3 +1,4 @@
+const { LIST_SAFETY_CAP, finishListPage } = require("../utils/listPage");
 const { normalizeFeedKind, feedKindMatchSql } = require("../utils/feedKind");
 
 class PortfolioStorage {
@@ -359,15 +360,18 @@ class PortfolioStorage {
    * se veio do clan ou de um membro. Usado pra renderizar badge "Clan/Membro"
    * no portfólio público do clan.
    */
-  static async listAggregatedItemsForClanPublic(
+  // G-17: mesma paginação do portfólio do perfil (cursor = id_portfolio_item).
+  static async listAggregatedItemsForClanPublicPage(
     conn,
     id_clan_profile,
     member_profile_ids,
     id_user_viewer = null,
-    feed_kind = null
+    feed_kind = null,
+    page = {}
   ) {
     const ids = [id_clan_profile, ...(member_profile_ids ?? [])];
     const kindFilter = normalizeFeedKind(feed_kind);
+    const limit = page.limit || LIST_SAFETY_CAP;
     const r = await conn.query(
       `
       SELECT
@@ -437,14 +441,24 @@ class PortfolioStorage {
            WHERE h.id_clan_profile = $1::uuid
              AND h.id_portfolio_item = i.id_portfolio_item
         )
+        AND ($5::uuid IS NULL OR (i.is_featured, i.sort_order, i.created_at, i.id_portfolio_item) < (
+              SELECT c.is_featured, c.sort_order, c.created_at, c.id_portfolio_item
+                FROM public.tb_profile_portfolio_item c
+               WHERE c.id_portfolio_item = $5::uuid))
       ORDER BY
         i.is_featured DESC,
         i.sort_order DESC,
-        i.created_at DESC
+        i.created_at DESC,
+        i.id_portfolio_item DESC
+      LIMIT $6
       `,
-      [id_clan_profile, id_user_viewer, ids, kindFilter]
+      [id_clan_profile, id_user_viewer, ids, kindFilter, page.cursor || null, limit + 1]
     );
-    return r.rows;
+    return finishListPage(r.rows, limit, "id_portfolio_item");
+  }
+
+  static async listAggregatedItemsForClanPublic(conn, id_clan_profile, member_profile_ids, id_user_viewer = null, feed_kind = null, page = {}) {
+    return (await this.listAggregatedItemsForClanPublicPage(conn, id_clan_profile, member_profile_ids, id_user_viewer, feed_kind, page)).items;
   }
 
   // --------- Clan hidden posts ----------
@@ -508,8 +522,11 @@ class PortfolioStorage {
     return r.rowCount > 0;
   }
 
-  static async listItemsWithMediaPublic(conn, id_profile, id_user_viewer = null, feed_kind = null) {
+  // G-17: `page` = { limit, cursor } (cursor = id_portfolio_item do último post entregue).
+  // Sem página = os LIST_SAFETY_CAP primeiros. Devolve { items, next_cursor, has_more }.
+  static async listItemsWithMediaPublicPage(conn, id_profile, id_user_viewer = null, feed_kind = null, page = {}) {
     const kindFilter = normalizeFeedKind(feed_kind);
+    const limit = page.limit || LIST_SAFETY_CAP;
     const r = await conn.query(
       `
       SELECT
@@ -567,15 +584,25 @@ class PortfolioStorage {
         -- Post exclusivo de comunidade privada fica só no feed da comunidade.
         AND i.id_exclusive_community IS NULL
         AND ${feedKindMatchSql("i.feed_kind", "$3")}
+        AND ($4::uuid IS NULL OR (i.is_featured, i.sort_order, i.created_at, i.id_portfolio_item) < (
+              SELECT c.is_featured, c.sort_order, c.created_at, c.id_portfolio_item
+                FROM public.tb_profile_portfolio_item c
+               WHERE c.id_portfolio_item = $4::uuid))
       ORDER BY
         i.is_featured DESC,
         i.sort_order DESC,
-        i.created_at DESC
+        i.created_at DESC,
+        i.id_portfolio_item DESC
+      LIMIT $5
       `,
-      [id_profile, id_user_viewer, kindFilter]
+      [id_profile, id_user_viewer, kindFilter, page.cursor || null, limit + 1]
     );
 
-    return r.rows;
+    return finishListPage(r.rows, limit, "id_portfolio_item");
+  }
+
+  static async listItemsWithMediaPublic(conn, id_profile, id_user_viewer = null, feed_kind = null, page = {}) {
+    return (await this.listItemsWithMediaPublicPage(conn, id_profile, id_user_viewer, feed_kind, page)).items;
   }
 }
 

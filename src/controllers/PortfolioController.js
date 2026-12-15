@@ -21,6 +21,8 @@ class PortfolioController {
       ...req.params,
       id_user_viewer: req.user?.id_user ?? null,
       feed_kind,
+      cursor: req.query?.cursor,
+      limit: req.query?.limit,
     });
     return sendServiceResult(res, result);
   }

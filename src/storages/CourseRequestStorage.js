@@ -1,3 +1,4 @@
+const { LIST_SAFETY_CAP, finishListPage } = require("../utils/listPage");
 /**
  * Storage para tb_course_request — pedidos de curso (broadcast por enxame+profissão).
  * Espelha ServiceRequestStorage mas sem cidade. Matching exige que o perfil
@@ -134,14 +135,30 @@ class CourseRequestStorage {
     return r.rows[0];
   }
 
-  static async listMessages(conn, id_response) {
-    const r = await conn.query(
-      `SELECT * FROM public.tb_course_request_message
-        WHERE id_response = $1
-        ORDER BY created_at ASC`,
-      [id_response]
+  // G-17: conversa paginada para trás. Sem página = as LIST_SAFETY_CAP mais recentes,
+  // em ordem crescente. `cursor` = id_message mais antigo já entregue.
+  static async listMessagesPage(conn, id_response, page = {}) {
+    const limit = page.limit || LIST_SAFETY_CAP;
+    const { rows } = await conn.query(
+      `SELECT * FROM (
+         SELECT m.*
+           FROM public.tb_course_request_message m
+          WHERE m.id_response = $1
+            AND ($2::uuid IS NULL OR (m.created_at, m.id_message) < (
+                  SELECT c.created_at, c.id_message
+                    FROM public.tb_course_request_message c
+                   WHERE c.id_message = $2::uuid AND c.id_response = $1))
+          ORDER BY m.created_at DESC, m.id_message DESC
+          LIMIT $3
+       ) t
+       ORDER BY t.created_at ASC, t.id_message ASC`,
+      [id_response, page.cursor || null, limit + 1]
     );
-    return r.rows;
+    return finishListPage(rows, limit, "id_message", { fromEnd: true });
+  }
+
+  static async listMessages(conn, id_response, page = {}) {
+    return (await this.listMessagesPage(conn, id_response, page)).items;
   }
 
   static async markReadByUser(conn, id_response) {

@@ -108,7 +108,7 @@ class ProductRequestController {
   }
 
   static async messages(req, res) {
-    const result = await ProductRequestResponseService.listMessages(req.user, req.params.id_response);
+    const result = await ProductRequestResponseService.listMessages(req.user, req.params.id_response, req.query);
     return sendServiceResult(res, result);
   }
 
