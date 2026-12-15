@@ -1,6 +1,7 @@
 const { Server } = require("socket.io");
 const { verifySession } = require("../utils/sessionToken");
 const { createLogger } = require("../utils/logger");
+const { applySocketAdapter } = require("./socketAdapter");
 
 const log = createLogger("realtime");
 
@@ -132,6 +133,8 @@ function init(httpServer) {
     maxHttpBufferSize: 1e6,
     transports: ["websocket", "polling"],
   });
+  // G-05: SOCKET_IO_ADAPTER=none (padrão) | redis | postgres — emit entre réplicas.
+  applySocketAdapter(io);
 
   io.use((socket, next) => {
     // Token só no `auth` do handshake (ou cabeçalho, para cliente de

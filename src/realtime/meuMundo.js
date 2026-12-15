@@ -11,6 +11,9 @@
 // local. Com mais de uma réplica do backend, dois processos poderiam abrir
 // salas paralelas para o mesmo bairro ou a mesma casa. Escalar exige
 // presença/driver compartilhados (Redis) — documentado no REGISTRO.md.
+// O Railway não tem sticky session (sorteia a réplica a cada conexão): a
+// reserva feita numa réplica não vale na outra. Enquanto for assim, o backend
+// fica em 1 réplica — ver docs/auditoria-global/autoscaling.md § Colyseus.
 //
 // ═══ DUAS SALAS ═══
 // "bairro": uma por bairro ativo (`filterBy(['neighborhoodId'])`). Moradores

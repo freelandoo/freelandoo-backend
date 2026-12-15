@@ -15,6 +15,8 @@
 
 const rateLimit = require("express-rate-limit");
 const { createLogger } = require("../utils/logger");
+// G-04: RATE_LIMIT_STORE=memory (padrão) | redis (só com REDIS_URL e cliente instalado).
+const { createRateLimitStore } = require("../utils/rateLimitStore");
 
 const log = createLogger("rate-limit");
 
@@ -44,6 +46,9 @@ function makeLimiter({ name, windowMs, max }) {
     legacyHeaders: false,
     handler: buildHandler(name),
     skip: () => isDev,
+    store: createRateLimitStore(name),
+    // Store externo fora do ar deixa passar (memória nunca falha).
+    passOnStoreError: true,
   });
 }
 
@@ -143,6 +148,8 @@ const global = rateLimit({
   standardHeaders: "draft-7",
   legacyHeaders: false,
   handler: buildHandler("global"),
+  store: createRateLimitStore("global"),
+  passOnStoreError: true,
   skip: (req) => isDev || req.method === "OPTIONS" || req.path === "/health",
 });
 

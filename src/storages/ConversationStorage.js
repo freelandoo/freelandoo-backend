@@ -328,6 +328,8 @@ class ConversationStorage {
         FROM public.tb_conversation_participant
        WHERE entity_id = $1
          AND deleted_at IS NULL
+         AND entity_type = 'profile'
+         AND unread_count > 0
       `,
       [entity_id]
     );
@@ -393,6 +395,12 @@ class ConversationStorage {
         FROM public.tb_conversation_participant cp
         JOIN actor_entities ae ON ae.entity_id = cp.entity_id
        WHERE cp.deleted_at IS NULL
+         -- entity_type é sempre 'profile' (CHECK da 027) e unread_count >= 0:
+         -- os dois filtros não mudam a soma, mas casam com o índice parcial
+         -- idx_conversation_participant_unread (sem eles, varredura da tabela
+         -- inteira a cada nav-counts).
+         AND cp.entity_type = 'profile'
+         AND cp.unread_count > 0
       `,
       [id_user]
     );
@@ -422,6 +430,8 @@ class ConversationStorage {
         LEFT JOIN public.tb_conversation_participant cp
           ON cp.entity_id = ae.entity_id
          AND cp.deleted_at IS NULL
+         AND cp.entity_type = 'profile'
+         AND cp.unread_count > 0
        GROUP BY ae.entity_id
       `,
       [id_user]

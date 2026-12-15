@@ -19,6 +19,7 @@ const PortfolioFeedStorage = require("../storages/PortfolioFeedStorage");
 const { shapeRow } = require("./portfolioFeed/PortfolioFeedService");
 const { isMinorUser } = require("../utils/supervision");
 const { createLogger, runWithLogs } = require("../utils/logger");
+const { createCache } = require("../utils/cache");
 
 const log = createLogger("AdsService");
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -26,7 +27,8 @@ const TIERS = ["cidade", "regiao", "estado", "brasil"];
 const OBJECTIVES = ["views", "profile", "whatsapp"];
 const AVG_FREQ = 1.6; // visualizações por pessoa, em média, para estimar alcance
 const SWEEP_MS = 5 * 60_000;
-const audienceCache = new Map();
+// Teto de chaves (antes era Map sem limite); CACHE_STORE=redis divide entre réplicas.
+const audienceCache = createCache({ name: "ads-audience", ttlMs: 10 * 60_000, max: 2000 });
 let sweepTimer = null;
 
 function notAuth() {
@@ -65,25 +67,23 @@ async function postPlace(db, id_portfolio_item) {
 /** Quantas contas existem na área (o "público possível" do Meta). Cache 10 min. */
 async function audienceSize(tier, place) {
   const key = `${tier}:${place.uf || ""}:${place.region_id || ""}:${place.city_key || ""}`;
-  const hit = audienceCache.get(key);
-  if (hit && Date.now() - hit.at < 10 * 60_000) return hit.n;
-  const r = await pool.query(
-    `SELECT COUNT(*)::int AS n
-       FROM public.tb_profile acc
-       JOIN public.tb_user tu ON tu.id_user = acc.id_user AND tu.ativo = TRUE AND COALESCE(tu.is_minor, FALSE) = FALSE
-       CROSS JOIN LATERAL fl_reach_place(acc.id_profile) pl
-      WHERE acc.is_user_account = TRUE AND acc.deleted_at IS NULL
-        AND (
-          $1 = 'brasil'
-          OR ($1 = 'estado' AND pl.uf = $2)
-          OR ($1 = 'regiao' AND pl.region_id = $3)
-          OR ($1 = 'cidade' AND pl.city_key = $4 AND pl.uf = $2)
-        )`,
-    [tier, place.uf, place.region_id, place.city_key]
-  );
-  const n = r.rows[0].n;
-  audienceCache.set(key, { n, at: Date.now() });
-  return n;
+  return audienceCache.wrap(key, async () => {
+    const r = await pool.query(
+      `SELECT COUNT(*)::int AS n
+         FROM public.tb_profile acc
+         JOIN public.tb_user tu ON tu.id_user = acc.id_user AND tu.ativo = TRUE AND COALESCE(tu.is_minor, FALSE) = FALSE
+         CROSS JOIN LATERAL fl_reach_place(acc.id_profile) pl
+        WHERE acc.is_user_account = TRUE AND acc.deleted_at IS NULL
+          AND (
+            $1 = 'brasil'
+            OR ($1 = 'estado' AND pl.uf = $2)
+            OR ($1 = 'regiao' AND pl.region_id = $3)
+            OR ($1 = 'cidade' AND pl.city_key = $4 AND pl.uf = $2)
+          )`,
+      [tier, place.uf, place.region_id, place.city_key]
+    );
+    return r.rows[0].n;
+  });
 }
 
 async function creditBalance(db, id_user) {
