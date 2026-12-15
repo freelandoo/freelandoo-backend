@@ -12,6 +12,7 @@ const EventsService = require("../services/EventsService");
 const CinemaService = require("../services/CinemaService");
 const EventsManualService = require("../services/EventsManualService");
 const EventsNotifyService = require("../services/EventsNotifyService");
+const EventsAdminService = require("../services/EventsAdminService");
 const uploadAvatar = require("../middlewares/uploadAvatar");
 
 const router = Router();
@@ -21,7 +22,22 @@ const send = (fn) => asyncHandler(async (req, res) => sendServiceResult(res, awa
 // Admin antes da flag: dá para encher e conferir o catálogo com ela desligada.
 router.post("/admin/sources/:id/sync", ...admin, send((req) => EventsService.adminSync(req.params.id)));
 // Avisos (E8): roda o varredor agora, fora do horário inclusive (teste/admin).
-router.post("/admin/notify/run", ...admin, send(() => EventsNotifyService.tick(new Date(), { force: true })));
+router.post("/admin/notify/run", ...admin, send((req) => EventsAdminService.runNotify(req.user)));
+// Painel admin (E9): fontes, corridas, cobertura, duplicados, situação, cinemas.
+router.get("/admin/overview", ...admin, send(() => EventsAdminService.overview()));
+router.patch("/admin/sources/:id", ...admin, send((req) => EventsAdminService.updateSource(req.user, req.params.id, req.body)));
+router.post("/admin/sources/:id/run", ...admin, send((req) => EventsAdminService.runSource(req.user, req.params.id)));
+router.get("/admin/runs", ...admin, send((req) => EventsAdminService.runs(req.query)));
+router.get("/admin/coverage", ...admin, send((req) => EventsAdminService.coverage(req.query)));
+router.get("/admin/duplicates", ...admin, send((req) => EventsAdminService.duplicates(req.query)));
+router.post("/admin/duplicates/merge", ...admin, send((req) => EventsAdminService.merge(req.user, req.body)));
+router.post("/admin/duplicates/merge-all", ...admin, send((req) => EventsAdminService.mergeAll(req.user, req.body)));
+router.post("/admin/duplicates/unmerge", ...admin, send((req) => EventsAdminService.unmerge(req.user, req.body)));
+router.post("/admin/duplicates/possible", ...admin, send((req) => EventsAdminService.decidePossible(req.user, req.body)));
+router.get("/admin/status", ...admin, send((req) => EventsAdminService.statusList(req.query)));
+router.post("/admin/events/:id/status", ...admin, send((req) => EventsAdminService.setStatus(req.user, req.params.id, req.body)));
+router.get("/admin/cinemas", ...admin, send(() => EventsAdminService.cinemas()));
+router.post("/admin/cinemas/resync", ...admin, send((req) => EventsAdminService.resyncCinemas(req.user, req.body)));
 // Cinema (E6): fila de cinemas/sessões cadastrados à mão (a tela é da E9).
 router.get("/admin/cinema/pending", ...admin, send(() => CinemaService.adminPending()));
 router.post("/admin/cinema/moderate", ...admin, send((req) => CinemaService.adminModerate(req.body)));

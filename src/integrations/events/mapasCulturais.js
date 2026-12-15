@@ -17,6 +17,7 @@ const SPACE_SELECT = [
 
 const PAGE_SIZE = 200;
 const MAX_PAGES = 40;
+const { fetchErrorText } = require("../../utils/eventAdmin");
 const GAP_MS = 400; // gentileza com servidor público
 const TIMEOUT_MS = 25_000;
 
@@ -27,11 +28,17 @@ async function getJson(url, stats) {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
   try {
-    const res = await fetch(url, {
-      headers: { Accept: "application/json", "User-Agent": "FreelandooEventos/1.0" },
-      redirect: "follow",
-      signal: ctrl.signal,
-    });
+    let res;
+    try {
+      res = await fetch(url, {
+        headers: { Accept: "application/json", "User-Agent": "FreelandooEventos/1.0" },
+        redirect: "follow",
+        signal: ctrl.signal,
+      });
+    } catch (e) {
+      // E9: o painel precisa da causa (DNS, conexão recusada, certificado, tempo).
+      throw new Error(fetchErrorText(e, new URL(url).host));
+    }
     if (!res.ok) throw new Error(`HTTP ${res.status} em ${new URL(url).host}`);
     const body = await res.json();
     if (!Array.isArray(body)) throw new Error(`resposta inesperada de ${new URL(url).host}`);

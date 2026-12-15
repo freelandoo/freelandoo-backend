@@ -42,6 +42,11 @@ const PERSON_COLS = `tu.username, COALESCE(pa.display_name, tu.username) AS disp
 const PERSON_JOIN = `LEFT JOIN public.tb_profile pa
     ON pa.id_user = tu.id_user AND pa.is_user_account = TRUE AND pa.deleted_at IS NULL`;
 
+// E9: os horários de um evento incluem os dos duplicados juntados a ele
+// (a mesma atração repetida pela fonte vira um card com todas as datas).
+const FAMILY_OCC = (e) =>
+  `(o.id_event = ${e}.id_event OR o.id_event IN (SELECT d.id_event FROM public.tb_event d WHERE d.duplicate_of = ${e}.id_event))`;
+
 const EventsStorage = {
   hashOf,
 
@@ -78,7 +83,7 @@ const EventsStorage = {
          JOIN public.tb_ibge_municipio m ON m.cod_municipio = e.cod_municipio
         WHERE e.moderation = 'approved' AND e.duplicate_of IS NULL
           AND EXISTS (SELECT 1 FROM public.tb_event_occurrence o
-                       WHERE o.id_event = e.id_event AND o.starts_at >= $1 AND o.starts_at < $2)
+                       WHERE ${FAMILY_OCC("e")} AND o.starts_at >= $1 AND o.starts_at < $2)
         GROUP BY 1, 2, 3
         ORDER BY n DESC, m.nome
         LIMIT $3`,
@@ -242,7 +247,7 @@ const EventsStorage = {
          JOIN LATERAL (
            SELECT MIN(o.starts_at) AS next_at, COUNT(*)::int AS n_occ
              FROM public.tb_event_occurrence o
-            WHERE o.id_event = e.id_event AND o.starts_at >= $2 AND o.starts_at < $3
+            WHERE ${FAMILY_OCC("e")} AND o.starts_at >= $2 AND o.starts_at < $3
          ) nx ON nx.next_at IS NOT NULL
          LEFT JOIN public.tb_ibge_municipio m ON m.cod_municipio = e.cod_municipio
          LEFT JOIN public.tb_event_venue v ON v.id_venue = e.id_venue
@@ -262,7 +267,7 @@ const EventsStorage = {
          FROM public.tb_event e
         WHERE e.cod_municipio = ANY($1::int[]) AND e.moderation = 'approved' AND e.duplicate_of IS NULL
           AND EXISTS (SELECT 1 FROM public.tb_event_occurrence o
-                       WHERE o.id_event = e.id_event AND o.starts_at >= $2 AND o.starts_at < $3)
+                       WHERE ${FAMILY_OCC("e")} AND o.starts_at >= $2 AND o.starts_at < $3)
         GROUP BY 1`,
       [cods, from, to]
     );
@@ -291,8 +296,9 @@ const EventsStorage = {
 
   async occurrences(db, id_event, limit = 60) {
     const r = await db.query(
-      `SELECT starts_at, ends_at FROM public.tb_event_occurrence
-        WHERE id_event = $1 AND starts_at >= NOW() - INTERVAL '6 hours'
+      `SELECT DISTINCT starts_at, ends_at FROM public.tb_event_occurrence
+        WHERE (id_event = $1 OR id_event IN (SELECT d.id_event FROM public.tb_event d WHERE d.duplicate_of = $1))
+          AND starts_at >= NOW() - INTERVAL '6 hours'
         ORDER BY starts_at LIMIT $2`,
       [id_event, limit]
     );
