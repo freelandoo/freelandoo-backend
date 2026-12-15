@@ -130,6 +130,27 @@ function refreshLife(userId) {
   MeuMundoLifeService.peek(userId).catch((err) => log.warn("life.refresh_fail", { message: err.message }));
 }
 
+/**
+ * S13 (servidores do jogo): o tick de 1 min da sala traz a vida de TODOS os presentes em lote —
+ * uma conexão e uma transação por lote (MeuMundoLifeService.refreshMany), em vez de uma por pessoa
+ * ao mesmo tempo. Um tick não começa enquanto o anterior da mesma sala não terminou.
+ */
+function refreshRoomLife(room) {
+  if (room.lifeBusy) return;
+  const ids = [...room.sim.values()].map((s) => s.userId);
+  if (!ids.length) return;
+  room.lifeBusy = true;
+  const t0 = Date.now();
+  MeuMundoLifeService.refreshMany(ids)
+    .then((r) => {
+      if (r.failed) log.warn("life.batch_partial", { ...r, ms: Date.now() - t0 });
+    })
+    .catch((err) => log.warn("life.refresh_fail", { message: err.message }))
+    .finally(() => {
+      room.lifeBusy = false;
+    });
+}
+
 // MOVED: o servidor levou a pessoa para outro ambiente (visita encerrada,
 // por exemplo) — o cliente pede o destino novo ao backend.
 const CLOSE = { REPLACED: 4009, FORBIDDEN: 4003, ABUSE: 4029, MOVED: 4011 };
@@ -403,9 +424,7 @@ class BairroRoom extends Room {
     // Sem mensagem "body" desde 2026-10-21: o tipo físico vem da vida (applyLife).
     this.onMessage("*", (client) => this.countMessage(client));
     this.setSimulationInterval((dt) => this.tick(dt), SIM_MS);
-    this.clock.setInterval(() => {
-      for (const s of this.sim.values()) refreshLife(s.userId);
-    }, LIFE_REFRESH_MS);
+    this.clock.setInterval(() => refreshRoomLife(this), LIFE_REFRESH_MS);
   }
 
   async onJoin(client, options) {
@@ -1141,9 +1160,7 @@ class CasaRoom extends Room {
     this.onMessage("fridge", (client, msg) => this.onFridge(client, msg));
     this.onMessage("*", (client) => this.countMessage(client));
     this.setSimulationInterval((dt) => this.tick(dt), SIM_MS);
-    this.clock.setInterval(() => {
-      for (const s of this.sim.values()) refreshLife(s.userId);
-    }, LIFE_REFRESH_MS);
+    this.clock.setInterval(() => refreshRoomLife(this), LIFE_REFRESH_MS);
     log.info("house_room.create", { roomId: this.roomId, level: this.level });
   }
 

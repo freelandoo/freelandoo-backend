@@ -94,6 +94,7 @@
     "test:meu-mundo-dominios": "node test/meu-mundo-dominios.e2e.js",
     "test:meu-mundo-deus": "node test/meu-mundo-deus.e2e.js",
     "test:meu-mundo-bairros": "node test/meu-mundo-bairros-area.e2e.js",
+    "test:meu-mundo-s13": "node test/meu-mundo-s13.e2e.js",
     "test:meu-mundo-poder": "node test/meu-mundo-poder.e2e.js",
     "test:meu-mundo-itens": "node test/meu-mundo-itens.e2e.js",
     "test:meu-mundo-placar": "node test/meu-mundo-placar.e2e.js",

@@ -21,12 +21,23 @@ const YOUNG_BODIES = YOUNG_SPECIES.map((s) => s + YOUNG_SUFFIX);
 const MONSTER_BODIES = Object.keys(MONSTER_KIT);
 const BODIES = ["sergio", "ekaterina", "aurion", "morkhan", "kragor", "zephyra", "maru", "iris", "noctis", "aeryn", "varkos", "ciborgue", "cavaleiro", "golem", "garras", ...CLAN_BODIES, ...MOB_BODIES, ...YOUNG_BODIES, ...MONSTER_BODIES, ...LINE_SPECIES]; // 05/12: + os adultos das linhas de corpo (os jovens vêm em YOUNG_BODIES)
 
-// Uma chave só para TODA alocação de residência. É ela que impede dois
-// pedidos simultâneos de pegarem a mesma casa e — o caso mais sutil — de cada
-// um criar o SEU bairro novo quando disputam a última vaga. A escala desta
-// etapa (administradores) cabe folgada numa fila única; os índices únicos da
-// mig 291 continuam valendo como última barreira.
-const ALLOC_LOCK = "meu_mundo:alocacao";
+// S13 (servidores do jogo, 15/12): a trava ÚNICA de alocação ("meu_mundo:alocacao") saiu — no
+// teste de carga ela segurava 1 das 25 conexões com 22,6 ms de espera média na rajada de contas
+// novas. Agora a alocação trava só o que disputa de verdade:
+//   1. a PESSOA (userLock): dois pedidos dela não mudam a casa ao mesmo tempo;
+//   2. a CASA livre (FOR UPDATE OF h SKIP LOCKED em freeHouseIn): dois recém-chegados pegam casas
+//      diferentes sem esperar um pelo outro;
+//   3. o GRUPO de bairros (classe + área, groupLock) só quando não há vaga e é preciso abrir um
+//      bairro novo — senão cada um abriria o SEU na disputa da última vaga;
+//   4. a numeração (SEQ_LOCK), só dentro do 3, porque o seq é global (UNIQUE).
+// Ordem fixa (pessoa → casa → grupo → seq) em todo lugar, para não dar impasse. Os índices
+// únicos da mig 291 continuam como última barreira (corrida rara → nova tentativa no savepoint).
+const USER_LOCK = "meu_mundo:residencia:";
+const GROUP_LOCK = "meu_mundo:bairro-novo:";
+const SEQ_LOCK = "meu_mundo:bairro-seq";
+const userLock = (c, idUser) => c.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [USER_LOCK + idUser]);
+/** Casas livres disputadas (índice único da residência): quantas vezes tenta outra casa. */
+const PICK_TRIES = 3;
 // B1: tb_profile.id_area existe? (T2, mig 336; null = ainda não conferido)
 let hasProfileArea = null;
 
@@ -59,6 +70,11 @@ class MeuMundoStorage {
     return MOB_BODIES;
   }
 
+  /** S13: trava da residência DA PESSOA (até o fim da transação) — quem mexe na casa dela fora daqui usa esta. */
+  static lockUser(c, idUser) {
+    return userLock(c, idUser);
+  }
+
   static async getActiveResidence(db, idUser) {
     const r = await db.query(`${RESIDENCE_SELECT} AND r.id_user = $1`, [idUser]);
     return r.rows[0] || null;
@@ -86,6 +102,8 @@ class MeuMundoStorage {
   }
 
   static async createNeighborhood(c, clan = null, idArea = null) {
+    // S13: o seq é global (UNIQUE) — só a numeração é fila única, e só ao abrir bairro (raro).
+    await c.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [SEQ_LOCK]);
     const { rows } = await c.query(
       `SELECT COALESCE(MAX(seq), 0) + 1 AS next FROM tb_mm_neighborhood`
     );
@@ -112,26 +130,37 @@ class MeuMundoStorage {
    * Primeira casa livre num bairro DA CLASSE (mm3d-58) e DA ÁREA (B1, 2026-11-08: vizinho
    * perto de verdade). Com área: só bairro daquela área; sem vaga, nasce o próximo bairro
    * dessa classe e área. Sem área (sem cidade): qualquer bairro da classe com vaga, primeiro
-   * os sem área. Chamar dentro da transação com ALLOC_LOCK.
+   * os sem área. Chamar dentro da transação, com a trava da pessoa (userLock).
+   *
+   * S13: a casa escolhida sai TRAVADA (FOR UPDATE OF h); as que outra alocação está pegando agora
+   * são puladas (SKIP LOCKED) — sem fila única. Sem vaga: trava o grupo (classe + área), olha de
+   * novo (quem esperou pode achar o bairro que o outro acabou de abrir) e só então abre um bairro.
    */
   static async freeHouseIn(c, clan, idArea = null) {
-    let free = await c.query(
-      `SELECT h.id_house
-         FROM tb_mm_house h
-         JOIN tb_mm_lot l ON l.id_lot = h.id_lot
-         JOIN tb_mm_neighborhood n ON n.id_neighborhood = l.id_neighborhood
-         LEFT JOIN tb_mm_residence r ON r.id_house = h.id_house AND r.status = 'active'
-        WHERE r.id_residence IS NULL AND n.clan = $1
-          AND ($2::int IS NULL OR n.id_area = $2::int)
-        ORDER BY (n.id_area IS NULL) DESC, n.seq, l.lot_number
-        LIMIT 1`,
-      [clan, idArea]
-    );
+    const pick = (skip) =>
+      c.query(
+        `SELECT h.id_house
+           FROM tb_mm_house h
+           JOIN tb_mm_lot l ON l.id_lot = h.id_lot
+           JOIN tb_mm_neighborhood n ON n.id_neighborhood = l.id_neighborhood
+           LEFT JOIN tb_mm_residence r ON r.id_house = h.id_house AND r.status = 'active'
+          WHERE r.id_residence IS NULL AND n.clan = $1
+            AND ($2::int IS NULL OR n.id_area = $2::int)
+          ORDER BY (n.id_area IS NULL) DESC, n.seq, l.lot_number
+          LIMIT 1
+          FOR UPDATE OF h${skip ? " SKIP LOCKED" : ""}`,
+        [clan, idArea]
+      );
+    let free = await pick(true);
+    if (!free.rows[0]) {
+      await c.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`${GROUP_LOCK}${clan}:${idArea == null ? "-" : idArea}`]);
+      free = await pick(true);
+    }
     if (!free.rows[0]) {
       const idNb = await MeuMundoStorage.createNeighborhood(c, clan, idArea);
       free = await c.query(
         `SELECT h.id_house FROM tb_mm_house h JOIN tb_mm_lot l ON l.id_lot = h.id_lot
-          WHERE l.id_neighborhood = $1 ORDER BY l.lot_number LIMIT 1`,
+          WHERE l.id_neighborhood = $1 ORDER BY l.lot_number LIMIT 1 FOR UPDATE OF h`,
         [idNb]
       );
     }
@@ -143,12 +172,31 @@ class MeuMundoStorage {
    * bairro de outra classe (ou de antes das classes) muda levando o nível da
    * casa e a pintura do carro; a casa antiga fica livre. Os veículos são
    * guardados por bairro+lote: na casa nova eles começam na vaga.
-   * Dentro da transação com ALLOC_LOCK. Devolve true se mudou.
+   * Dentro da transação, com a trava da pessoa (userLock). Devolve true se mudou.
+   *
+   * S13: a casa livre vem travada, mas entre a foto da consulta e a trava outra alocação pode ter
+   * acabado de ocupá-la (READ COMMITTED não revê a residência nova) — o índice único avisa (23505)
+   * e tenta a próxima casa, dentro de um savepoint para não perder a transação.
    */
   static async moveToClan(c, idUser, clan) {
     const old = await MeuMundoStorage.getActiveResidence(c, idUser);
     if (old && old.clan === clan) return false;
-    const idHouse = await MeuMundoStorage.freeHouseIn(c, clan, await MeuMundoStorage.areaOf(c, idUser));
+    const idArea = await MeuMundoStorage.areaOf(c, idUser);
+    for (let attempt = 1; ; attempt++) {
+      await c.query("SAVEPOINT mm_aloca");
+      try {
+        await MeuMundoStorage.occupy(c, idUser, old, await MeuMundoStorage.freeHouseIn(c, clan, idArea));
+        await c.query("RELEASE SAVEPOINT mm_aloca");
+        return true;
+      } catch (err) {
+        await c.query("ROLLBACK TO SAVEPOINT mm_aloca");
+        if (err.code !== "23505" || attempt >= PICK_TRIES) throw err;
+      }
+    }
+  }
+
+  /** Sai da casa antiga (levando nível e pintura) e entra na nova. Parte de moveToClan. */
+  static async occupy(c, idUser, old, idHouse) {
     if (old) {
       await c.query(
         `UPDATE tb_mm_residence SET status = 'ended', ended_at = NOW(), end_reason = 'clan' WHERE id_residence = $1`,
@@ -178,7 +226,7 @@ class MeuMundoStorage {
     let created = false;
     try {
       await c.query("BEGIN");
-      await c.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [ALLOC_LOCK]);
+      await userLock(c, idUser);
       // Dentro do lock: outra requisição do mesmo usuário pode ter acabado de
       // alocar enquanto esta esperava.
       created = await MeuMundoStorage.moveToClan(c, idUser, clan);
@@ -220,7 +268,7 @@ class MeuMundoStorage {
     const c = await pool.connect();
     try {
       await c.query("BEGIN");
-      await c.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [ALLOC_LOCK]);
+      await userLock(c, idUser);
       const had = await c.query(`SELECT clan FROM tb_mm_clan WHERE id_user = $1`, [idUser]);
       if (had.rows[0]) {
         await c.query("ROLLBACK");
@@ -250,7 +298,7 @@ class MeuMundoStorage {
     const c = await pool.connect();
     try {
       await c.query("BEGIN");
-      await c.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [ALLOC_LOCK]);
+      await userLock(c, idUser);
       const row = (await c.query(`SELECT clan, changed_at FROM tb_mm_clan WHERE id_user = $1 FOR UPDATE`, [idUser])).rows[0];
       const fail = async (error, statusCode, code) => {
         await c.query("ROLLBACK");

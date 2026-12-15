@@ -278,6 +278,11 @@ function notifyRoom(idUser, snap) {
   }
 }
 
+/** S13: a trava da vida de uma pessoa (a mesma no withLife e no lote da sala). */
+const lifeLockKey = (idUser) => `meu_mundo:vida:${idUser}`;
+/** S13: pessoas por transação no tick da sala — segura as carteiras travadas por pouco tempo. */
+const LIFE_BATCH = 10;
+
 class MeuMundoLifeService {
   /**
    * Núcleo: abre a transação, traz o hóspede até agora e roda `act` (que
@@ -288,165 +293,248 @@ class MeuMundoLifeService {
     const c = await pool.connect();
     try {
       await c.query("BEGIN");
-      await c.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`meu_mundo:vida:${idUser}`]);
-      const now = Date.now();
-      // A7: as moedas do jogo SÃO a Verde Esmeralda (carteira da Freelandoo).
-      // ctx.coins = saldo de Esmeralda + a fração guardada em tb_mm_wallet; no
-      // fim, a diferença inteira vira linha no ledger (settleEmerald).
-      const purse = await openEmerald(c, idUser);
-      let coins = purse.start + purse.frac;
-      let row = await MeuMundoLifeStorage.lockLatest(c, idUser);
-      // Geladeira (mig 301): travada junto (a carteira já serializa a pessoa).
-      const pantry0 = await MeuMundoLifeStorage.pantry(c, idUser);
-      const pantry = { ...pantry0 };
-      const events = [];
-      // B3: a classe do jogador dá a espécie de quem não tem (e do primeiro personagem).
-      const clan0 = (await c.query(`SELECT clan, sex, line FROM tb_mm_clan WHERE id_user = $1`, [idUser])).rows[0] || { clan: null, sex: null, line: null };
-      if (await MeuMundoLifeStorage.claimPantrySeed(c, idUser)) {
-        // VS5: o kit de chegada vem na dieta da classe (Vampiro: sangue)
-        for (const [id, n] of Object.entries(Life.starterFor(Life.dietOf(clan0.clan)))) pantry[id] = Math.min(Life.FRIDGE.MAX_STACK, (pantry[id] || 0) + n);
-      }
-      if (!row) {
-        const s0 = Life.birth(crypto.randomInt(1, 2 ** 31 - 1), now);
-        row = await MeuMundoLifeStorage.insert(c, idUser, await MeuMundoLifeStorage.nextGeneration(c, idUser), s0, {
-          // 07/12 (mig 483): a linha escolhida (Brasa, Bruxa…) vale antes da classe
-          species: clan0.line || clan0.clan || null,
-          sex: clan0.sex || null,
-          genetics: CharacterService().geneticsOf(s0, {}, clan0.line || clan0.clan || null),
-        });
-        events.push({ at: now, kind: "born", data: { generation: row.generation } });
-      }
-      // B3: personagens a entregar (conversão da mig 340, prêmios, presentes) vão para a cápsula.
-      await CharacterService().claimGrants(c, idUser, now, row ? Soul.soulOf(rowToState(row)).temper : null);
-      const s = rowToState(row);
-      // AGE (03/12/2026): a idade conta o XP do personagem em vitórias de referência
-      s._expWins = Adv.expWins(await charXp(c, row.id_character));
-      // mm3d-72: a alma antes da simulação (o comilão tem o apetite do corpo no alto)
-      Soul.soulOf(s);
-      // Admin (testes): energia infinita, nunca exausto, fôlego sem fim (vale também no tempo fora do jogo).
-      const admin = MeuMundoLifeService.adminPerks && (await AuthStorage.isAdmin(c, idUser));
-      if (admin) Life.adminTopUp(s);
-      // A carteira entra na simulação: o trabalho rende e a rotina compra comida.
-      const wallet = { coins, workCap: purse.workCap };
-      // VS5: a dieta da espécie do personagem ativo (Raposa: carne; Vampiro: sangue; o resto come tudo)
-      const diet = Life.dietOf(speciesOf(row.species, clan0.clan));
-      // 03/12: deus gasta 10% menos energia em tudo (vida, luta, minijogo) — Life.energySpend
-      s._god = Chars.speciesById(speciesOf(row.species, clan0.clan))?.kind === "god";
-      // LONGEVITY (10/12/2026): a base da expectativa pela espécie (linhas contam como a classe)
-      s._kind = longevityKind(speciesOf(row.species, clan0.clan));
-      // CLASSE (10/12/2026): a classe do indivíduo dá a faixa do vigor (quem é de antes ganha a sua gravada uma vez)
-      await CharacterService().ensureRank(c, row, speciesOf(row.species, clan0.clan), now);
-      s._rank = CharacterService().rankOf(row, speciesOf(row.species, clan0.clan));
-      const sim = Life.simulate(s, now, wallet, pantry, diet);
-      events.push(...sim.events);
-      if (admin) Life.adminTopUp(s);
-      coins = wallet.coins;
-      // janela de testes do admin: Esmeralda infinita — o saldo real não desce (ganho entra)
-      const rich = admin && isRichWindow(now);
-      const base = coins;
-      if (rich) coins += RICH;
-      const ctx = { now, row, coins, events, client: c, pantry, diet, rich };
-      const extra = act ? await act(s, ctx) : {};
-      if (extra && extra.error) {
+      await c.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [lifeLockKey(idUser)]);
+      const r = await MeuMundoLifeService.lifeTx(c, idUser, act);
+      if (r.failed) {
         await c.query("ROLLBACK");
-        return extra;
+        return r.failed;
       }
-      // F2 (lore v2): refeições e horas úteis de treino/estudo do diário viram XP do treinador
-      const trainerReceipt = await require("./MeuMundoTrainerService").fromLife(c, idUser, row.id_character, [...sim.days, s.dayAcc], now);
-      const idCharacter = ctx.newRow ? ctx.newRow.id_character : row.id_character;
-      const state = ctx.newState || s;
-      if (ctx.newState && ctx.newRow) ctx.newState._rank = CharacterService().rankOf(ctx.newRow, speciesOf(ctx.newRow.species, clan0.clan));
-      // mm3d-72: a alma sente o que aconteceu (afeto, desejos) — eventos da simulação + o que a pessoa fez agora
-      const soulRes = Soul.applyEvents(s, events, now);
-      events.push(...soulRes.events);
-      if (ctx.newState) Soul.soulOf(ctx.newState);
-      const nickname = await MeuMundoLifeStorage.nickname(c, idUser);
-      Life.noteSleep(s, now);
-      const care = ctx.felt ? [careReceipt(`${idCharacter}:eat:${now}`, now, ctx.felt)] : [];
-      // Acordou: fica guardado até a pessoa estar no jogo para ver.
-      if (s.woke && presence.get(idUser)) {
-        const { at, ...felt } = s.woke;
-        care.push(careReceipt(`${idCharacter}:woke:${at}`, at, felt));
-        delete s.woke;
-      }
-      const needs0 = Life.snapshot(state, now).needs;
-      // mm3d-72 ("Putz! A geladeira tá vazia!"): sem comida nenhuma na geladeira — 03/12: conta só o que
-      // a dieta do personagem ativo come (o par de sangue ou do Céu vale pelo id da Raposa, slotOf)
-      const dietNow = Life.dietOf(speciesOf((ctx.newRow || row).species, clan0.clan));
-      const fridgeEmpty =
-        state.status === "alive" &&
-        !Object.entries(pantry).some(([id, n]) => n > 0 && Soul.FOODS.includes(Life.slotOf(id)) && Life.canEat(Life.ITEM_BY_ID.get(id), dietNow));
-      const needsNow = fridgeEmpty ? [...needs0, { id: "fridge_empty", level: 4 }].sort((x, y) => x.level - y.level) : needs0;
-      const notices = await recordNotices(c, idUser, row.id_character, needsNow, [
-        ...events,
-        ...(ctx.newEvents || []),
-      ]);
-      // O hóspede da linha travada sempre é gravado (vivo, ou como estava ao
-      // morrer); o novo (newcomer) já nasceu gravado pelo insert.
-      await MeuMundoLifeStorage.save(c, row.id_character, s);
-      for (const d of sim.days) await MeuMundoLifeStorage.upsertDay(c, row.id_character, d, d.condition, true);
-      await MeuMundoLifeStorage.upsertDay(c, row.id_character, s.dayAcc, Life.dayCondition(s.dayAcc), false);
-      if (ctx.newRow) await MeuMundoLifeStorage.upsertDay(c, idCharacter, state.dayAcc, Life.dayCondition(state.dayAcc), false);
-      await MeuMundoLifeStorage.insertEvents(c, row.id_character, events);
-      if (ctx.newEvents) await MeuMundoLifeStorage.insertEvents(c, idCharacter, ctx.newEvents);
-      const emerald = await settleEmerald(c, idUser, purse, rich ? Math.max(base, ctx.coins - RICH) : Math.max(0, ctx.coins), sim.earned, ctx.what);
-      if (rich) emerald.balance += RICH;
-      await MeuMundoLifeStorage.setCoins(c, idUser, emerald.frac);
-      await MeuMundoLifeStorage.savePantry(c, idUser, pantry0, pantry);
-      // O que a sala desenha (B3): o corpo da espécie do personagem ativo (ou a condição).
-      const avatar = await MeuMundoStorage.getBody(c, idUser);
-      // as cores do personagem padrão saíram (2026-11-14): ninguém é pintado
-      const look = "";
-      // T3/B7 (migs 334/335): o PODER do hóspede, recalculado a cada mudança da vida
-      // (regra gerada do front: src/utils/meuMundoPower.js; soma simples do permanente).
-      const { power, surge } = await MeuMundoPowerService().refreshWith(c, idUser, idCharacter, state, now);
       await c.query("COMMIT");
-      const cur = ctx.newRow || row;
-      const snap0 = {
-        generation: cur.generation,
-        // B3: quem é este personagem (certificado, espécie, linhagem)
-        identity: {
-          id: cur.id_character,
-          serial: Number(cur.serial) || null,
-          serialText: Chars.serialText(cur.serial),
-          certCode: cur.cert_code || null,
-          species: speciesOf(cur.species, clan0.clan),
-          sex: Chars.speciesSex(speciesOf(cur.species, clan0.clan), cur.sex || clan0.sex),
-          lineage: cur.lineage_gen || 1,
-          origin: cur.origin || "hospede",
-          // CLASSE (10/12/2026): E … divine ("Mítica"); o cliente só desenha
-          rank: CharacterService().rankOf(cur, speciesOf(cur.species, clan0.clan)),
-        },
-        bornAt: new Date(cur.born_at).toISOString(),
-        deathSeen: !!cur.death_seen_at || !!ctx.deathSeen,
-        ...Life.snapshot(state, now),
-        needs: needsNow,
-        // mm3d-72: personalidade, afeto, gosta/odeia, desejo e como ele chama o dono
-        soul: { ...Soul.view(state, now), nickname, felt: soulRes.delta },
-        power,
-      };
-      const snap = admin ? Life.adminView(snap0) : snap0;
-      // Altura de agora (B3): 1 m ao nascer → jovem em 30 dias de vida ativa → adulto até a
-      // altura final da espécie (utils/meuMundoCharacters.js speciesHeight).
-      const height = characterHeight({ species: cur.species, sex: cur.sex, clan: clan0.clan, clanSex: clan0.sex, growth: state.growth }, now);
-      const out = {
-        now: new Date(now).toISOString(),
-        character: snap,
-        height,
-        // `coins` = Esmeralda (nome antigo da chave mantido para o aparelho);
-        // `polens` = Gold quando a ação mexeu nele.
-        wallet: { coins: emerald.balance, emerald: emerald.balance, ...(ctx.polens != null ? { polens: ctx.polens, gold: ctx.polens } : {}) },
-        avatar,
-        look,
-        // 03/12: o que o personagem ativo come (carne | sangue | deus; null = tudo) — o Empório e o balcão filtram por aqui
-        diet: dietNow,
-        fridge: Object.fromEntries(Object.entries(pantry).filter(([, n]) => n > 0)),
-        ...(extra || {}),
-      };
       if (history) {
-        out.days = await MeuMundoLifeStorage.recentDays(pool, idCharacter);
-        out.events = await MeuMundoLifeStorage.recentEvents(pool, idCharacter);
+        r.out.days = await MeuMundoLifeStorage.recentDays(pool, r.idCharacter);
+        r.out.events = await MeuMundoLifeStorage.recentEvents(pool, r.idCharacter);
       }
+      r.after();
+      return r.out;
+    } catch (err) {
+      await c.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      c.release();
+    }
+  }
+
+  /**
+   * S13 (servidores do jogo): a vida de VÁRIAS pessoas (a sala inteira, no tick de 1 min) numa
+   * conexão e numa transação por lote, em vez de uma transação e uma conexão do pool por pessoa ao
+   * mesmo tempo (com 40 numa sala, o tick pegava até 40 das 25 conexões de uma vez).
+   * Cada pessoa num savepoint: o erro de uma não desfaz as outras. Quem já está com a vida aberta
+   * agora (uma compra, a geladeira) fica de fora deste minuto — a ação dela já traz a vida até agora.
+   * Os avisos à sala/caixa saem depois do COMMIT, como no withLife. Devolve { done, skipped, failed }.
+   */
+  static async refreshMany(idUsers) {
+    const ids = [...new Set((idUsers || []).filter(Boolean))];
+    const tally = { done: 0, skipped: 0, failed: 0 };
+    for (let i = 0; i < ids.length; i += LIFE_BATCH) {
+      const part = await MeuMundoLifeService.refreshBatch(ids.slice(i, i + LIFE_BATCH));
+      tally.done += part.done;
+      tally.skipped += part.skipped;
+      tally.failed += part.failed;
+    }
+    return tally;
+  }
+
+  static async refreshBatch(ids) {
+    const tally = { done: 0, skipped: 0, failed: 0 };
+    const afters = [];
+    const c = await pool.connect();
+    try {
+      await c.query("BEGIN");
+      // a sala nunca espera muito por uma carteira travada: desiste dessa pessoa e segue
+      await c.query("SET LOCAL lock_timeout = '2s'");
+      for (const idUser of ids) {
+        await c.query("SAVEPOINT mm_vida_lote");
+        try {
+          const got = await c.query(`SELECT pg_try_advisory_xact_lock(hashtext($1)) AS ok`, [lifeLockKey(idUser)]);
+          if (!got.rows[0].ok) {
+            tally.skipped++;
+            await c.query("RELEASE SAVEPOINT mm_vida_lote");
+            continue;
+          }
+          const r = await MeuMundoLifeService.lifeTx(c, idUser, null);
+          await c.query("RELEASE SAVEPOINT mm_vida_lote");
+          afters.push(r.after);
+          tally.done++;
+        } catch (err) {
+          tally.failed++;
+          await c.query("ROLLBACK TO SAVEPOINT mm_vida_lote");
+          log.warn("life.batch_one_fail", { message: err.message });
+        }
+      }
+      await c.query("COMMIT");
+    } catch (err) {
+      await c.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      c.release();
+    }
+    for (const after of afters) {
+      try {
+        after();
+      } catch (err) {
+        log.warn("life.batch_after_fail", { message: err.message });
+      }
+    }
+    return tally;
+  }
+
+  /**
+   * O corpo do withLife, dentro de uma transação já aberta e com a trava da vida da pessoa.
+   * Devolve { failed } (o act recusou: quem chamou desfaz) ou { out, after, idCharacter } —
+   * `after` manda os avisos (sala, caixa, recibos) e só roda depois do COMMIT.
+   */
+  static async lifeTx(c, idUser, act = null) {
+    const now = Date.now();
+    // A7: as moedas do jogo SÃO a Verde Esmeralda (carteira da Freelandoo).
+    // ctx.coins = saldo de Esmeralda + a fração guardada em tb_mm_wallet; no
+    // fim, a diferença inteira vira linha no ledger (settleEmerald).
+    const purse = await openEmerald(c, idUser);
+    let coins = purse.start + purse.frac;
+    let row = await MeuMundoLifeStorage.lockLatest(c, idUser);
+    // Geladeira (mig 301): travada junto (a carteira já serializa a pessoa).
+    const pantry0 = await MeuMundoLifeStorage.pantry(c, idUser);
+    const pantry = { ...pantry0 };
+    const events = [];
+    // B3: a classe do jogador dá a espécie de quem não tem (e do primeiro personagem).
+    const clan0 = (await c.query(`SELECT clan, sex, line FROM tb_mm_clan WHERE id_user = $1`, [idUser])).rows[0] || { clan: null, sex: null, line: null };
+    if (await MeuMundoLifeStorage.claimPantrySeed(c, idUser)) {
+      // VS5: o kit de chegada vem na dieta da classe (Vampiro: sangue)
+      for (const [id, n] of Object.entries(Life.starterFor(Life.dietOf(clan0.clan)))) pantry[id] = Math.min(Life.FRIDGE.MAX_STACK, (pantry[id] || 0) + n);
+    }
+    if (!row) {
+      const s0 = Life.birth(crypto.randomInt(1, 2 ** 31 - 1), now);
+      row = await MeuMundoLifeStorage.insert(c, idUser, await MeuMundoLifeStorage.nextGeneration(c, idUser), s0, {
+        // 07/12 (mig 483): a linha escolhida (Brasa, Bruxa…) vale antes da classe
+        species: clan0.line || clan0.clan || null,
+        sex: clan0.sex || null,
+        genetics: CharacterService().geneticsOf(s0, {}, clan0.line || clan0.clan || null),
+      });
+      events.push({ at: now, kind: "born", data: { generation: row.generation } });
+    }
+    // B3: personagens a entregar (conversão da mig 340, prêmios, presentes) vão para a cápsula.
+    await CharacterService().claimGrants(c, idUser, now, row ? Soul.soulOf(rowToState(row)).temper : null);
+    const s = rowToState(row);
+    // AGE (03/12/2026): a idade conta o XP do personagem em vitórias de referência
+    s._expWins = Adv.expWins(await charXp(c, row.id_character));
+    // mm3d-72: a alma antes da simulação (o comilão tem o apetite do corpo no alto)
+    Soul.soulOf(s);
+    // Admin (testes): energia infinita, nunca exausto, fôlego sem fim (vale também no tempo fora do jogo).
+    const admin = MeuMundoLifeService.adminPerks && (await AuthStorage.isAdmin(c, idUser));
+    if (admin) Life.adminTopUp(s);
+    // A carteira entra na simulação: o trabalho rende e a rotina compra comida.
+    const wallet = { coins, workCap: purse.workCap };
+    // VS5: a dieta da espécie do personagem ativo (Raposa: carne; Vampiro: sangue; o resto come tudo)
+    const diet = Life.dietOf(speciesOf(row.species, clan0.clan));
+    // 03/12: deus gasta 10% menos energia em tudo (vida, luta, minijogo) — Life.energySpend
+    s._god = Chars.speciesById(speciesOf(row.species, clan0.clan))?.kind === "god";
+    // LONGEVITY (10/12/2026): a base da expectativa pela espécie (linhas contam como a classe)
+    s._kind = longevityKind(speciesOf(row.species, clan0.clan));
+    // CLASSE (10/12/2026): a classe do indivíduo dá a faixa do vigor (quem é de antes ganha a sua gravada uma vez)
+    await CharacterService().ensureRank(c, row, speciesOf(row.species, clan0.clan), now);
+    s._rank = CharacterService().rankOf(row, speciesOf(row.species, clan0.clan));
+    const sim = Life.simulate(s, now, wallet, pantry, diet);
+    events.push(...sim.events);
+    if (admin) Life.adminTopUp(s);
+    coins = wallet.coins;
+    // janela de testes do admin: Esmeralda infinita — o saldo real não desce (ganho entra)
+    const rich = admin && isRichWindow(now);
+    const base = coins;
+    if (rich) coins += RICH;
+    const ctx = { now, row, coins, events, client: c, pantry, diet, rich };
+    const extra = act ? await act(s, ctx) : {};
+    if (extra && extra.error) return { failed: extra };
+    // F2 (lore v2): refeições e horas úteis de treino/estudo do diário viram XP do treinador
+    const trainerReceipt = await require("./MeuMundoTrainerService").fromLife(c, idUser, row.id_character, [...sim.days, s.dayAcc], now);
+    const idCharacter = ctx.newRow ? ctx.newRow.id_character : row.id_character;
+    const state = ctx.newState || s;
+    if (ctx.newState && ctx.newRow) ctx.newState._rank = CharacterService().rankOf(ctx.newRow, speciesOf(ctx.newRow.species, clan0.clan));
+    // mm3d-72: a alma sente o que aconteceu (afeto, desejos) — eventos da simulação + o que a pessoa fez agora
+    const soulRes = Soul.applyEvents(s, events, now);
+    events.push(...soulRes.events);
+    if (ctx.newState) Soul.soulOf(ctx.newState);
+    const nickname = await MeuMundoLifeStorage.nickname(c, idUser);
+    Life.noteSleep(s, now);
+    const care = ctx.felt ? [careReceipt(`${idCharacter}:eat:${now}`, now, ctx.felt)] : [];
+    // Acordou: fica guardado até a pessoa estar no jogo para ver.
+    if (s.woke && presence.get(idUser)) {
+      const { at, ...felt } = s.woke;
+      care.push(careReceipt(`${idCharacter}:woke:${at}`, at, felt));
+      delete s.woke;
+    }
+    const needs0 = Life.snapshot(state, now).needs;
+    // mm3d-72 ("Putz! A geladeira tá vazia!"): sem comida nenhuma na geladeira — 03/12: conta só o que
+    // a dieta do personagem ativo come (o par de sangue ou do Céu vale pelo id da Raposa, slotOf)
+    const dietNow = Life.dietOf(speciesOf((ctx.newRow || row).species, clan0.clan));
+    const fridgeEmpty =
+      state.status === "alive" &&
+      !Object.entries(pantry).some(([id, n]) => n > 0 && Soul.FOODS.includes(Life.slotOf(id)) && Life.canEat(Life.ITEM_BY_ID.get(id), dietNow));
+    const needsNow = fridgeEmpty ? [...needs0, { id: "fridge_empty", level: 4 }].sort((x, y) => x.level - y.level) : needs0;
+    const notices = await recordNotices(c, idUser, row.id_character, needsNow, [
+      ...events,
+      ...(ctx.newEvents || []),
+    ]);
+    // O hóspede da linha travada sempre é gravado (vivo, ou como estava ao
+    // morrer); o novo (newcomer) já nasceu gravado pelo insert.
+    await MeuMundoLifeStorage.save(c, row.id_character, s);
+    for (const d of sim.days) await MeuMundoLifeStorage.upsertDay(c, row.id_character, d, d.condition, true);
+    await MeuMundoLifeStorage.upsertDay(c, row.id_character, s.dayAcc, Life.dayCondition(s.dayAcc), false);
+    if (ctx.newRow) await MeuMundoLifeStorage.upsertDay(c, idCharacter, state.dayAcc, Life.dayCondition(state.dayAcc), false);
+    await MeuMundoLifeStorage.insertEvents(c, row.id_character, events);
+    if (ctx.newEvents) await MeuMundoLifeStorage.insertEvents(c, idCharacter, ctx.newEvents);
+    const emerald = await settleEmerald(c, idUser, purse, rich ? Math.max(base, ctx.coins - RICH) : Math.max(0, ctx.coins), sim.earned, ctx.what);
+    if (rich) emerald.balance += RICH;
+    await MeuMundoLifeStorage.setCoins(c, idUser, emerald.frac);
+    await MeuMundoLifeStorage.savePantry(c, idUser, pantry0, pantry);
+    // O que a sala desenha (B3): o corpo da espécie do personagem ativo (ou a condição).
+    const avatar = await MeuMundoStorage.getBody(c, idUser);
+    // as cores do personagem padrão saíram (2026-11-14): ninguém é pintado
+    const look = "";
+    // T3/B7 (migs 334/335): o PODER do hóspede, recalculado a cada mudança da vida
+    // (regra gerada do front: src/utils/meuMundoPower.js; soma simples do permanente).
+    const { power, surge } = await MeuMundoPowerService().refreshWith(c, idUser, idCharacter, state, now);
+    const cur = ctx.newRow || row;
+    const snap0 = {
+      generation: cur.generation,
+      // B3: quem é este personagem (certificado, espécie, linhagem)
+      identity: {
+        id: cur.id_character,
+        serial: Number(cur.serial) || null,
+        serialText: Chars.serialText(cur.serial),
+        certCode: cur.cert_code || null,
+        species: speciesOf(cur.species, clan0.clan),
+        sex: Chars.speciesSex(speciesOf(cur.species, clan0.clan), cur.sex || clan0.sex),
+        lineage: cur.lineage_gen || 1,
+        origin: cur.origin || "hospede",
+        // CLASSE (10/12/2026): E … divine ("Mítica"); o cliente só desenha
+        rank: CharacterService().rankOf(cur, speciesOf(cur.species, clan0.clan)),
+      },
+      bornAt: new Date(cur.born_at).toISOString(),
+      deathSeen: !!cur.death_seen_at || !!ctx.deathSeen,
+      ...Life.snapshot(state, now),
+      needs: needsNow,
+      // mm3d-72: personalidade, afeto, gosta/odeia, desejo e como ele chama o dono
+      soul: { ...Soul.view(state, now), nickname, felt: soulRes.delta },
+      power,
+    };
+    const snap = admin ? Life.adminView(snap0) : snap0;
+    // Altura de agora (B3): 1 m ao nascer → jovem em 30 dias de vida ativa → adulto até a
+    // altura final da espécie (utils/meuMundoCharacters.js speciesHeight).
+    const height = characterHeight({ species: cur.species, sex: cur.sex, clan: clan0.clan, clanSex: clan0.sex, growth: state.growth }, now);
+    const out = {
+      now: new Date(now).toISOString(),
+      character: snap,
+      height,
+      // `coins` = Esmeralda (nome antigo da chave mantido para o aparelho);
+      // `polens` = Gold quando a ação mexeu nele.
+      wallet: { coins: emerald.balance, emerald: emerald.balance, ...(ctx.polens != null ? { polens: ctx.polens, gold: ctx.polens } : {}) },
+      avatar,
+      look,
+      // 03/12: o que o personagem ativo come (carne | sangue | deus; null = tudo) — o Empório e o balcão filtram por aqui
+      diet: dietNow,
+      fridge: Object.fromEntries(Object.entries(pantry).filter(([, n]) => n > 0)),
+      ...(extra || {}),
+    };
+    const after = () => {
       notifyRoom(idUser, {
         pace: snap.pace,
         status: snap.status,
@@ -477,13 +565,8 @@ class MeuMundoLifeService {
       for (const n of notices) require("./MeuMundoInboxService").push(idUser, n);
       for (const r of care) presence.send(idUser, "receipt", r);
       if (trainerReceipt) presence.send(idUser, "trainer", { trainer: trainerReceipt.deltas.trainer });
-      return out;
-    } catch (err) {
-      await c.query("ROLLBACK").catch(() => {});
-      throw err;
-    } finally {
-      c.release();
-    }
+    };
+    return { out, after, idCharacter };
   }
 
   /** GET /life — estado de agora + diário e linha do tempo + catálogo. */

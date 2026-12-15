@@ -35,8 +35,9 @@ async function resetMine(idUser, body = {}) {
       await c.query("ROLLBACK");
       return fail("Só administradores", "admin", 403);
     }
-    // a mesma trava da alocação de casas: ninguém pega a casa no meio do zerar
-    await c.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, ["meu_mundo:alocacao"]);
+    // a mesma trava da alocação de casas (S13: a da pessoa): ela não muda de casa no meio do zerar;
+    // a casa só fica livre para os outros quando a residência apagada aqui for gravada
+    await MeuMundoStorage.lockUser(c, idUser);
 
     // casa em que mora: volta ao nível inicial e sem pintura (fica livre quando a residência sai)
     const houses = await c.query(
