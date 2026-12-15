@@ -2,19 +2,22 @@
 
 class MeuMundoChatStorage {
   /** A sala do Global do jogo (uma só, índice único da mig 303). */
-  static async ensureRoom(conn) {
-    const found = await conn.query(
-      `SELECT * FROM public.tb_chat_room WHERE type = 'meu_mundo' AND status = 'active' LIMIT 1`
-    );
+  /**
+   * Sala ativa do Global do jogo pelo `internal_name` (S10: uma por servidor;
+   * `meu_mundo_global` = a de sempre, de quem roda sem GAME_SERVER_ID).
+   */
+  static async ensureRoom(conn, key = "meu_mundo_global", name = "Meu Mundo") {
+    const sel = `SELECT * FROM public.tb_chat_room
+                  WHERE type = 'meu_mundo' AND status = 'active' AND internal_name = $1 LIMIT 1`;
+    const found = await conn.query(sel, [key]);
     if (found.rows[0]) return found.rows[0];
     await conn.query(
       `INSERT INTO public.tb_chat_room (type, instance_number, max_users, display_name, internal_name, status)
-       VALUES ('meu_mundo', 1, 100000, 'Meu Mundo', 'meu_mundo_global', 'active')
-       ON CONFLICT DO NOTHING`
+       VALUES ('meu_mundo', 1, 100000, $2, $1, 'active')
+       ON CONFLICT DO NOTHING`,
+      [key, name]
     );
-    const again = await conn.query(
-      `SELECT * FROM public.tb_chat_room WHERE type = 'meu_mundo' AND status = 'active' LIMIT 1`
-    );
+    const again = await conn.query(sel, [key]);
     return again.rows[0] || null;
   }
 

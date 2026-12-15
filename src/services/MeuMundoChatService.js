@@ -16,11 +16,26 @@ const MeuMundoChatStorage = require("../storages/MeuMundoChatStorage");
 const ProfileStorage = require("../storages/ProfileStorage");
 const presence = require("../realtime/meuMundoPresence");
 const gameBridge = require("../realtime/gameBridge");
+const chatGate = require("../realtime/meuMundoChatGate");
 const { toLine, authorOf, recipients, bubbleText } = require("../utils/meuMundoChat");
 
 const fail = (error, code, statusCode) => ({ error, code, statusCode });
 const SID = /^[A-Za-z0-9_-]{4,64}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// S10: o Global é por servidor — cada processo de jogo tem a sua sala (com
+// GAME_SERVER_ID; sem ele, a sala de sempre). Guardada em memória: a sala não muda.
+const roomKey = () => (process.env.GAME_SERVER_ID ? `meu_mundo_global:${process.env.GAME_SERVER_ID}` : "meu_mundo_global");
+const roomName = () =>
+  process.env.GAME_SERVER_ID ? `Meu Mundo · ${process.env.GAME_SERVER_NAME || process.env.GAME_SERVER_ID}` : "Meu Mundo";
+let roomCache = null;
+async function globalRoom() {
+  const key = roomKey();
+  if (roomCache && roomCache.key === key) return roomCache.room;
+  const room = await MeuMundoChatStorage.ensureRoom(pool, key, roomName());
+  if (room) roomCache = { key, room };
+  return room;
+}
 
 function blockedWith(pairs, userId) {
   const out = new Set();
@@ -33,7 +48,7 @@ function blockedWith(pairs, userId) {
 
 class MeuMundoChatService {
   static async history(userId, query = {}) {
-    const room = await MeuMundoChatStorage.ensureRoom(pool);
+    const room = await globalRoom();
     if (!room) return fail("Chat indisponível", "unavailable", 503);
     // Cursor inválido vira erro do Postgres (500) lá dentro: recusa aqui.
     const before = query.before != null && query.before !== "" ? String(query.before) : null;
@@ -56,8 +71,14 @@ class MeuMundoChatService {
   }
 
   static async send(userId, body = {}) {
-    const room = await MeuMundoChatStorage.ensureRoom(pool);
-    if (!room) return fail("Chat indisponível", "unavailable", 503);
+    // S10: a trava vem antes de qualquer banco (1 a cada 3 s, modo lento, silêncio).
+    const no = chatGate.check(userId);
+    if (no) return no;
+    const room = await globalRoom();
+    if (!room) {
+      chatGate.undo(userId);
+      return fail("Chat indisponível", "unavailable", 503);
+    }
     const id_profile = await ProfileStorage.getUserAccountProfileId(pool, userId);
     const r = await ChatService.sendMessage(
       { id_user: userId },
@@ -68,14 +89,17 @@ class MeuMundoChatService {
     // Moderação recusou: `code` = a ação (block / mute_temp / review) — o painel
     // do jogo diferencia "bloqueada", "silenciado" e "em análise" por ele.
     if (r.error) return r.moderation_action ? { ...r, code: r.moderation_action } : r;
-    if (!r.message) return fail("Mensagem não enviada", "failed", 500);
+    if (!r.message) {
+      chatGate.undo(userId);
+      return fail("Mensagem não enviada", "failed", 500);
+    }
 
     const pairs = await MeuMundoChatStorage.blockPairs(pool, userId);
     const cut = blockedWith(pairs, userId);
     const mm = require("../realtime/meuMundo");
     for (const u of recipients(presence.onlineUsers(), userId, pairs)) {
       const line = toLine(r.message, { viewerId: u, sessionOf: (a) => mm.sessionOf(u, a) });
-      if (line) mm.pushChat(u, line);
+      if (line) chatGate.enqueue(u, line); // S10: sai na rodada de 100 ms
     }
     mm.sayInRoom(userId, bubbleText(r.message.content), (u) => !cut.has(String(u)));
     return { line: toLine(r.message, { viewerId: userId }) };
@@ -83,7 +107,7 @@ class MeuMundoChatService {
 
   static async report(userId, messageId, body = {}) {
     if (!UUID.test(String(messageId || ""))) return fail("Mensagem não encontrada", "gone", 404);
-    const room = await MeuMundoChatStorage.ensureRoom(pool);
+    const room = await globalRoom();
     if (!room) return fail("Chat indisponível", "unavailable", 503);
     // Pelo jogo só se denuncia mensagem do Global do jogo.
     if (!(await MeuMundoChatStorage.messageInRoom(pool, messageId, room.id_chat_room))) {

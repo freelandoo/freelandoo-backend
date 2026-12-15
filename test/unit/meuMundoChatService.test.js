@@ -33,6 +33,9 @@ stub("realtime/gameBridge.js", {
   crossProcess: () => false,
   deliver: (to, type, p) => { w.direct.push([to, p.from, { conversationId: p.c, name: p.n, text: p.t }, type]); return true; },
 });
+// S10: as travas têm teste próprio (s10ChatGate); aqui sempre deixam passar e a
+// fila de 100 ms entrega na hora.
+stub("realtime/meuMundoChatGate.js", { check: () => null, undo: () => {}, enqueue: (u, line) => w.pushed.push([u, line]) });
 stub("realtime/meuMundoPresence.js", { onlineUsers: () => w.online, get: (u) => (w.online.includes(u) ? { room: {} } : null) });
 stub("storages/MeuMundoChatStorage.js", {
   ensureRoom: async () => ({ id_chat_room: "00000000-0000-4000-8000-000000000001", type: "meu_mundo" }),

@@ -43,6 +43,7 @@ const MeuMundoStorage = require("../storages/MeuMundoStorage");
 const MeuMundoVisitStorage = require("../storages/MeuMundoVisitStorage");
 const MeuMundoVehicleStorage = require("../storages/MeuMundoVehicleStorage");
 const presence = require("./meuMundoPresence");
+const chatGate = require("./meuMundoChatGate");
 const lastPlace = require("./meuMundoLastPlace");
 const jetpack = require("./meuMundoJetpack");
 const paint = require("./meuMundoPaint");
@@ -412,6 +413,8 @@ class BairroRoom extends Room {
     // todas os personagens andando na sala. Sem a variável, nada disto existe.
     if (testBotsOn()) this.testBots = new TestBots(this, { Player, step });
     this.onMessage("in", (client, msg) => this.onIntent(client, msg));
+    // S10: o cliente novo avisa que entende o Global em lista ("chats", 1 por rodada de 100 ms).
+    this.onMessage("chatv", (client) => chatGate.noteClient(client, { chatBatch: 1 }));
     this.onMessage("car", (client, msg) => this.onCar(client, msg));
     this.onMessage("drive", (client, msg) => this.onDrive(client, msg));
     this.onMessage("tune", (client, msg) => this.onTune(client, msg));
@@ -1153,6 +1156,8 @@ class CasaRoom extends Room {
     // vale neste layout (o nível mudou depois) vai para a entrada.
     if (this.def) for (const v of await MeuMundoVehicleStorage.listInHouse(pool, this.houseId)) this.addRide(v.id, v);
     this.onMessage("in", (client, msg) => this.onIntent(client, msg));
+    // S10: o cliente novo avisa que entende o Global em lista ("chats", 1 por rodada de 100 ms).
+    this.onMessage("chatv", (client) => chatGate.noteClient(client, { chatBatch: 1 }));
     this.onMessage("sit", (client, msg) => this.onSit(client, msg));
     this.onMessage("stand", (client) => this.onStand(client));
     this.onMessage("bed", (client, msg) => this.onBed(client, msg));
