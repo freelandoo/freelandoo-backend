@@ -79,9 +79,11 @@ function mounted(role) {
 }
 
 const GAME = ["/meu-mundo/admin", "/meu-mundo/public"];
+// S5: a lista de servidores sobe em todos os papéis, logo depois de /ready.
+const SERVERS = "/meu-mundo/servers";
 
-test("rotas: game monta só /health, /ready e as do jogo", () => {
-  assert.deepStrictEqual(mounted("game"), ["GET /health", "GET /ready", ...GAME]);
+test("rotas: game monta só /health, /ready, a lista de servidores e as do jogo", () => {
+  assert.deepStrictEqual(mounted("game"), ["GET /health", "GET /ready", SERVERS, ...GAME]);
 });
 
 test("rotas: site monta tudo menos as do jogo", () => {
@@ -90,6 +92,7 @@ test("rotas: site monta tudo menos as do jogo", () => {
   assert.ok(site.includes("/auth"));
   assert.ok(site.includes("/communities"));
   assert.ok(site.includes("GET /health") && site.includes("GET /ready"));
+  assert.deepStrictEqual(site.slice(0, 3), ["GET /health", "GET /ready", SERVERS]);
 });
 
 test("rotas: all (e sem papel) = site + jogo, na MESMA ordem de antes", () => {

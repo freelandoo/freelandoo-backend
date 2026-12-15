@@ -74,6 +74,7 @@ const polenRoutes = require("./polen.routes");
 const adminPolenRoutes = require("./adminPolen.routes");
 const meuMundoAdminRoutes = require("./meuMundoAdmin.routes");
 const meuMundoPublicRoutes = require("./meuMundoPublic.routes");
+const meuMundoServersRoutes = require("./meuMundoServers.routes");
 const adminWhatsappRoutes = require("./adminWhatsapp.routes");
 const manifestationRoutes = require("./manifestation.routes");
 const manifestationAdminRoutes = require("./manifestationAdmin.routes");
@@ -192,6 +193,10 @@ module.exports = (app, { role = "all" } = {}) => {
     }
     return res.json({ status: "ready" });
   });
+
+  // Lista de servidores do jogo (S5): em todos os papéis — a tela vem antes de o
+  // jogador escolher um servidor, então o site também responde.
+  app.use("/meu-mundo/servers", meuMundoServersRoutes);
 
   // Processo só do jogo: `/health`, `/ready` e as rotas do Meu Mundo; nada do site.
   if (!runsSite(role)) {

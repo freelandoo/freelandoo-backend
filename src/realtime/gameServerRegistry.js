@@ -88,15 +88,23 @@ const SQL_BEAT = `
 
 // Duas escritas disjuntas na mesma tabela: sai quem não está mais aqui; entra (ou
 // muda de servidor) quem está. Só ids que existem em tb_user (robôs de teste não).
+// S5: quem entrou ou mudou neste batimento (o RETURNING só traz essas linhas; quem
+// continua no mesmo servidor não passa pelo DO UPDATE) vira o "último servidor".
 const SQL_PLAYERS = `
   WITH del AS (
     DELETE FROM public.mm_player_server
      WHERE server_id = $1 AND NOT (id_user = ANY($2::uuid[]))
+  ), ins AS (
+    INSERT INTO public.mm_player_server (id_user, server_id)
+    SELECT u.id_user, $1 FROM public.tb_user u WHERE u.id_user = ANY($2::uuid[])
+    ON CONFLICT (id_user) DO UPDATE SET server_id = EXCLUDED.server_id, desde = now()
+     WHERE mm_player_server.server_id <> EXCLUDED.server_id
+    RETURNING id_user, server_id
   )
-  INSERT INTO public.mm_player_server (id_user, server_id)
-  SELECT u.id_user, $1 FROM public.tb_user u WHERE u.id_user = ANY($2::uuid[])
-  ON CONFLICT (id_user) DO UPDATE SET server_id = EXCLUDED.server_id, desde = now()
-   WHERE mm_player_server.server_id <> EXCLUDED.server_id`;
+  INSERT INTO public.mm_player_last_server (id_user, server_id, em)
+  SELECT id_user, server_id, now() FROM ins
+  ON CONFLICT (id_user) DO UPDATE SET server_id = EXCLUDED.server_id, em = EXCLUDED.em
+   WHERE mm_player_last_server.server_id <> EXCLUDED.server_id`;
 
 const SQL_OFF = `UPDATE public.mm_game_server SET status = 'off', jogadores = 0 WHERE id = $1`;
 const SQL_OFF_PLAYERS = `DELETE FROM public.mm_player_server WHERE server_id = $1`;
