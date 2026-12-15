@@ -2490,6 +2490,42 @@ async function leaveForSwitch(userId) {
   return { left: !!p, scene };
 }
 
+/**
+ * S9 (troca de vaga): quem pode receber o pedido de troca e em que ordem. Nunca quem
+ * está em minijogo, em duelo ou perseguido/lutando com monstro ou deus. `first` =
+ * parado (sem comando de andar e quase sem velocidade, a pé ou no carro) ou sozinho
+ * na sala (casa vazia, rua sem mais ninguém): esses recebem o aviso antes.
+ */
+const SWAP_STILL_SPEED = 0.3;
+function swapCandidates(exclude = []) {
+  const skip = new Set(exclude.map(String));
+  for (const m of ["Jetpack", "Paint", "Corrida", "Noturno", "Gincana"]) {
+    for (const u of require(`./meuMundo${m}`).playingUsers()) skip.add(String(u));
+  }
+  const out = [];
+  for (const u of presence.onlineUsers()) {
+    if (skip.has(String(u))) continue;
+    const p = presence.get(u);
+    const room = p && p.room;
+    const sid = p && p.sessionId;
+    const s = room && room.sim && room.sim.get(sid);
+    if (!s) continue;
+    if (room.duels && room.duels.busy(sid)) continue;
+    if (room.mobDirector && (room.mobDirector.isEngaged(sid) || room.mobDirector.godTarget(sid))) continue;
+    const it = s.intent || {};
+    const b = s.veh || s.body || {};
+    const still = !it.x && !it.z && Math.hypot(b.vx || 0, b.vz || 0) < SWAP_STILL_SPEED;
+    const alone = room.sim.size === 1;
+    out.push({ userId: String(u), first: still || alone, still, alone });
+  }
+  return out;
+}
+
+/** S9: envia uma mensagem pela sala em que a pessoa está (false = não está aqui). */
+function sendToPlayer(userId, type, payload) {
+  return presence.send(String(userId), type, payload);
+}
+
 /** A vida do usuário mudou (MeuMundoLifeService): leva à sala em que ele está e avisa o cliente. */
 function applyLife(userId, life) {
   const p = presence.get(userId);
@@ -2656,6 +2692,8 @@ const _centerTiming = timing;
 module.exports = {
   init,
   leaveForSwitch,
+  swapCandidates,
+  sendToPlayer,
   settleWrites,
   broadcastStatue,
   reserveSeat,

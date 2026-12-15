@@ -25,6 +25,7 @@ const DEFAULT_PUBLIC = 1500;
 const DEFAULT_INVITE = 100;
 const PUBLIC_HOLD_MS = 30 * 1000; // reserva do Colyseus (20 s) + folga
 const INVITE_HOLD_MS = 60 * 1000;
+const SWAP_HOLD_MS = 30 * 1000; // S9: vaga guardada para quem pediu a troca
 const INVITE_TTL_MS = 10 * 60 * 1000;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -98,6 +99,37 @@ function admit(userId, now = Date.now()) {
     return null;
   }
   return { ...FULL };
+}
+
+/**
+ * S9: o servidor está lotado para quem chega pela porta pública (`admit` recusaria)?
+ * É a condição para pedir uma troca de vaga.
+ */
+function isFull(userId = null, now = Date.now()) {
+  if (!state) return false;
+  const id = userId == null ? null : String(userId);
+  const { inside, total } = snapshot(now);
+  if (id && (inside.has(id) || pending.has(id))) return false;
+  return total >= state.vagaPublica;
+}
+
+/**
+ * S9 (troca de vaga): alguém daqui aceitou trocar de servidor para `userId` entrar.
+ * A vaga fica guardada por 30 s acima de qualquer limite (quem aceitou sai na mesma
+ * hora, então a soma não cresce). Síncrono, como a porta: nenhuma entrada pública
+ * passa no meio.
+ */
+function holdSwap(userId, now = Date.now()) {
+  if (!state) return null;
+  const until = now + SWAP_HOLD_MS;
+  pending.set(String(userId), { until, invite: true, swap: true });
+  return new Date(until).toISOString();
+}
+
+/** S9: a troca não aconteceu (quem aceitou não pôde sair) → a vaga guardada volta. */
+function dropHold(userId) {
+  const p = pending.get(String(userId));
+  if (p && p.swap) pending.delete(String(userId));
 }
 
 /** Quantos estão contando agora e os limites (para status e testes). */
@@ -195,6 +227,10 @@ module.exports = {
   PUBLIC_HOLD_MS,
   INVITE_HOLD_MS,
   INVITE_TTL_MS,
+  SWAP_HOLD_MS,
+  isFull,
+  holdSwap,
+  dropHold,
   configure,
   setLimits,
   enabled,

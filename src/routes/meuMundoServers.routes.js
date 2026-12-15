@@ -16,6 +16,7 @@ const MeuMundoServerListService = require("../services/MeuMundoServerListService
 const MeuMundoServerInviteService = require("../services/MeuMundoServerInviteService");
 const MeuMundoServerFriendService = require("../services/MeuMundoServerFriendService");
 const MeuMundoServerSwitchService = require("../services/MeuMundoServerSwitchService");
+const MeuMundoSlotSwapService = require("../services/MeuMundoSlotSwapService");
 
 const router = Router();
 const jogador = [authMiddleware, roleMiddleware("Administrator", { audit: false })];
@@ -66,6 +67,33 @@ router.post(
   "/sair",
   ...jogador,
   asyncHandler(async (req, res) => reply(res, await MeuMundoServerSwitchService.sair(req.user.id_user))),
+);
+
+// S9: troca de vaga. Pedido e aceite vão ao processo do servidor CHEIO (a memória e a
+// contagem dele decidem). Sem GAME_SERVER_ID = 409 `no_game_server`.
+router.post(
+  "/troca",
+  ...jogador,
+  asyncHandler(async (req, res) => reply(res, await MeuMundoSlotSwapService.pedir(req.user.id_user, req.body || {}))),
+);
+
+router.post(
+  "/troca/:id/aceitar",
+  ...jogador,
+  asyncHandler(async (req, res) => reply(res, await MeuMundoSlotSwapService.aceitar(req.user.id_user, req.params.id))),
+);
+
+router.post(
+  "/troca/:id/cancelar",
+  ...jogador,
+  asyncHandler(async (req, res) => reply(res, await MeuMundoSlotSwapService.cancelar(req.user.id_user, req.params.id))),
+);
+
+// S9: títulos cosméticos do jogo (a recompensa da troca). Só leitura do banco: todos os papéis.
+router.get(
+  "/titulos",
+  ...jogador,
+  asyncHandler(async (req, res) => reply(res, await MeuMundoSlotSwapService.titulos(req.user.id_user))),
 );
 
 module.exports = router;
