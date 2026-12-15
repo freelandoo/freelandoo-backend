@@ -22,6 +22,7 @@ const { shapeRow } = require("./portfolioFeed/PortfolioFeedService");
 const { isMinorUser, assertMinorPermission } = require("../utils/supervision");
 const { STICKERS, REACTIONS, CHESTS, MESSAGE_MAX } = require("../utils/feedGifts");
 const { createLogger, runWithLogs } = require("../utils/logger");
+const { leaderOnly } = require("../utils/schedulerLeader");
 
 const log = createLogger("FeedInterativoService");
 
@@ -618,7 +619,9 @@ class FeedInterativoService {
 
   static startCapsuleWorker() {
     if (capsuleTimer) return;
+    // auditoria global F6a-2: só a instância líder entrega cápsulas.
     const tick = () =>
+      leaderOnly() &&
       FeedInterativoService.deliverDueCapsules().catch((err) => log.warn("capsule.tick_fail", { message: err?.message }));
     capsuleTimer = setInterval(tick, CAPSULE_TICK_MS);
     capsuleTimer.unref?.();

@@ -101,3 +101,20 @@ test("desligamento: draining, passos em ordem, exit 0", async () => {
   assert.deepEqual(order, ["close", "jobs", "pool"]);
   assert.equal(code, 0);
 });
+
+test("leaderOnly: sem agendador registrado libera; com agendador segue a liderança", async () => {
+  const mod = require("../../src/utils/schedulerLeader");
+  assert.equal(mod.leaderOnly(), true);
+  const db = fakeDb();
+  const other = createScheduler({ pool: db.pool("o"), enabled: true, retryMs: 1e9 });
+  await other._tryAcquire();
+  const s = createScheduler({ pool: db.pool("s"), enabled: true, retryMs: 1e9 });
+  mod.setProcessScheduler(s);
+  assert.equal(mod.leaderOnly(), false, "não líder");
+  await other.stop({ waitMs: 10 });
+  await s._tryAcquire();
+  assert.equal(mod.leaderOnly(), true, "virou líder");
+  await s.stop({ waitMs: 10 });
+  assert.equal(mod.leaderOnly(), false, "desligando");
+  mod.setProcessScheduler(null);
+});

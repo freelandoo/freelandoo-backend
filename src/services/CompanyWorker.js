@@ -28,6 +28,7 @@ const cnpjProvider = require("../integrations/companyProvider/cnpj");
 const website = require("../integrations/companyProvider/website");
 const FeatureFlagService = require("./FeatureFlagService");
 const { createLogger } = require("../utils/logger");
+const { leaderOnly } = require("../utils/schedulerLeader");
 
 const log = createLogger("CompanyWorker");
 
@@ -260,10 +261,13 @@ class CompanyWorker {
     // O primeiro tique espera: no boot o processo ainda está subindo migrations
     // e conexões, e uma varredura do Overpass no primeiro segundo disputaria
     // tudo isso.
-    setTimeout(() => this.tick(), 45 * 1000);
-    tickTimer = setInterval(() => this.tick(), TICK_MS);
-    maintenanceTimer = setInterval(() => this.maintenance(), MAINTENANCE_MS);
-    setTimeout(() => this.maintenance(), 11 * 60 * 1000);
+    // auditoria global F6a-2: só a instância líder varre (o Overpass é externo).
+    const tick = () => leaderOnly() && this.tick();
+    const maint = () => leaderOnly() && this.maintenance();
+    setTimeout(tick, 45 * 1000);
+    tickTimer = setInterval(tick, TICK_MS);
+    maintenanceTimer = setInterval(maint, MAINTENANCE_MS);
+    setTimeout(maint, 11 * 60 * 1000);
   }
 
   static stop() {

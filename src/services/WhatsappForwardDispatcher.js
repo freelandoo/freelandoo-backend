@@ -20,6 +20,7 @@ const pool = require("../databases");
 const WhatsappForwardStorage = require("../storages/WhatsappForwardStorage");
 const secretBox = require("../utils/secretBox");
 const { createLogger } = require("../utils/logger");
+const { leaderOnly } = require("../utils/schedulerLeader");
 
 const log = createLogger("WhatsappForwardDispatcher");
 
@@ -85,6 +86,7 @@ class WhatsappForwardDispatcher {
 
   static startSweeper() {
     const tick = async () => {
+      if (!leaderOnly()) return; // auditoria global F6a-2: só a instância líder
       try {
         for (const d of await WhatsappForwardStorage.listDue(pool, 50)) await attempt(d);
       } catch (err) {

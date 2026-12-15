@@ -21,6 +21,7 @@ const NotificationService = require("./NotificationService");
 const FraudService = require("./FraudService");
 const { isMinorUser, hasMinorPermission } = require("../utils/supervision");
 const { createLogger, runWithLogs } = require("../utils/logger");
+const { leaderOnly } = require("../utils/schedulerLeader");
 
 const log = createLogger("ResidenceService");
 
@@ -496,6 +497,7 @@ class ResidenceService {
     const SIX_HOURS = 6 * 60 * 60 * 1000;
     this.sweepExpiredClaims().catch(() => {});
     const timer = setInterval(() => {
+      if (!leaderOnly()) return; // auditoria global F6a-2: só a instância líder
       this.sweepExpiredClaims().catch(() => {});
     }, SIX_HOURS);
     if (typeof timer.unref === "function") timer.unref();

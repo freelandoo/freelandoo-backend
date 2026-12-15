@@ -14,6 +14,7 @@
 const { brDate } = require("../tax/TaxEngine");
 const Nfse = require("./NfseQueueService");
 const { createLogger } = require("../../utils/logger");
+const { leaderOnly } = require("../../utils/schedulerLeader");
 
 const log = createLogger("HabitualityService");
 const ONE_HOUR = 60 * 60 * 1000;
@@ -224,6 +225,7 @@ function startSweeper() {
   const pool = require("../../databases");
   const NotificationService = require("../NotificationService");
   const tick = async () => {
+    if (!leaderOnly()) return; // auditoria global F6a-2: só a instância líder
     try {
       const r = await scan(pool, currentMonth(), { notify: (x) => NotificationService.notifyFiscalHabituality(x) });
       if (r.flagged) log.info("habituality.tick", r);

@@ -10,6 +10,7 @@ const bootLog = createLogger("boot");
 const { createScheduler } = require("./src/utils/schedulerLeader");
 const gracefulShutdown = require("./src/utils/gracefulShutdown");
 const jobs = createScheduler({ pool: require("./src/databases") });
+require("./src/utils/schedulerLeader").setProcessScheduler(jobs);
 
 // Migrations rodam automaticamente no boot pelo próprio `start` (run-migrations.js && node index.js;
 // NÃO `prestart`: o .npmrc tem ignore-scripts=true desde a 0B e isso cala pre/post-scripts),
@@ -488,7 +489,10 @@ const server = app.listen(PORT, () => {
 // 15 min e desativamos requestTimeout para o body parse não cortar no meio.
 // Railway tem proxy próprio (~5min) — quando virar gargalo, migrar para
 // worker queue / upload direto R2 (presigned).
-server.requestTimeout = 0;
+// Auditoria global G-03: 0 (sem limite) deixava uma conexão que manda o corpo a conta-gotas
+// presa para sempre. 16 min cobre o upload lento de 100 MB e ainda passa do corte do proxy
+// do Railway (~5 min); WebSocket já atualizado não é afetado por este limite.
+server.requestTimeout = 16 * 60 * 1000;
 server.headersTimeout = 16 * 60 * 1000;
 server.keepAliveTimeout = 15 * 60 * 1000;
 server.timeout = 15 * 60 * 1000;

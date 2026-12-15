@@ -12,6 +12,7 @@ const { createLogger } = require("../utils/logger");
 // A4 (SSRF): valida a URL de novo em cada envio e não segue redirecionamento
 const { safeFetch } = require("../utils/safeFetch");
 const sealedSecret = require("../utils/sealedSecret");
+const { leaderOnly } = require("../utils/schedulerLeader");
 
 const log = createLogger("WebhookDispatchService");
 
@@ -172,6 +173,7 @@ class WebhookDispatchService {
   /** Sweeper de retry — chamar UMA vez no boot (index.js). */
   static startSweeper() {
     const tick = async () => {
+      if (!leaderOnly()) return; // auditoria global F6a-2: só a instância líder
       try {
         const due = await ApiConnectionStorage.listDueDeliveries(pool, 20);
         for (const d of due) {

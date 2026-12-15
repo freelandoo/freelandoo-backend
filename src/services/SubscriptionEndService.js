@@ -27,6 +27,7 @@ const pool = require("../databases");
 const PaymentGateway = require("../integrations/payments");
 const SubscriptionEndStorage = require("../storages/SubscriptionEndStorage");
 const { createLogger, runWithLogs } = require("../utils/logger");
+const { leaderOnly } = require("../utils/schedulerLeader");
 
 const log = createLogger("SubscriptionEndService");
 
@@ -200,6 +201,7 @@ async function runDue({ limit = 50 } = {}) {
  */
 function startSweeper() {
   const tick = async () => {
+    if (!leaderOnly()) return; // auditoria global F6a-2: só a instância líder
     try {
       const r = await runDue({ limit: 50 });
       if (r && r.canceled) log.info("sweeper.tick", r);

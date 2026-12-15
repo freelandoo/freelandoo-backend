@@ -10,6 +10,7 @@ const AcademyStorage = require("../storages/AcademyStorage");
 const gymProvider = require("../integrations/gymProvider");
 const secretBox = require("../utils/secretBox");
 const { createLogger } = require("../utils/logger");
+const { leaderOnly } = require("../utils/schedulerLeader");
 
 const PAYMENT_STATUSES = ["pending", "paid", "overdue", "canceled", "refunded"];
 
@@ -166,6 +167,7 @@ class AcademySyncService {
   static startSweeper() {
     if (sweeperTimer) return;
     sweeperTimer = setInterval(async () => {
+      if (!leaderOnly()) return; // auditoria global F6a-2: só a instância líder
       try {
         const academies = await AcademyStorage.listForSync(pool, 10);
         for (const academy of academies) {

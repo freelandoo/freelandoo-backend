@@ -141,4 +141,18 @@ function createScheduler({ pool, enabled = process.env.SCHEDULER_LEADER !== "off
   };
 }
 
-module.exports = { createScheduler, LOCK_NS, LOCK_KEY };
+// Agendador do processo (o index.js registra o dele). Os sweepers dos serviços
+// perguntam `leaderOnly()` no começo de cada passada. Sem agendador registrado
+// (scripts, testes, ferramentas) a resposta é "sim": nada muda fora do servidor.
+let processScheduler = null;
+
+function setProcessScheduler(s) {
+  processScheduler = s;
+}
+
+function leaderOnly() {
+  if (!processScheduler) return true;
+  return processScheduler.isLeader() && !processScheduler.isStopping();
+}
+
+module.exports = { createScheduler, setProcessScheduler, leaderOnly, LOCK_NS, LOCK_KEY };

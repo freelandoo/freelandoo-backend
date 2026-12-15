@@ -44,6 +44,7 @@ const NotificationService = require("./NotificationService");
 const { canUseAi } = require("../utils/aiAccess");
 const aiQuota = require("../utils/aiQuota");
 const { createLogger } = require("../utils/logger");
+const { leaderOnly } = require("../utils/schedulerLeader");
 
 const log = createLogger("AiReplyWorker");
 
@@ -92,11 +93,13 @@ class AiReplyWorker {
   static start() {
     if (tickTimer) return;
     tickTimer = setInterval(() => {
+      if (!leaderOnly()) return; // auditoria global F6a-2: só a instância líder
       this.tick().catch((err) => log.error("tick.fail", { error: err.message }));
     }, TICK_MS);
     if (tickTimer.unref) tickTimer.unref();
 
     manutencaoTimer = setInterval(() => {
+      if (!leaderOnly()) return; // auditoria global F6a-2: só a instância líder
       this.manutencao().catch((err) => log.error("manutencao.fail", { error: err.message }));
     }, MANUTENCAO_MS);
     if (manutencaoTimer.unref) manutencaoTimer.unref();

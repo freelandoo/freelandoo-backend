@@ -19,6 +19,7 @@ const AtendimentoIaStorage = require("../storages/AtendimentoIaStorage");
 const ApiConnectionStorage = require("../storages/ApiConnectionStorage");
 const ApiConnectionService = require("./ApiConnectionService");
 const { createLogger } = require("../utils/logger");
+const { leaderOnly } = require("../utils/schedulerLeader");
 
 const log = createLogger("AtendimentoIaProvisionService");
 
@@ -249,6 +250,7 @@ class AtendimentoIaProvisionService {
   static startSweeper() {
     if (sweeperTimer) return;
     sweeperTimer = setInterval(async () => {
+      if (!leaderOnly()) return; // auditoria global F6a-2: só a instância líder
       try {
         const due = await AtendimentoIaStorage.listDueForProvision(pool, 5);
         for (const sub of due) {

@@ -31,6 +31,7 @@ const PlanService = require("./PlanService");
 const { BUSINESS_GATES } = require("../utils/businessPlan");
 const StoreEscrow = require("./payments/StoreEscrowService");
 const { createLogger, runWithLogs } = require("../utils/logger");
+const { leaderOnly } = require("../utils/schedulerLeader");
 
 const log = createLogger("CommunityMembershipService");
 const HOLDBACK_DAYS = 8;
@@ -745,6 +746,7 @@ class CommunityMembershipService {
 
   static startEscrowSweeper() {
     const tick = async () => {
+      if (!leaderOnly()) return; // auditoria global F6a-2: só a instância líder
       try {
         const r = await CommunityMembershipService.sweepEscrow();
         if (r.ended || r.lapsed || r.reminded || r.failed) log.info("escrow_sweeper.tick", r);
