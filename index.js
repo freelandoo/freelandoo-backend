@@ -18,6 +18,8 @@ const jobs = createScheduler({
   lockKey: processRoleUtil.leaderLockKey(processRole),
 });
 require("./src/utils/schedulerLeader").setProcessScheduler(jobs);
+const gameServerRegistry = require("./src/realtime/gameServerRegistry");
+let gameServer = null; // batimento do servidor do jogo (S2), só com GAME_SERVER_ID
 
 // Migrations rodam automaticamente no boot pelo próprio `start` (run-migrations.js && node index.js;
 // NÃO `prestart`: o .npmrc tem ignore-scripts=true desde a 0B e isso cala pre/post-scripts),
@@ -44,6 +46,18 @@ const server = app.listen(PORT, () => {
     // Meu Mundo 3D (mm3d-02): multiplayer do bairro (Colyseus) no MESMO servidor
     // HTTP, só em /mm-ws/. Processo único (ver src/realtime/meuMundo.js).
     require("./src/realtime/meuMundo").init(server);
+    // Servidores do jogo S2: com GAME_SERVER_ID, batimento a cada 5 s em mm_game_server
+    // (+ quem está aqui em mm_player_server). Sem a variável (produção hoje), nada roda.
+    const gsConfig = gameServerRegistry.readConfig();
+    if (gsConfig && gsConfig.invalid) {
+      bootLog.warn("game_server.invalid_id", { value: gsConfig.value });
+    } else if (gsConfig) {
+      gameServer = gameServerRegistry.start({
+        pool: require("./src/databases"),
+        config: gsConfig,
+        listUsers: () => require("./src/realtime/meuMundoPresence").onlineUsers(),
+      });
+    }
     // mm3d-09: convites pendentes expiram e visitas com alguém fora além da
     // tolerância terminam (parâmetros em src/utils/meuMundoVisits.js).
     require("./src/services/MeuMundoService").startSweeper();
@@ -518,6 +532,7 @@ gracefulShutdown.install({
   server,
   steps: [
     { name: "jobs", run: () => jobs.stop() },
+    { name: "game_server", run: () => (gameServer ? gameServer.stop() : undefined) },
     {
       name: "socket.io",
       run: () => new Promise((resolve) => {
