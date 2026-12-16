@@ -1,12 +1,15 @@
 // Auditoria global F6b: store do rate limit, cache abstrato e adapter do socket.io
 // são plugáveis — memória por padrão; Redis só com REDIS_URL + cliente.
 const test = require("node:test");
+const fs = require("node:fs");
+const path = require("node:path");
 const assert = require("node:assert/strict");
 
 const redisClient = require("../../src/utils/redisClient");
 const { createRateLimitStore, storeMode, RedisRateStore } = require("../../src/utils/rateLimitStore");
 const { createCache } = require("../../src/utils/cache");
-const { applySocketAdapter } = require("../../src/realtime/socketAdapter");
+const { applySocketAdapter, postgresAdapter, PG_ADAPTER_OPTS } = require("../../src/realtime/socketAdapter");
+const { EventEmitter } = require("node:events");
 
 // Redis falso: só os comandos que os stores usam.
 function fakeRedis() {
@@ -201,3 +204,43 @@ test("socket.io: adapter desligado por padrão e falta de pacote não liga nada"
     assert.equal(applySocketAdapter(io), "none");
     assert.equal(applied, 0);
   }));
+
+test("socket.io: postgres sem DATABASE_URL não liga (boot segue sem adapter)", () =>
+  withEnv({ SOCKET_IO_ADAPTER: "postgres", DATABASE_URL: undefined }, async () => {
+    let applied = 0;
+    assert.equal(applySocketAdapter({ adapter: () => applied++ }), "none");
+    assert.equal(applied, 0);
+  }));
+
+test("socket.io: postgres monta o adapter com pool próprio, tabela da 780 e erros no log", () => {
+  const pool = new EventEmitter();
+  let got;
+  const mod = { createAdapter: (p, opts) => ((got = { p, opts }), "ADAPTER") };
+  const out = postgresAdapter({ mod, makePool: () => pool });
+  assert.equal(out.adapter, "ADAPTER");
+  assert.equal(got.p, pool);
+  assert.equal(got.opts.tableName, "socket_io_attachments");
+  assert.equal(got.opts.channelPrefix, "fl_socket");
+  assert.equal(got.opts.payloadThreshold, PG_ADAPTER_OPTS.payloadThreshold);
+  assert.equal(typeof got.opts.errorHandler, "function");
+  assert.doesNotThrow(() => got.opts.errorHandler(new Error("x")));
+  // conexão nova ganha ouvinte de erro: erro na conexão do LISTEN não derruba o processo
+  const client = new EventEmitter();
+  pool.emit("connect", client);
+  assert.equal(client.listenerCount("error"), 1);
+  assert.doesNotThrow(() => client.emit("error", new Error("conexão caiu")));
+});
+
+test("socket.io: postgres sem o pacote devolve motivo", () => {
+  assert.match(postgresAdapter({ mod: null }).reason, /não instalado/);
+});
+
+test("socket.io: migration 780 cria a tabela do adapter, idempotente", () => {
+  const sql = fs.readFileSync(
+    path.join(__dirname, "../../src/databases/migrations/780_socket_io_attachments.sql"),
+    "utf8",
+  );
+  assert.match(sql, /CREATE TABLE IF NOT EXISTS public\.socket_io_attachments/);
+  assert.match(sql, /payload\s+BYTEA/);
+  assert.match(sql, /CREATE INDEX IF NOT EXISTS/);
+});
