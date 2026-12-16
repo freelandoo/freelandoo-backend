@@ -482,9 +482,13 @@ class PoliticsService {
     if (this._timer || process.env.POLITICS_SWEEPER === "off") return;
     const first = setTimeout(() => void this.tick(), 60_000);
     if (first.unref) first.unref();
-    this._timer = setInterval(() => void this.tick(), 10 * 60_000);
+    // PF5b: 1×/semana por padrão (decisão do dono); a página do município busca
+    // sob demanda, então só o ranking e os lotes (SICONFI 8 cidades/vez) andam devagar.
+    const { envMs, WEEK_MS } = require("../utils/moduleSchedule");
+    const everyMs = envMs("POLITICS_SWEEPER_EVERY_MS", WEEK_MS);
+    this._timer = setInterval(() => void this.tick(), everyMs);
     if (this._timer.unref) this._timer.unref();
-    log.info("sweeper.started", {});
+    log.info("sweeper.started", { every_ms: everyMs });
   }
 }
 

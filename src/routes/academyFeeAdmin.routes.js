@@ -12,6 +12,10 @@ const AcademyFeeController = require("../controllers/AcademyFeeController");
 const router = Router();
 const admin = [authMiddleware, roleMiddleware("Administrator")];
 
+// PF5b: sincronização das academias só manual por padrão — lista + "Sincronizar agora".
+// Antes de "/:id_payout/..." para "sync" não ser lido como id de repasse.
+router.get("/sync", ...admin, asyncHandler(AcademyFeeController.adminSyncList));
+router.post("/sync/:id_academy", ...admin, asyncHandler(AcademyFeeController.adminSyncNow));
 router.get("/", ...admin, asyncHandler(AcademyFeeController.adminList));
 router.post("/:id_payout/paid", ...admin, asyncHandler(AcademyFeeController.adminMarkPaid));
 

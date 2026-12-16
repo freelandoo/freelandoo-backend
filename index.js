@@ -131,7 +131,8 @@ const server = app.listen(PORT, () => {
     // Política (mig 475): importa os dados oficiais (SIDRA em lote, SICONFI
     // cidade a cidade), recalcula retratos e aplica a janela de 5 anos. Sem
     // esta linha a página do município ainda busca sob demanda, mas o ranking
-    // fica parado. POLITICS_SWEEPER=off desliga.
+    // fica parado. POLITICS_SWEEPER=off desliga. PF5b: 1×/semana por padrão
+    // (`POLITICS_SWEEPER_EVERY_MS`); o relógio do simulador, 1×/dia (00:05 SP).
     require("./src/services/PoliticsService").startSweeper();
     // Relógio do Simulador de Governo (mig 751): avança as sessões e fecha a
     // temporada que acabou. POLITICS_SIM_CLOCK=off desliga.
@@ -145,7 +146,11 @@ const server = app.listen(PORT, () => {
     // Sync pull das Gym Provider APIs (catraca+pagamentos, ~10min, cursores em
     // tb_academy). Idempotente por external_id; erro marca sync_status da
     // academia e nunca derruba o boot.
-    require("./src/services/AcademySyncService").startSweeper();
+    // PF5b: PADRÃO = só manual (botão do ADM `/admin/academy-payouts/sync/:id` ou
+    // do dono); `ACADEMY_SYNC_AUTO=on` liga o varredor automático de novo.
+    const moduleSchedule = require("./src/utils/moduleSchedule");
+    if (moduleSchedule.academySyncAuto()) require("./src/services/AcademySyncService").startSweeper();
+    else bootLog.info("academy_sync.manual_only", {});
 
     // Catálogo de alimentos (TACO curada): seed idempotente fill-if-absent.
     // Falha não derruba o boot (fitness fica sem catálogo até o próximo deploy).
@@ -154,8 +159,9 @@ const server = app.listen(PORT, () => {
 
     // Mensalidade de academia pela Freelandoo (mig 310): libera repasses com o
     // holdback vencido e REPETE a baixa/reabertura na API da academia que não
-    // respondeu na hora. A cada 10 min: a academia não saber que recebeu deixa o
-    // aluno recebendo cobrança de uma mensalidade paga.
+    // respondeu na hora. PF5b: 1×/semana por padrão (`ACADEMY_FEES_EVERY_MS`;
+    // `ACADEMY_FEES_SWEEP=off` desliga). A baixa na hora do pagamento continua
+    // no webhook; aqui só a repetição de quem falhou e a liberação de repasses.
     const AcademyFeeService = require("./src/services/AcademyFeeService");
     const tickAcademyFees = async () => {
       try {
@@ -165,7 +171,11 @@ const server = app.listen(PORT, () => {
         bootLog.error("academy_fee.scheduler_error", { message: err.message });
       }
     };
-    jobs.every("academy_fees", tickAcademyFees, { firstMs: 11 * 60 * 1000, everyMs: 10 * 60 * 1000 });
+    if (moduleSchedule.academyFeesEnabled()) {
+      const everyMs = moduleSchedule.envMs("ACADEMY_FEES_EVERY_MS", moduleSchedule.WEEK_MS);
+      jobs.every("academy_fees", tickAcademyFees, { firstMs: 11 * 60 * 1000, everyMs });
+      bootLog.info("academy_fee.schedule", { every_ms: everyMs });
+    }
   }
 
   // Daqui para baixo, só o site: o processo só do jogo não roda nenhum job do site.

@@ -3,6 +3,7 @@
 // aluno, dono da academia (recebimentos e repasses) e admin (PIX manual).
 const AcademyStudentService = require("../services/AcademyStudentService");
 const AcademyFeeService = require("../services/AcademyFeeService");
+const AcademySyncService = require("../services/AcademySyncService");
 const { sendServiceResult } = require("../utils/sendServiceResult");
 
 module.exports = {
@@ -47,6 +48,15 @@ module.exports = {
   async adminList(req, res) {
     const result = await AcademyFeeService.listAdmin(req.query || {});
     return sendServiceResult(res, result);
+  },
+
+  // PF5b: sincronização manual das academias pelo ADM.
+  async adminSyncList(req, res) {
+    return sendServiceResult(res, await AcademySyncService.listForAdmin());
+  },
+
+  async adminSyncNow(req, res) {
+    return sendServiceResult(res, await AcademySyncService.adminSyncNow(req.params.id_academy));
   },
 
   async adminMarkPaid(req, res) {

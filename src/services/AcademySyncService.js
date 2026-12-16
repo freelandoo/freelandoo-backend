@@ -20,6 +20,7 @@ const PAGE_LIMIT = 200;
 const MAX_PAGES_PER_TICK = 10;
 
 let sweeperTimer = null;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 class AcademySyncService {
   static async syncAcademy(academy) {
@@ -162,6 +163,28 @@ class AcademySyncService {
       log.error("syncNow.fail", { id_academy, error: err.message });
       return { error: "Falha na sincronização" };
     }
+  }
+
+  // ─── ADM (PF5b): sincronização só manual por padrão ────────────────────────
+  // Lista as academias com o estado da última sincronização, para o botão
+  // "Sincronizar agora" do painel. `has_api` = tem endereço e chave da API.
+  static async listForAdmin() {
+    const r = await pool.query(
+      `SELECT id_academy, nome, cidade, uf, is_active, sync_status, sync_error, last_sync_at,
+              (api_base_url IS NOT NULL AND api_token_enc IS NOT NULL) AS has_api
+         FROM public.tb_academy
+        ORDER BY is_active DESC, nome ASC
+        LIMIT 500`
+    );
+    return { academies: r.rows, auto_sync: require("../utils/moduleSchedule").academySyncAuto() };
+  }
+
+  static async adminSyncNow(id_academy) {
+    if (!UUID_RE.test(String(id_academy || ""))) return { error: "Academia não encontrada", statusCode: 404 };
+    const result = await this.syncNow(id_academy);
+    if (result.error === "Academia não encontrada") return { ...result, statusCode: 404 };
+    if (!result.error) log.info("admin_sync", { id_academy, sync_status: result.sync_status });
+    return result;
   }
 
   static startSweeper() {

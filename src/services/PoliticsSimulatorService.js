@@ -432,7 +432,7 @@ class PoliticsSimulatorService {
    * pelo estado (mês alcançado, proposta já votada).
    */
   static async tick({ now = new Date(), limit = 200, budgetMs = 60_000, owner = TICK_OWNER } = {}) {
-    const out = { advanced: 0, closed: 0, touched: 0, voted: 0, locked: 0, failed: 0, resolved: 0, busy: false, published: false };
+    const out = { advanced: 0, closed: 0, touched: 0, voted: 0, locked: 0, failed: 0, resolved: 0, busy: false, published: false, pending: true };
     let run = null;
     try {
       const season = await SimStorage.ensureSeason(pool, seasonOf(now), Rules.CURRENT);
@@ -470,6 +470,7 @@ class PoliticsSimulatorService {
         if (!ok) { out.busy = true; return out; } // outra instância assumiu
       }
       const pending = more || skip.length > 0;
+      out.pending = pending; // PF5b: o relógio diário tenta de novo em 10 min só se sobrou sessão
       if (!pending && run.status !== "done") {
         await SimStorage.touchTickRun(pool, run.id, owner, { leaseSeconds: TICK_LEASE_S, phase: "ranking", counts: mergeCounts(run.counts, out) });
         rankCache.clear();
@@ -2295,11 +2296,43 @@ class PoliticsSimulatorService {
 
   static startClock() {
     if (this._timer || process.env.POLITICS_SWEEPER === "off" || process.env.POLITICS_SIM_CLOCK === "off") return;
+    // PF5b: o tique é o DIA do jogo (vira o mês das sessões e fecha a temporada):
+    // não pode ser semanal. Padrão = acorda à 00:05 de São Paulo e, se o lote do
+    // dia não fechou (sessão ocupada/falhou, outra instância), de novo em 10 min.
+    // Sessão atrasada não quebra: quem joga roda o passo pendente ao gravar.
+    // `POLITICS_SIM_CLOCK=interval` volta aos 10 min fixos de antes.
+    if (require("../utils/moduleSchedule").simClockMode() === "daily") {
+      this._scheduleDaily(90_000);
+      log.info("clock.started", { mode: "daily" });
+      return;
+    }
     const first = setTimeout(() => void this.tick(), 90_000);
     if (first.unref) first.unref();
     this._timer = setInterval(() => void this.tick(), 10 * 60_000);
     if (this._timer.unref) this._timer.unref();
-    log.info("clock.started", {});
+    log.info("clock.started", { mode: "interval" });
+  }
+
+  /** Quanto falta para a próxima 00:05 de São Paulo depois de `now`. */
+  static msUntilNextLocalTick(now = new Date()) {
+    const p = localParts(now);
+    let t = localMidnight(p.y, p.m, p.d).getTime() + 5 * 60_000;
+    if (t <= now.getTime()) t = localMidnight(p.y, p.m, p.d + 1).getTime() + 5 * 60_000;
+    return t - now.getTime();
+  }
+
+  static _scheduleDaily(ms) {
+    this._timer = setTimeout(async () => {
+      let out = null;
+      try {
+        out = await this.tick();
+      } catch {
+        out = null;
+      }
+      const retry = !out || out.busy || out.pending !== false;
+      this._scheduleDaily(retry ? 10 * 60_000 : this.msUntilNextLocalTick());
+    }, ms);
+    if (this._timer.unref) this._timer.unref();
   }
 
   /**
