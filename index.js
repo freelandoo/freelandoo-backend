@@ -36,6 +36,15 @@ const server = app.listen(PORT, () => {
   if (processRoleInvalid) {
     bootLog.warn("process_role.invalid", { value: String(process.env.PROCESS_ROLE), using: processRole });
   }
+  // Separação de Política e Fitness (PF2): `SPLIT_OUT` tira módulos do site;
+  // valor desconhecido é ignorado, mas avisado (erro de digitação no painel).
+  {
+    const split = processRoleUtil.parseSplitOut(process.env.SPLIT_OUT);
+    if (split.unknown.length) bootLog.warn("split_out.unknown", { values: split.unknown, using: split.modules });
+    if (split.modules.length && processRoleUtil.runsSite(processRole)) {
+      bootLog.info("split_out.active", { modules: split.modules });
+    }
+  }
   jobs.startElection();
 
   // Todo socket de upgrade (WebSocket) ganha um ouvinte de erro ANTES de qualquer
@@ -108,8 +117,24 @@ const server = app.listen(PORT, () => {
     }, 15000).unref();
   }
   // Runas v2 F8: aplica a versão da config central de design e confere a cada minuto.
-  // Nos dois papéis: é cache de configuração (não é job) e as regras dos itens a leem.
-  require("./src/services/MeuMundoDesignConfigService").start();
+  // No site e no jogo: é cache de configuração (não é job) e as regras dos itens a leem.
+  // Os processos de módulo (politica/fitness) não tocam em item do Meu Mundo.
+  if (processRoleUtil.runsSite(processRole) || processRoleUtil.runsGame(processRole)) {
+    require("./src/services/MeuMundoDesignConfigService").start();
+  }
+
+  // Política (PF2): só no processo que serve o módulo — `all`/`site` sem
+  // `SPLIT_OUT=politica`, ou o papel `politica`. Os dois têm trava própria no banco.
+  if (processRoleUtil.runsModule(processRole, "politica")) {
+    // Política (mig 475): importa os dados oficiais (SIDRA em lote, SICONFI
+    // cidade a cidade), recalcula retratos e aplica a janela de 5 anos. Sem
+    // esta linha a página do município ainda busca sob demanda, mas o ranking
+    // fica parado. POLITICS_SWEEPER=off desliga.
+    require("./src/services/PoliticsService").startSweeper();
+    // Relógio do Simulador de Governo (mig 751): avança as sessões e fecha a
+    // temporada que acabou. POLITICS_SIM_CLOCK=off desliga.
+    require("./src/services/PoliticsSimulatorService").startClock();
+  }
 
   // Daqui para baixo, só o site: o processo só do jogo não roda nenhum job do site.
   if (!processRoleUtil.runsSite(processRole)) return;
@@ -195,17 +220,11 @@ const server = app.listen(PORT, () => {
   const CompanyWorker = require("./src/services/CompanyWorker");
   CompanyWorker.start();
 
-  // Política (mig 475): importa os dados oficiais (SIDRA em lote, SICONFI
-  // cidade a cidade), recalcula retratos e aplica a janela de 5 anos. Sem
-  // esta linha a página do município ainda busca sob demanda, mas o ranking
-  // fica parado. POLITICS_SWEEPER=off desliga.
-  require("./src/services/PoliticsService").startSweeper();
+  // (Política: sweeper e relógio do simulador sobem mais acima, no processo que
+  // serve o módulo — PF2.)
   // Eventos (mig 763): puxa as fontes abertas (Mapas Culturais) no intervalo
   // de cada uma. EVENTS_SWEEPER=off desliga.
   require("./src/services/EventsService").startSweeper();
-  // Relógio do Simulador de Governo (mig 751): avança as sessões e fecha a
-  // temporada que acabou. POLITICS_SIM_CLOCK=off desliga.
-  require("./src/services/PoliticsSimulatorService").startClock();
 
   // Fitness & Academias: sync pull das Gym Provider APIs (catraca+pagamentos,
   // ~10min, cursores em tb_academy). Idempotente por external_id; erro marca

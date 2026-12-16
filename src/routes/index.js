@@ -173,7 +173,8 @@ const workoutRoutes = require("./workout.routes");
 const functionStoreRoutes = require("./functionStore.routes");
 const functionStoreAdminRoutes = require("./functionStoreAdmin.routes");
 const classificacaoRoutes = require("./classificacao.routes");
-const { runsSite, runsGame } = require("../utils/processRole");
+const { runsSite, runsGame, runsModule, SPLIT_MODULES } = require("../utils/processRole");
+const { splitOutUnavailable } = require("../middlewares/splitOutUnavailable");
 
 // Rotas do jogo (Meu Mundo): sobem no processo de jogo (`PROCESS_ROLE=game`) e no
 // processo único (`all`); o processo só do site (`site`) não as monta.
@@ -182,7 +183,14 @@ function mountGameRoutes(app) {
   app.use("/meu-mundo/public", meuMundoPublicRoutes);
 }
 
-module.exports = (app, { role = "all" } = {}) => {
+// Política (PF2): no processo que serve o módulo, as rotas de verdade; no site com
+// `SPLIT_OUT=politica`, um 503 explicado (nunca 404 silencioso). A PF4 troca o 503
+// pelo encaminhamento ao serviço próprio.
+function mountPolitics(app, role, env) {
+  app.use("/politics", runsModule(role, "politica", env) ? politicsRoutes : splitOutUnavailable("politica"));
+}
+
+module.exports = (app, { role = "all", env = process.env } = {}) => {
   app.get("/health", (req, res) => {
     res.json({ status: "ok" });
   });
@@ -194,6 +202,13 @@ module.exports = (app, { role = "all" } = {}) => {
     }
     return res.json({ status: "ready" });
   });
+
+  // Processo de um módulo separado (PF2): `/health`, `/ready` e as rotas daquele
+  // módulo, nada mais (o login continua no site; aqui o JWT é o mesmo).
+  if (SPLIT_MODULES.includes(role)) {
+    if (role === "politica") mountPolitics(app, role, env);
+    return;
+  }
 
   // Lista de servidores do jogo (S5): em todos os papéis — a tela vem antes de o
   // jogador escolher um servidor, então o site também responde.
@@ -230,7 +245,7 @@ module.exports = (app, { role = "all" } = {}) => {
   // em "/" interceptaria /politics com a flag fitness_academias desligada.
   // O feed é a máquina de comunidade; aqui moram residência, observatório,
   // ranking de indicadores e o simulador.
-  app.use("/politics", politicsRoutes);
+  mountPolitics(app, role, env);
   // Eventos (mig 763): cedo pelo mesmo motivo da Política.
   app.use("/events", eventsRoutes);
   app.use("/partner/v1", partnerRoutes);
