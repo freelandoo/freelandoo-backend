@@ -68,6 +68,11 @@ test("ponte: aviso a UMA pessoa do site (direto em all; por mm_site no game)", a
   const origAll = socket.emitToAll;
   socket.emitToUser = (u, ev, p) => calls.push(["user", u, ev, p]);
   socket.emitToAll = (ev, p) => calls.push(["all", ev, p]);
+  const origUserLocal = socket.emitToUserLocal;
+  const origAllLocal = socket.emitToAllLocal;
+  // PF5: o que chega por mm_site sai só aos sockets deste processo.
+  socket.emitToUserLocal = (u, ev, p) => calls.push(["user", u, ev, p]);
+  socket.emitToAllLocal = (ev, p) => calls.push(["all", ev, p]);
   try {
     bridge._reset();
     bridge.configure({ role: "all" });
@@ -90,6 +95,8 @@ test("ponte: aviso a UMA pessoa do site (direto em all; por mm_site no game)", a
   } finally {
     socket.emitToUser = origUser;
     socket.emitToAll = origAll;
+    socket.emitToUserLocal = origUserLocal;
+    socket.emitToAllLocal = origAllLocal;
     bridge._reset();
   }
 });

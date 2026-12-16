@@ -369,8 +369,23 @@ function disconnectUser(id_user) {
   io.in(userRoom(id_user)).disconnectSockets(true);
 }
 
+/**
+ * PF5 (separação de Política e Fitness): nos papéis `politica`/`fitness` não há
+ * socket.io; o aviso a uma pessoa vai ao site pela ponte `mm_site` (LISTEN/NOTIFY,
+ * a mesma da S3), que o repassa ao socket dela. Nos outros papéis sem `io`
+ * (`game`, testes) nada muda: o emit some, como sempre.
+ */
+function forwardsToSite() {
+  const { getProcessRole, SPLIT_MODULES } = require("../utils/processRole");
+  return SPLIT_MODULES.includes(getProcessRole());
+}
+
 function emitToUser(id_user, event, payload) {
-  if (!io || !id_user) return;
+  if (!id_user) return;
+  if (!io) {
+    if (forwardsToSite()) require("./gameBridge").toSiteUser(String(id_user), event, payload);
+    return;
+  }
   try {
     io.to(userRoom(id_user)).emit(event, payload);
   } catch (err) {
@@ -416,12 +431,37 @@ function emitToAll(event, payload) {
   }
 }
 
+/**
+ * Emit só aos sockets DESTE processo (`io.local`). É o que a ponte `mm_site` usa:
+ * toda réplica do site escuta o NOTIFY e entrega aos seus; pelo adapter (G-05) cada
+ * réplica reenviaria às outras e a pessoa receberia o aviso repetido.
+ */
+function emitToUserLocal(id_user, event, payload) {
+  if (!io || !id_user) return;
+  try {
+    io.local.to(userRoom(id_user)).emit(event, payload);
+  } catch (err) {
+    log.error("emit.user_error", { message: err?.message, event });
+  }
+}
+
+function emitToAllLocal(event, payload) {
+  if (!io) return;
+  try {
+    io.local.emit(event, payload);
+  } catch (err) {
+    log.error("emit.all_error", { message: err?.message, event });
+  }
+}
+
 function getIo() {
   return io;
 }
 
 module.exports = {
   init,
+  emitToUserLocal,
+  emitToAllLocal,
   originAllowed,
   revalidateConversation,
   revalidateAll,

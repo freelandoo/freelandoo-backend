@@ -274,7 +274,10 @@ function handleGameNotify(text, serverId = state.serverId) {
   return n;
 }
 
-/** O que chega em `mm_site` no processo do site. */
+/**
+ * O que chega em `mm_site` no processo do site (do jogo, S3/S8, e dos módulos
+ * `politica`/`fitness`, PF5). Entrega só aos sockets daqui: cada réplica escuta.
+ */
 function handleSiteNotify(text) {
   let msg;
   try {
@@ -286,8 +289,8 @@ function handleSiteNotify(text) {
   const socket = require("./socket");
   for (const e of msg.e) {
     if (!e || !e.ev) continue;
-    if (e.u) socket.emitToUser(String(e.u), e.ev, e.p);
-    else socket.emitToAll(e.ev, e.p);
+    if (e.u) socket.emitToUserLocal(String(e.u), e.ev, e.p);
+    else socket.emitToAllLocal(e.ev, e.p);
   }
   return msg.e.length;
 }

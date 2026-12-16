@@ -60,7 +60,9 @@ const server = app.listen(PORT, () => {
     // nav-counts:changed. Frontend conecta via wss://<railway-host>/realtime.
     realtime.init(server);
     // S3: no papel `site`, os avisos do jogo (deus solto, estátua) chegam por `mm_site`.
-    if (processRole === "site") {
+    // PF5: com `SPLIT_OUT`, também os da Política/Fitness (notificação, academia),
+    // inclusive no papel `all`. Sem `SPLIT_OUT` o `all` fica como sempre (sem ouvinte).
+    if (processRole === "site" || processRoleUtil.getSplitOut().length) {
       bridgeListeners.push(gameBridge.startSiteListener({ pool: require("./src/databases") }));
     }
   }

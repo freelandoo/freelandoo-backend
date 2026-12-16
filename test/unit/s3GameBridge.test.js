@@ -12,7 +12,10 @@ require.cache[socketFile] = {
   id: socketFile,
   filename: socketFile,
   loaded: true,
-  exports: { emitToAll: (ev, p) => emitted.push([ev, p]) },
+  exports: {
+    emitToAll: (ev, p) => emitted.push([ev, p]),
+    emitToAllLocal: (ev, p) => emitted.push([ev, p]), // PF5: o que chega por mm_site
+  },
 };
 
 const presence = require(path.join(SRC, "realtime", "meuMundoPresence"));
