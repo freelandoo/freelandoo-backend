@@ -3,8 +3,8 @@
 // Separação de Política e Fitness (PF2): quando `SPLIT_OUT` tira um módulo do
 // processo do site, as rotas dele deixam de existir aqui. Em vez de um 404
 // silencioso (que parece "a página sumiu"), o site responde 503 explicando que
-// o módulo roda em outro serviço. A fatia do proxy (PF4) troca este handler
-// pelo encaminhamento quando a URL do serviço estiver configurada.
+// o módulo roda em outro serviço. Com a URL do serviço configurada, o
+// `splitOutProxy` (PF4) encaminha antes e este handler não é alcançado.
 
 const MODULE_LABEL = Object.freeze({
   politica: "Política",

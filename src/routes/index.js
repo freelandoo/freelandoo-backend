@@ -184,17 +184,18 @@ function mountGameRoutes(app) {
 }
 
 // Política (PF2): no processo que serve o módulo, as rotas de verdade; no site com
-// `SPLIT_OUT=politica`, um 503 explicado (nunca 404 silencioso). A PF4 troca o 503
-// pelo encaminhamento ao serviço próprio.
+// `SPLIT_OUT=politica`, um 503 explicado (nunca 404 silencioso). Com a URL do
+// serviço setada, o `splitOutProxy` (PF4, em app.js) encaminha antes de chegar aqui.
+const POLITICS_PATHS = Object.freeze(["/politics"]);
 function mountPolitics(app, role, env) {
-  app.use("/politics", runsModule(role, "politica", env) ? politicsRoutes : splitOutUnavailable("politica"));
+  app.use(POLITICS_PATHS[0], runsModule(role, "politica", env) ? politicsRoutes : splitOutUnavailable("politica"));
 }
 
 // Fitness (PF3): mesmas três posições de montagem de hoje, para a ordem não mudar
 // (o academyRoutes, em "/", intercepta com `requireFeature("fitness_academias")`
 // tudo o que chega até ele). No site com `SPLIT_OUT=fitness`, cada posição vira um
 // 503 explicado SÓ nos caminhos do Fitness — nada de "/" engolindo o resto.
-// A PF4 troca o 503 pelo encaminhamento ao serviço próprio.
+// Com `FITNESS_SERVICE_URL`, o `splitOutProxy` (PF4) encaminha antes daqui.
 const FITNESS_ROOT_PATHS = Object.freeze([
   "/academies",
   "/me/academies",
@@ -515,3 +516,4 @@ const mountRoutes = (app, { role = "all", env = process.env } = {}) => {
 
 module.exports = mountRoutes;
 module.exports.FITNESS_PATHS = FITNESS_PATHS;
+module.exports.POLITICS_PATHS = POLITICS_PATHS;

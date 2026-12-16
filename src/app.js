@@ -138,6 +138,18 @@ if (runsSite(processRole)) app.use("/webhooks", webhooksRoutes);
 // Teto global de requisições por IP (A3) — depois dos webhooks, antes de tudo.
 app.use(require("./middlewares/rateLimit").global);
 
+// Separação (PF4): com `SPLIT_OUT` + URL do serviço, os caminhos da Política e do
+// Fitness são encaminhados ao serviço próprio. ANTES do express.json() para o
+// corpo seguir intacto (multipart da foto inclusive). Sem alvo, nada é montado.
+{
+  const { splitOutProxy } = require("./middlewares/splitOutProxy");
+  const proxy = splitOutProxy({
+    role: processRole,
+    pathsByModule: { politica: routes.POLITICS_PATHS, fitness: routes.FITNESS_PATHS },
+  });
+  if (proxy) app.use(proxy);
+}
+
 // Limite de 1MB cobre praticamente todo POST/PUT JSON do projeto
 // (signin, perfil, comentário, etc). Uploads de arquivo usam multer
 // em outras rotas e têm seu próprio limite.
