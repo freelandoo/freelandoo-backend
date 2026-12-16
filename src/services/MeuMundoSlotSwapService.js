@@ -235,6 +235,8 @@ async function pedir(idUser, body = {}, db = defaultDb(), realtime = defaultReal
   const inside = admission.insideSet();
   if (inside.has(me)) return err(ERR.alreadyInside);
   if (!inside.has(amigo)) return err(ERR.friendNotHere);
+  // S11: servidor sendo desligado não recebe ninguém, nem por troca de vaga.
+  if ((admission.status() || {}).draining) return err(admission.DRAINING);
   if (!admission.isFull(me)) return err(ERR.notNeeded);
   if (!(await areFriends(db, me, amigo))) return err(ERR.notFriend);
   deps = { db, realtime };

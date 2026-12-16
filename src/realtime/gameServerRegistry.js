@@ -84,7 +84,7 @@ const SQL_BEAT = `
                   THEN 'draining' ELSE 'on' END,
     jogadores = EXCLUDED.jogadores,
     heartbeat_at = now()
-  RETURNING url_publica, vaga_publica, vaga_convite`;
+  RETURNING url_publica, vaga_publica, vaga_convite, status`;
 
 // Duas escritas disjuntas na mesma tabela: sai quem não está mais aqui; entra (ou
 // muda de servidor) quem está. Só ids que existem em tb_user (robôs de teste não).

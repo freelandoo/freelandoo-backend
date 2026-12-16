@@ -558,6 +558,30 @@ class NotificationService {
     });
   }
 
+  /**
+   * Servidores do jogo S11: o vigia avisa TODOS os admins (`tb_user.is_admin`) no sino
+   * (teto de servidores atingido, servidor que não ligou/desligou, falha na API).
+   * `payload` = { key, text, vars, motivo, … }. Devolve quantos foram avisados.
+   */
+  static async notifyMmVigiaAlert({ payload }) {
+    if (!payload) return 0;
+    const { rows } = await pool.query("SELECT id_user FROM public.tb_user WHERE is_admin = true LIMIT 50");
+    let n = 0;
+    for (const r of rows) {
+      const row = await safeNotify({
+        id_recipient_user: r.id_user,
+        id_recipient_profile: null,
+        type: "mm_vigia_alert",
+        id_actor_user: null,
+        entity_type: "mm_server",
+        entity_id: null,
+        payload,
+      });
+      if (row) n++;
+    }
+    return n;
+  }
+
   static async notifyClanMemberJoined({
     owner_user_id,
     id_clan_profile,

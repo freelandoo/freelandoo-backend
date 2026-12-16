@@ -81,7 +81,7 @@ const server = app.listen(PORT, () => {
         pool: require("./src/databases"),
         config: gsConfig,
         listUsers: insideUsers,
-        onRow: (row) => admission.setLimits({ vagaPublica: row.vaga_publica, vagaConvite: row.vaga_convite }),
+        onRow: (row) => admission.setLimits({ vagaPublica: row.vaga_publica, vagaConvite: row.vaga_convite, status: row.status }),
       });
       // S3: no papel `game`, o que o site (ou outro servidor) manda a quem joga aqui
       // chega por `mm_bridge` com este id de destino.
@@ -113,6 +113,31 @@ const server = app.listen(PORT, () => {
 
   // Daqui para baixo, só o site: o processo só do jogo não roda nenhum job do site.
   if (!processRoleUtil.runsSite(processRole)) return;
+
+  // Servidores do jogo S11: o vigia (liga, drena e desliga servidores do jogo pela
+  // ocupação). PADRÃO DESLIGADO (MM_VIGIA=off, teto 0): só roda com MM_VIGIA=on|dry,
+  // no líder do site. Configuração em src/realtime/gameServerVigia.js.
+  {
+    const vigiaMod = require("./src/realtime/gameServerVigia");
+    const vcfg = vigiaMod.readConfig();
+    if (vcfg.invalidMode) bootLog.warn("vigia.modo_invalido", { value: String(process.env.MM_VIGIA), using: "off" });
+    if (vcfg.mode !== "off") {
+      try {
+        const adapter = require("./src/realtime/gameServerVigiaAdapters").createAdapter(vcfg);
+        const NotificationService = require("./src/services/NotificationService");
+        const vigia = vigiaMod.createVigia({
+          pool: require("./src/databases"),
+          adapter,
+          cfg: vcfg,
+          notify: (a) => NotificationService.notifyMmVigiaAlert({ payload: vigiaMod.alertPayload(a) }),
+        });
+        jobs.every("mm_vigia", vigia.tick, { firstMs: vcfg.intervalMs, everyMs: vcfg.intervalMs });
+        bootLog.info("vigia.ligado", { modo: vcfg.mode, adapter: adapter.name, max: vcfg.max, intervalo_s: vcfg.intervalMs / 1000 });
+      } catch (err) {
+        bootLog.error("vigia.config_invalida", { message: err && err.message });
+      }
+    }
+  }
 
   // F4.S1 — worker de mídia (fork): todo ffmpeg/sharp pesado roda fora deste
   // processo, com fila (concorrência 1) + status em media_jobs. Se o worker

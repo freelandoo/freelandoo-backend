@@ -42,7 +42,16 @@ const FULL_INVITE = {
   error: "Este servidor está lotado, até nas vagas de convite. Tente outro servidor.",
 };
 
-let state = null; // { serverId, vagaPublica, vagaConvite, insideFn }
+// S11: servidor em `draining` (o vigia mandou esvaziar) não recebe ninguém novo, nem por
+// convite; quem já está dentro (ou tem reserva feita antes) segue normalmente.
+const DRAINING = {
+  statusCode: 503,
+  code: "server_draining",
+  key: "mmServerDraining",
+  error: "Este servidor está sendo desligado. Escolha outro servidor.",
+};
+
+let state = null; // { serverId, vagaPublica, vagaConvite, insideFn, draining }
 const pending = new Map(); // userId → { until, invite }
 
 /** Liga a trava neste processo (só com `GAME_SERVER_ID`). `insideFn()` = ids dentro agora. */
@@ -52,8 +61,10 @@ function configure({ serverId, nome = null, insideFn, vagaPublica = DEFAULT_PUBL
 }
 
 /** Valores lidos do banco (batimento). Número inválido mantém o atual. */
-function setLimits({ vagaPublica, vagaConvite } = {}) {
+function setLimits({ vagaPublica, vagaConvite, status } = {}) {
   if (!state) return;
+  if (status === "draining") state.draining = true;
+  else if (status === "on" || status === "off") state.draining = false;
   const p = Number(vagaPublica);
   const c = Number(vagaConvite);
   if (Number.isInteger(p) && p >= 0) state.vagaPublica = p;
@@ -94,6 +105,7 @@ function admit(userId, now = Date.now()) {
     if (!mine.invite) mine.until = now + PUBLIC_HOLD_MS;
     return null;
   }
+  if (state.draining) return { ...DRAINING };
   if (total < state.vagaPublica) {
     pending.set(id, { until: now + PUBLIC_HOLD_MS, invite: false });
     return null;
@@ -136,7 +148,7 @@ function dropHold(userId) {
 function status(now = Date.now()) {
   if (!state) return null;
   const { total } = snapshot(now);
-  return { server_id: state.serverId, nome: state.nome, jogadores: total, vaga_publica: state.vagaPublica, vaga_convite: state.vagaConvite };
+  return { server_id: state.serverId, nome: state.nome, jogadores: total, vaga_publica: state.vagaPublica, vaga_convite: state.vagaConvite, draining: !!state.draining };
 }
 
 // ── Convite ────────────────────────────────────────────────────────────────
@@ -205,6 +217,7 @@ function acceptInvite(userId, token, now = Date.now()) {
   const { inside, total } = snapshot(now);
   if (inside.has(id)) return { ok: true, server_id: state.serverId, reservada_ate: null };
   const mine = pending.get(id);
+  if (state.draining && !mine) return { ...DRAINING };
   if (!(mine && mine.invite) && total - (mine ? 1 : 0) >= state.vagaPublica + state.vagaConvite) return { ...FULL_INVITE };
   const until = now + INVITE_HOLD_MS;
   pending.set(id, { until, invite: true });
@@ -222,6 +235,7 @@ function _reset() {
 }
 
 module.exports = {
+  DRAINING,
   DEFAULT_PUBLIC,
   DEFAULT_INVITE,
   PUBLIC_HOLD_MS,
