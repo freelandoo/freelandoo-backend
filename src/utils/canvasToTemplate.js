@@ -220,7 +220,7 @@ function deriveOficinaLocal(site, community) {
     tagline: str(s.tagline),
     subTagline: "",
     // ⚠️ O NOME DA PESSOA não existe em campo nenhum do canvas. Tirá-lo do nome
-    // do negócio ("Ricardo Fogões" → "Ricardo") acerta aqui e escreve "Padaria"
+    // do negócio ("Marcos Fogões" → "Marcos") acerta aqui e escreve "Padaria"
     // na próxima — e o tema usa isso em "Fale com {owner}". Vazio, ele diz
     // "Fale com a gente", que é sempre verdade.
     owner: "",

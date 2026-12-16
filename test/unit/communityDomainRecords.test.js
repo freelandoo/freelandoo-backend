@@ -21,21 +21,21 @@ const DNS = {
 const row = (domain) => ({ domain, verification_token: TOKEN });
 
 test("o TXT de posse sai com o nome RELATIVO à zona, e o completo junto", () => {
-  const [txt] = buildRecords(row("ricardofogoes.com.br"), null);
+  const [txt] = buildRecords(row("oficinaexemplo.com.br"), null);
   assert.strictEqual(txt.type, "TXT");
   assert.strictEqual(txt.name, "_freelandoo");
-  assert.strictEqual(txt.host, "_freelandoo.ricardofogoes.com.br");
+  assert.strictEqual(txt.host, "_freelandoo.oficinaexemplo.com.br");
   assert.strictEqual(txt.value, `freelandoo-site-verification=${TOKEN}`);
 });
 
 test("sem provedor automatizado, sai SÓ o TXT — nenhum valor de rota é inventado", () => {
-  const recs = buildRecords(row("ricardofogoes.com.br"), null);
+  const recs = buildRecords(row("oficinaexemplo.com.br"), null);
   assert.strictEqual(recs.length, 1);
   assert.strictEqual(recs.every((r) => r.type === "TXT"), true);
 });
 
 test("domínio raiz recebe A (nunca CNAME) com TODOS os IPs do provedor", () => {
-  const recs = buildRecords(row("ricardofogoes.com.br"), DNS);
+  const recs = buildRecords(row("oficinaexemplo.com.br"), DNS);
   const rota = recs.filter((r) => r.purpose === "route");
   assert.deepStrictEqual(rota.map((r) => r.type), ["A", "A"]);
   assert.deepStrictEqual(rota.map((r) => r.value), DNS.a);
@@ -45,11 +45,11 @@ test("domínio raiz recebe A (nunca CNAME) com TODOS os IPs do provedor", () => 
 });
 
 test("a raiz ganha o www como OPCIONAL — é o que a pessoa digita por reflexo", () => {
-  const recs = buildRecords(row("ricardofogoes.com.br"), DNS);
+  const recs = buildRecords(row("oficinaexemplo.com.br"), DNS);
   const www = recs.find((r) => r.purpose === "optional");
   assert.strictEqual(www.type, "CNAME");
   assert.strictEqual(www.name, "www");
-  assert.strictEqual(www.host, "www.ricardofogoes.com.br");
+  assert.strictEqual(www.host, "www.oficinaexemplo.com.br");
   assert.strictEqual(www.value, DNS.cname);
 });
 

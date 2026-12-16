@@ -208,7 +208,7 @@ async function main() {
     });
 
     const DOC = {
-      business: { name: "Ricardo Fogoes", city: "Aguai", state: "SP", whatsappNumber: "5519999990000" },
+      business: { name: "Oficina Exemplo", city: "Campinas", state: "SP", whatsappNumber: "5519999990000" },
       services: [{ slug: "conserto", label: "Conserto", cardText: "Fogao." }],
       cities: [{ slug: "aguai", name: "Aguai", uf: "SP" }],
     };

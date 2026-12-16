@@ -12,7 +12,7 @@
  * posse do perfil — a mesma porta que a tela do dono usa. INSERT direto fura o
  * normalizador, e o sintoma só apareceria no dia em que o front tentasse
  * desenhar o que o backend nunca aceitaria (a lição da mig 238, quando as 10
- * páginas do site do Ricardo foram gravadas pelo `CommunitySiteService.save`).
+ * páginas dos sites autorais foram gravadas pelo `CommunitySiteService.save`).
  *
  * ⚠️ OS PREÇOS SÃO OS DO SITE, não números novos: eles saem do cardápio em
  * `content/services.ts` do tema, que é o que o cliente lê. Preço que diverge

@@ -57,7 +57,6 @@ test("os temas do backend são os que o front sabe desenhar", () => {
   // página de um cliente.
   assert.deepStrictEqual(TEMPLATE_SLUGS, [
     "oficina-local",
-    "ricardo-fogoes",
     "enzo-cortes",
     "ecoluz",
     "pinkoracats",
@@ -132,7 +131,7 @@ test("http, https, tel, mailto e caminho interno passam", () => {
   for (const url of [
     "https://maps.google.com/x",
     "http://exemplo.com.br",
-    "tel:+5519994957125",
+    "tel:+5511900000000",
     "mailto:contato@exemplo.com",
     "/images/servicos/fogao.jpg",
   ]) {
@@ -143,9 +142,9 @@ test("http, https, tel, mailto e caminho interno passam", () => {
 
 test("byte nulo sai — é o único caractere que quebra o JSONB do Postgres", () => {
   const { data } = normalizeTemplateData("oficina-local", {
-    business: { name: "Ricardo" + NUL + " Fogões" },
+    business: { name: "Marcos" + NUL + " Fogões" },
   });
-  assert.strictEqual(data.business.name, "Ricardo Fogões");
+  assert.strictEqual(data.business.name, "Marcos Fogões");
   assert.ok(!JSON.stringify(data).includes(NUL));
 });
 
@@ -239,9 +238,9 @@ test("desenho fora da lista cai no primeiro, nunca no que veio", () => {
 
 test("o número do WhatsApp fica só com dígitos — ele vira URL de wa.me", () => {
   const { data } = normalizeTemplateData("oficina-local", {
-    business: { whatsappNumber: "+55 (19) 99495-7125" },
+    business: { whatsappNumber: "+55 (11) 90000-0000" },
   });
-  assert.strictEqual(data.business.whatsappNumber, "5519994957125");
+  assert.strictEqual(data.business.whatsappNumber, "5511900000000");
 });
 
 test("documento grande demais é recusado, e a recusa diz o tamanho", () => {

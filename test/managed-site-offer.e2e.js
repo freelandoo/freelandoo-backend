@@ -209,12 +209,12 @@ async function main() {
     /** O documento que NÓS escrevemos. É este texto que tem que chegar no ar. */
     const DOC = {
       business: {
-        name: "Ricardo Fogões",
+        name: "Oficina Exemplo",
         city: "Aguaí",
         state: "SP",
         phoneDisplay: "(19) 99999-0000",
         whatsappNumber: "5519999990000",
-        heroPhoto: "https://cdn.exemplo.com/ricardo.jpg",
+        heroPhoto: "https://cdn.exemplo.com/oficina.jpg",
       },
       services: [
         { slug: "conserto-residencial", label: "Conserto residencial", cardText: "Fogão que não acende." },
@@ -282,7 +282,7 @@ async function main() {
     const r2 = await ManagedSiteService.prepareOffer(
       { id_user: adminUser },
       { id_profile: idc },
-      { template: "oficina-local", data: { ...DOC, business: { ...DOC.business, name: "Ricardo Fogões 2" } } }
+      { template: "oficina-local", data: { ...DOC, business: { ...DOC.business, name: "Oficina Exemplo 2" } } }
     );
     check("revisar cria uma oferta NOVA (id diferente)", r2.offer.id_offer !== r1.offer.id_offer);
     const estados = await client.query(
@@ -306,7 +306,7 @@ async function main() {
     const vista = await CommunitySiteService.getOffer({ id_user: leader }, { id_profile: idc });
     check("o líder vê a oferta esperando", vista.offer?.id_offer === r2.offer.id_offer);
     check("o site dele ainda NÃO é gerenciado", vista.managed === false);
-    check("o resumo diz o negócio", vista.offer?.summary?.business === "Ricardo Fogões 2");
+    check("o resumo diz o negócio", vista.offer?.summary?.business === "Oficina Exemplo 2");
     check("conta as páginas — home + 2 serviços + 2 cidades", vista.offer?.summary?.counts?.pages === 5, JSON.stringify(vista.offer?.summary?.counts));
     check("e lista os endereços que o site vai ter", (vista.offer?.summary?.pages || []).map((p) => p.slug).join(",") === "conserto-residencial,industriais,aguai,casa-branca");
 
@@ -380,7 +380,7 @@ async function main() {
     const gravado = await CommunitySiteStorage.getByProfile(pool, idc);
     check(
       "⚠️ o que ficou gravado é o NOSSO conteúdo, não o que o cliente mandou",
-      gravado.template_data?.business?.name === "Ricardo Fogões 2",
+      gravado.template_data?.business?.name === "Oficina Exemplo 2",
       String(gravado.template_data?.business?.name)
     );
     check(
@@ -412,7 +412,7 @@ async function main() {
 
     const depois = await CommunitySiteService.getOffer({ id_user: leader }, { id_profile: idc });
     check("não há mais oferta esperando", depois.offer === null);
-    check("e a tela diz em que tema o site está", depois.current?.business === "Ricardo Fogões 2");
+    check("e a tela diz em que tema o site está", depois.current?.business === "Oficina Exemplo 2");
 
     // ─── 6. O aceite é DEFINITIVO ─────────────────────────────────────────
     //
@@ -446,9 +446,9 @@ async function main() {
     // novo — ou seja, pedir a ele que resolva um erro que não foi dele.
     const trocou = await ManagedSiteService.apply(
       { id_profile: idc },
-      { template: "ricardo-fogoes", data: {} }
+      { template: "enzo-cortes", data: {} }
     );
-    check("o admin troca o tema de um site já entregue", trocou.template === "ricardo-fogoes", JSON.stringify(trocou).slice(0, 90));
+    check("o admin troca o tema de um site já entregue", trocou.template === "enzo-cortes", JSON.stringify(trocou).slice(0, 90));
 
     const posTroca = await CommunitySiteStorage.getByProfile(pool, idc);
     check("a troca não devolve nada ao cliente", posTroca.managed_by_platform === true);

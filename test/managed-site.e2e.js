@@ -231,7 +231,7 @@ async function main() {
     const applied = await ManagedSiteService.apply({ id_profile: idc }, {
       template: "oficina-local",
       data: {
-        business: { name: "Oficina Teste", whatsappNumber: "+55 (19) 99495-7125" },
+        business: { name: "Oficina Teste", whatsappNumber: "+55 (11) 90000-0000" },
         services: [{ slug: "conserto", label: "Conserto", h1: "Conserto de fogões" }],
         cities: [{ slug: "aguai", name: "Aguaí" }],
         googleProfileUrl: "javascript:alert(1)",
@@ -240,7 +240,7 @@ async function main() {
     check("apply grava o tema", applied.template === "oficina-local", JSON.stringify(applied).slice(0, 200));
     check("e trava a edição do cliente", applied.managed === true);
     check("o normalizador rodou no caminho real (link perigoso virou vazio)", applied.data.googleProfileUrl === "");
-    check("e o telefone ficou só com dígitos", applied.data.business.whatsappNumber === "5519994957125");
+    check("e o telefone ficou só com dígitos", applied.data.business.whatsappNumber === "5511900000000");
 
     const depois = await CommunitySiteStorage.getByProfile(pool, idc);
     check(

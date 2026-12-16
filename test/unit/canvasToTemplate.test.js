@@ -50,12 +50,12 @@ const COMUNIDADE = { display_name: "Comunidade" };
 // ─── o telefone ──────────────────────────────────────────────────────────────
 
 test("telefone: formato brasileiro de celular vira o que se lê", () => {
-  assert.strictEqual(displayFromDigits("5519994957125"), "(19) 99495-7125");
-  assert.strictEqual(displayFromDigits("+55 (19) 99495-7125"), "(19) 99495-7125");
+  assert.strictEqual(displayFromDigits("5511900000000"), "(11) 90000-0000");
+  assert.strictEqual(displayFromDigits("+55 (11) 90000-0000"), "(11) 90000-0000");
 });
 
 test("telefone fora do formato devolve VAZIO — número errado é pior que nenhum, porque a pessoa liga", () => {
-  assert.strictEqual(displayFromDigits("551999495712"), "", "faltando um dígito");
+  assert.strictEqual(displayFromDigits("551190000000"), "", "faltando um dígito");
   assert.strictEqual(displayFromDigits("13234567890"), "", "outro país");
   assert.strictEqual(displayFromDigits(""), "");
   assert.strictEqual(displayFromDigits(null), "");
@@ -126,10 +126,10 @@ test("texto DEPOIS dos marcadores é descartado — no lead ele apareceria ANTES
 
 test("a mensagem sai do ?text= do link do banner", () => {
   assert.strictEqual(
-    messageFromWaUrl("https://wa.me/5519994957125?text=Ol%C3%A1%20Ricardo"),
-    "Olá Ricardo"
+    messageFromWaUrl("https://wa.me/5511900000000?text=Ol%C3%A1%20Oficina"),
+    "Olá Oficina"
   );
-  assert.strictEqual(messageFromWaUrl("https://wa.me/5519994957125"), "");
+  assert.strictEqual(messageFromWaUrl("https://wa.me/5511900000000"), "");
   assert.strictEqual(messageFromWaUrl(""), "");
 });
 
@@ -238,9 +238,9 @@ test("número de blocos diferente de três AVISA — a ordem pode ter caído tro
 // ─── o que NÃO é inventado ───────────────────────────────────────────────────
 
 test("o nome da pessoa NÃO é deduzido do nome do negócio", () => {
-  // "Ricardo Fogões" → "Ricardo" acertaria aqui e escreveria "Padaria" na
+  // "Marcos Fogões" → "Marcos" acertaria aqui e escreveria "Padaria" na
   // próxima — e o tema usa isso em "Fale com {owner}".
-  const { data } = deriveOficinaLocal({ site_name: "Ricardo Fogões" }, COMUNIDADE);
+  const { data } = deriveOficinaLocal({ site_name: "Marcos Fogões" }, COMUNIDADE);
   assert.strictEqual(data.business.owner, "");
 });
 

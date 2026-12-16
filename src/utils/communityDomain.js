@@ -109,7 +109,7 @@ function verificationValue(token) {
 
 /**
  * Sufixos de dois níveis: nestes, o domínio raiz tem TRÊS partes
- * ("ricardofogoes.com.br"), não duas.
+ * ("oficinaexemplo.com.br"), não duas.
  *
  * A lista é curta de propósito. A resposta completa a "onde termina o sufixo
  * público" é a Public Suffix List, que tem ~9 mil linhas e muda sozinha — e o
