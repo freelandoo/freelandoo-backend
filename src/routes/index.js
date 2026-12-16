@@ -75,6 +75,7 @@ const adminPolenRoutes = require("./adminPolen.routes");
 const meuMundoAdminRoutes = require("./meuMundoAdmin.routes");
 const meuMundoPublicRoutes = require("./meuMundoPublic.routes");
 const meuMundoServersRoutes = require("./meuMundoServers.routes");
+const meuMundoServersAdminRoutes = require("./meuMundoServersAdmin.routes");
 const adminWhatsappRoutes = require("./adminWhatsapp.routes");
 const manifestationRoutes = require("./manifestation.routes");
 const manifestationAdminRoutes = require("./manifestationAdmin.routes");
@@ -207,6 +208,8 @@ module.exports = (app, { role = "all" } = {}) => {
   // A4 (CSP): relatórios de violação da CSP do front (agregados) e a leitura do admin
   app.use("/csp-report", cspReportRoutes.report);
   app.use("/admin/csp-reports", cspReportRoutes.admin);
+  // Servidores do jogo S12: painel admin (lista, ligar, drenar, desligar, vagas)
+  app.use("/admin/meu-mundo/servers", meuMundoServersAdminRoutes);
   app.use("/auth", authRoutes);
   app.use("/address", addressRoutes);
   // Antes de /users: rota mais específica (redes do perfil-conta do user)

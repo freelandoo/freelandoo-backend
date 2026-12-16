@@ -10,6 +10,7 @@
  * Sem `GAME_SERVER_ID` nada roda (é o caso de `PROCESS_ROLE=all` em produção hoje).
  * Falha do banco num batimento só gera aviso: o jogo nunca para por causa disto.
  */
+const { monitorEventLoopDelay } = require("node:perf_hooks");
 const { createLogger } = require("../utils/logger");
 
 const log = createLogger("mm_game_server");
@@ -75,15 +76,17 @@ function isOnline(row, now = Date.now(), staleMs = STALE_MS) {
 }
 
 const SQL_BEAT = `
-  INSERT INTO public.mm_game_server (id, nome, url_publica, status, jogadores, heartbeat_at)
-  VALUES ($1, $2, $3, 'on', $4, now())
+  INSERT INTO public.mm_game_server (id, nome, url_publica, status, jogadores, heartbeat_at, cpu_pct, laco_ms)
+  VALUES ($1, $2, $3, 'on', $4, now(), $6, $7)
   ON CONFLICT (id) DO UPDATE SET
     nome = EXCLUDED.nome,
     url_publica = COALESCE(EXCLUDED.url_publica, mm_game_server.url_publica),
     status = CASE WHEN mm_game_server.status = 'draining' AND mm_game_server.heartbeat_at > now() - make_interval(secs => $5)
                   THEN 'draining' ELSE 'on' END,
     jogadores = EXCLUDED.jogadores,
-    heartbeat_at = now()
+    heartbeat_at = now(),
+    cpu_pct = EXCLUDED.cpu_pct,
+    laco_ms = EXCLUDED.laco_ms
   RETURNING url_publica, vaga_publica, vaga_convite, status`;
 
 // Duas escritas disjuntas na mesma tabela: sai quem não está mais aqui; entra (ou
@@ -122,10 +125,54 @@ async function listOnline(pool, staleMs = STALE_MS) {
 }
 
 /**
+ * Medidor de saúde do processo para o painel (S12): CPU do processo desde a última
+ * leitura (100 = um núcleo inteiro) e atraso do laço de eventos (p95, ms). Cada
+ * `read()` zera a janela. Sem suporte (ambiente estranho) = `null`, nunca erro.
+ */
+function createHealthSampler({ now = () => process.hrtime.bigint(), cpu = () => process.cpuUsage() } = {}) {
+  let lastT = now();
+  let lastCpu = cpu();
+  let h = null;
+  try {
+    h = monitorEventLoopDelay({ resolution: 20 });
+    h.enable();
+  } catch {
+    h = null;
+  }
+  return {
+    read() {
+      let cpuPct = null;
+      let lacoMs = null;
+      try {
+        const t = now();
+        const c = cpu();
+        const wallUs = Number(t - lastT) / 1000;
+        const usedUs = c.user - lastCpu.user + (c.system - lastCpu.system);
+        if (wallUs > 0) cpuPct = Math.round((usedUs / wallUs) * 1000) / 10;
+        lastT = t;
+        lastCpu = c;
+      } catch {
+        cpuPct = null;
+      }
+      if (h) {
+        const p95 = h.percentile(95);
+        if (Number.isFinite(p95) && p95 > 0) lacoMs = Math.round(p95 / 1e6);
+        h.reset();
+      }
+      return { cpuPct, lacoMs };
+    },
+    stop() {
+      if (h) h.disable();
+    },
+  };
+}
+
+/**
  * Liga o batimento. `listUsers()` devolve os ids de quem está no servidor agora.
  * Devolve `{ beat, stop }`; `stop()` marca `off` e limpa os jogadores (desligamento gracioso).
  */
-function start({ pool, config, listUsers, onRow = null, intervalMs = HEARTBEAT_MS, staleMs = STALE_MS, logger = log }) {
+function start({ pool, config, listUsers, onRow = null, intervalMs = HEARTBEAT_MS, staleMs = STALE_MS, logger = log, sampler = null }) {
+  const health = sampler || createHealthSampler();
   let timer = null;
   let running = null;
   let stopped = false;
@@ -139,7 +186,8 @@ function start({ pool, config, listUsers, onRow = null, intervalMs = HEARTBEAT_M
     const online = [...new Set((listUsers() || []).map(String))];
     const users = online.filter((u) => UUID_RE.test(u));
     try {
-      const res = await pool.query(SQL_BEAT, [config.id, config.nome, config.url, online.length, staleMs / 1000]);
+      const { cpuPct, lacoMs } = health.read();
+      const res = await pool.query(SQL_BEAT, [config.id, config.nome, config.url, online.length, staleMs / 1000, cpuPct, lacoMs]);
       const row = res && Array.isArray(res.rows) ? res.rows[0] : null;
       publicUrl = (row && row.url_publica) || config.url || null;
       // S7: as vagas (pública e de convite) são relidas do banco a cada batimento.
@@ -170,6 +218,7 @@ function start({ pool, config, listUsers, onRow = null, intervalMs = HEARTBEAT_M
   async function stop() {
     stopped = true;
     if (timer) clearTimeout(timer);
+    health.stop();
     if (running) await running.catch(() => {});
     try {
       await pool.query(SQL_OFF, [config.id]);
@@ -183,4 +232,4 @@ function start({ pool, config, listUsers, onRow = null, intervalMs = HEARTBEAT_M
   return { beat, stop, first };
 }
 
-module.exports = { HEARTBEAT_MS, STALE_MS, readConfig, isOnline, listOnline, start, toWsEndpoint, endpoint, _setPublicUrl };
+module.exports = { HEARTBEAT_MS, STALE_MS, readConfig, isOnline, listOnline, start, createHealthSampler, toWsEndpoint, endpoint, _setPublicUrl };

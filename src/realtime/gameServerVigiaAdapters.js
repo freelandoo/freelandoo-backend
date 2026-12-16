@@ -171,4 +171,19 @@ function createAdapter(cfg, env = process.env) {
   throw new Error(`adaptador desconhecido: ${cfg.adapter}`);
 }
 
-module.exports = { createAdapter, createRailwayAdapter, createLocalAdapter, parseMap };
+// Um adaptador só por processo (S12): o vigia e o painel admin usam o MESMO, para o
+// `local` saber desligar o que o outro ligou. Adaptador desconhecido = `null`.
+let shared = null;
+let sharedKey = null;
+function sharedAdapter(cfg, env = process.env) {
+  if (shared && sharedKey === cfg.adapter) return shared;
+  try {
+    shared = createAdapter(cfg, env);
+  } catch {
+    shared = null;
+  }
+  sharedKey = cfg.adapter;
+  return shared;
+}
+
+module.exports = { createAdapter, sharedAdapter, createRailwayAdapter, createLocalAdapter, parseMap };

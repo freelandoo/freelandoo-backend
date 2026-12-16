@@ -51,7 +51,9 @@ test("batimento: grava servidor e jogadores (conta todos; tabela só com UUIDs, 
   await hb.first;
   assert.strictEqual(pool.calls.length, 2);
   assert.match(pool.calls[0].sql, /INSERT INTO public\.mm_game_server/);
-  assert.deepStrictEqual(pool.calls[0].params, ["jogo-1", "Jogo 1", "https://j1.example", 3, 20]);
+  assert.deepStrictEqual(pool.calls[0].params.slice(0, 5), ["jogo-1", "Jogo 1", "https://j1.example", 3, 20]);
+  // S12: CPU e eco do processo vão junto (número ou null, nunca erro)
+  for (const v of pool.calls[0].params.slice(5)) assert.ok(v === null || Number.isFinite(v), String(v));
   assert.match(pool.calls[1].sql, /mm_player_server/);
   assert.deepStrictEqual(pool.calls[1].params, ["jogo-1", [U1, U2]]);
   await hb.stop();

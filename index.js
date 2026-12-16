@@ -123,7 +123,9 @@ const server = app.listen(PORT, () => {
     if (vcfg.invalidMode) bootLog.warn("vigia.modo_invalido", { value: String(process.env.MM_VIGIA), using: "off" });
     if (vcfg.mode !== "off") {
       try {
-        const adapter = require("./src/realtime/gameServerVigiaAdapters").createAdapter(vcfg);
+        // S12: o mesmo adaptador do painel admin (um por processo)
+        const adapter = require("./src/realtime/gameServerVigiaAdapters").sharedAdapter(vcfg);
+        if (!adapter) throw new Error(`adaptador desconhecido: ${vcfg.adapter}`);
         const NotificationService = require("./src/services/NotificationService");
         const vigia = vigiaMod.createVigia({
           pool: require("./src/databases"),
