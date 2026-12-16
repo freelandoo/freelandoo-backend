@@ -136,6 +136,36 @@ const server = app.listen(PORT, () => {
     require("./src/services/PoliticsSimulatorService").startClock();
   }
 
+  // Fitness (PF3): só no processo que serve o módulo — `all`/`site` sem
+  // `SPLIT_OUT=fitness`, ou o papel `fitness`. O webhook de pagamento que confirma
+  // `academy_fee` continua no site (é código + banco, não depende daqui).
+  if (processRoleUtil.runsModule(processRole, "fitness")) {
+    // Sync pull das Gym Provider APIs (catraca+pagamentos, ~10min, cursores em
+    // tb_academy). Idempotente por external_id; erro marca sync_status da
+    // academia e nunca derruba o boot.
+    require("./src/services/AcademySyncService").startSweeper();
+
+    // Catálogo de alimentos (TACO curada): seed idempotente fill-if-absent.
+    // Falha não derruba o boot (fitness fica sem catálogo até o próximo deploy).
+    const { seedTacoFoods } = require("./scripts/seed-taco");
+    seedTacoFoods(require("./src/databases")).catch((err) => console.error("seed TACO falhou:", err.message));
+
+    // Mensalidade de academia pela Freelandoo (mig 310): libera repasses com o
+    // holdback vencido e REPETE a baixa/reabertura na API da academia que não
+    // respondeu na hora. A cada 10 min: a academia não saber que recebeu deixa o
+    // aluno recebendo cobrança de uma mensalidade paga.
+    const AcademyFeeService = require("./src/services/AcademyFeeService");
+    const tickAcademyFees = async () => {
+      try {
+        const r = await AcademyFeeService.sweep();
+        if (r?.released || r?.academy_pending) bootLog.info("academy_fee.sweep", r);
+      } catch (err) {
+        bootLog.error("academy_fee.scheduler_error", { message: err.message });
+      }
+    };
+    jobs.every("academy_fees", tickAcademyFees, { firstMs: 11 * 60 * 1000, everyMs: 10 * 60 * 1000 });
+  }
+
   // Daqui para baixo, só o site: o processo só do jogo não roda nenhum job do site.
   if (!processRoleUtil.runsSite(processRole)) return;
 
@@ -226,11 +256,8 @@ const server = app.listen(PORT, () => {
   // de cada uma. EVENTS_SWEEPER=off desliga.
   require("./src/services/EventsService").startSweeper();
 
-  // Fitness & Academias: sync pull das Gym Provider APIs (catraca+pagamentos,
-  // ~10min, cursores em tb_academy). Idempotente por external_id; erro marca
-  // sync_status da academia e nunca derruba o boot.
-  const AcademySyncService = require("./src/services/AcademySyncService");
-  AcademySyncService.startSweeper();
+  // (Fitness: sync das academias, seed TACO e repasses sobem mais acima, no
+  // processo que serve o módulo — PF3.)
 
   // Residência (mig 203), degrau 2 do reconhecimento: reivindicação pendente há
   // mais de 7 dias vira "morador não reconhecido" — que NÃO é recusa (a pessoa
@@ -267,12 +294,6 @@ const server = app.listen(PORT, () => {
   // cancela as estornadas. Não faz nada com a chave `nfse_emissao_automatica` desligada (nasce assim), sem
   // certificado/prestador completos ou fora de NFSE_AMBIENTE=producao.
   require("./src/services/finance/nfse/NfseEmissionService").startSweeper();
-
-  // Catálogo de alimentos (TACO curada): seed idempotente fill-if-absent.
-  // Falha não derruba o boot (fitness fica sem catálogo até o próximo deploy).
-  const { seedTacoFoods } = require("./scripts/seed-taco");
-  const foodPool = require("./src/databases");
-  seedTacoFoods(foodPool).catch((err) => console.error("seed TACO falhou:", err.message));
 
   // Painel de Arquitetura: carrega o manifesto (scan carimbado com git) para
   // dentro de arch_functions. Idempotente, preserva curadoria do admin e nunca
@@ -431,20 +452,6 @@ const server = app.listen(PORT, () => {
   };
   jobs.every("listing_orders", tickListingOrders, { firstMs: 9 * 60 * 1000, everyMs: ONE_HOUR });
 
-  // Mensalidade de academia pela Freelandoo (mig 310): libera repasses com o
-  // holdback vencido e REPETE a baixa/reabertura na API da academia que não
-  // respondeu na hora. A cada 10 min: a academia não saber que recebeu deixa o
-  // aluno recebendo cobrança de uma mensalidade paga.
-  const AcademyFeeService = require("./src/services/AcademyFeeService");
-  const tickAcademyFees = async () => {
-    try {
-      const r = await AcademyFeeService.sweep();
-      if (r?.released || r?.academy_pending) bootLog.info("academy_fee.sweep", r);
-    } catch (err) {
-      bootLog.error("academy_fee.scheduler_error", { message: err.message });
-    }
-  };
-  jobs.every("academy_fees", tickAcademyFees, { firstMs: 11 * 60 * 1000, everyMs: 10 * 60 * 1000 });
 
   // Job: bancos conectados na Carteira (mig 462). Pausa o auto-sync de quem
   // perdeu o acesso ou não abre a Carteira há 30 dias (a Malvo cobra por item

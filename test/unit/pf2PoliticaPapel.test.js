@@ -23,8 +23,8 @@ test("papel politica: só /health, /ready e /politics (rotas de verdade)", () =>
   assert.strictEqual(politicsHandler(calls), require("../../src/routes/politics.routes"));
 });
 
-test("papel fitness (até a PF3): só /health e /ready", () => {
-  assert.deepStrictEqual(paths(mounted("fitness")), ["GET /health", "GET /ready"]);
+test("papel fitness não monta a Política (PF3 cobre o resto)", () => {
+  assert.ok(!paths(mounted("fitness")).includes("/politics"));
 });
 
 test("all/site sem SPLIT_OUT: /politics de verdade, na mesma posição de antes", () => {

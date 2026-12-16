@@ -190,7 +190,54 @@ function mountPolitics(app, role, env) {
   app.use("/politics", runsModule(role, "politica", env) ? politicsRoutes : splitOutUnavailable("politica"));
 }
 
-module.exports = (app, { role = "all", env = process.env } = {}) => {
+// Fitness (PF3): mesmas três posições de montagem de hoje, para a ordem não mudar
+// (o academyRoutes, em "/", intercepta com `requireFeature("fitness_academias")`
+// tudo o que chega até ele). No site com `SPLIT_OUT=fitness`, cada posição vira um
+// 503 explicado SÓ nos caminhos do Fitness — nada de "/" engolindo o resto.
+// A PF4 troca o 503 pelo encaminhamento ao serviço próprio.
+const FITNESS_ROOT_PATHS = Object.freeze([
+  "/academies",
+  "/me/academies",
+  "/me/academy-memberships",
+  "/me/training-queue",
+]);
+const FITNESS_PATHS = Object.freeze([
+  "/partner/v1",
+  "/academy-onboarding",
+  "/admin/academy-payouts",
+  ...FITNESS_ROOT_PATHS,
+  "/fitness",
+  "/workouts",
+]);
+
+// Portas que não dependem da flag fitness_academias: montadas CEDO (antes de
+// qualquer roteador em "/" que intercepte).
+function mountFitnessEarly(app, role, env) {
+  if (runsModule(role, "fitness", env)) {
+    app.use("/partner/v1", partnerRoutes);
+    app.use("/academy-onboarding", academyOnboardingRoutes);
+  } else {
+    app.use(["/partner/v1", "/academy-onboarding"], splitOutUnavailable("fitness"));
+  }
+}
+
+// Repasses das mensalidades de academia pagas pela Freelandoo (mig 310).
+function mountFitnessAdmin(app, role, env) {
+  app.use("/admin/academy-payouts", runsModule(role, "fitness", env) ? academyFeeAdminRoutes : splitOutUnavailable("fitness"));
+}
+
+// Fitness & Academias (paths absolutos no próprio router: /academies + /me/*).
+function mountFitnessMain(app, role, env) {
+  if (runsModule(role, "fitness", env)) {
+    app.use("/", academyRoutes);
+    app.use("/fitness", fitnessRoutes);
+    app.use("/workouts", workoutRoutes);
+  } else {
+    app.use([...FITNESS_ROOT_PATHS, "/fitness", "/workouts"], splitOutUnavailable("fitness"));
+  }
+}
+
+const mountRoutes = (app, { role = "all", env = process.env } = {}) => {
   app.get("/health", (req, res) => {
     res.json({ status: "ok" });
   });
@@ -207,6 +254,11 @@ module.exports = (app, { role = "all", env = process.env } = {}) => {
   // módulo, nada mais (o login continua no site; aqui o JWT é o mesmo).
   if (SPLIT_MODULES.includes(role)) {
     if (role === "politica") mountPolitics(app, role, env);
+    if (role === "fitness") {
+      mountFitnessEarly(app, role, env);
+      mountFitnessAdmin(app, role, env);
+      mountFitnessMain(app, role, env);
+    }
     return;
   }
 
@@ -248,8 +300,7 @@ module.exports = (app, { role = "all", env = process.env } = {}) => {
   mountPolitics(app, role, env);
   // Eventos (mig 763): cedo pelo mesmo motivo da Política.
   app.use("/events", eventsRoutes);
-  app.use("/partner/v1", partnerRoutes);
-  app.use("/academy-onboarding", academyOnboardingRoutes);
+  mountFitnessEarly(app, role, env);
   app.use("/admin/message-reports", socialSafetyRoutes.adminReports);
   app.use("/stripe", stripeRoutes);
   app.use("/admin/annual-fee", annualFeeAdminRoutes);
@@ -346,7 +397,7 @@ module.exports = (app, { role = "all", env = process.env } = {}) => {
   // e a fila de disputas.
   app.use("/admin/community-commerce", communityCommerceAdminRoutes);
   // Repasses das mensalidades de academia pagas pela Freelandoo (mig 310).
-  app.use("/admin/academy-payouts", academyFeeAdminRoutes);
+  mountFitnessAdmin(app, role, env);
   app.use("/public/booking-fees", bookingFeePublicRoutes);
   app.use("/service-requests", serviceRequestRoutes);
   app.use("/feed", portfolioFeedRoutes);
@@ -455,11 +506,12 @@ module.exports = (app, { role = "all", env = process.env } = {}) => {
   app.use("/admin/atendimento-ia", atendimentoIaAdminRoutes);
   app.use("/admin/ai", aiAdminRoutes);
   app.use("/me/atendimento-ai", aiKnowledgeRoutes);
-  // Fitness & Academias (paths absolutos no próprio router: /academies + /me/*)
-  app.use("/", academyRoutes);
-  app.use("/fitness", fitnessRoutes);
-  app.use("/workouts", workoutRoutes);
+  // Fitness & Academias (PF3: atrás do papel; ver mountFitnessMain)
+  mountFitnessMain(app, role, env);
   // A6 Classificação (migs 395/396): prova com nota 0–100 e perfil de personalidade.
   app.use("/classificacao", classificacaoRoutes);
   app.use("/public/classificacao", classificacaoRoutes.publicRouter);
 };
+
+module.exports = mountRoutes;
+module.exports.FITNESS_PATHS = FITNESS_PATHS;
