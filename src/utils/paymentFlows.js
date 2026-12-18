@@ -91,7 +91,7 @@ const PAYMENT_FLOWS = {
   // Carteira de anúncios em R$ (mig 742): recarga por Pix, mín. R$ 10.
   ads_wallet_topup:       { recurring: false, label: "Ads — recarga da carteira" },
   // Venda de personagens do Meu Mundo por R$ (Projeto A, A6): Pix na subconta do vendedor, em garantia.
-  mm_char_sale:           { recurring: false, label: "Fallen Tails — compra de personagem" },
+  mm_char_sale:           { recurring: false, label: "Falling Tails — compra de personagem" },
 };
 
 const FLOW_KEYS = Object.freeze(Object.keys(PAYMENT_FLOWS));
