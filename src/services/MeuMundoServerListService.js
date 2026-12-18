@@ -16,7 +16,11 @@
  * - servidor em `draining` (desligando) não aparece: não aceita ninguém novo;
  * - amigo = seguimento MÚTUO (eu sigo um perfil pessoal da pessoa e ela segue um meu;
  *   clã e comunidade não contam). Só o número sai; quem são, nunca;
- * - `ultimo`: só se aquele servidor está no ar agora.
+ * - `ultimo`: só se aquele servidor está no ar agora;
+ * - `fora` (modal da tela de título): os servidores registrados que NÃO estão no ar
+ *   (desligados, sem batimento ou desligando), para a lista mostrar apagados;
+ * - `historico`: até 30 servidores por onde o jogador já passou (migration 783), o mais
+ *   recente primeiro, com `no_ar` e o nome quando o servidor ainda está registrado.
  *
  * Sem nenhum servidor registrado (produção de hoje, `PROCESS_ROLE=all`): `servers: []`,
  * `recomendado: null`, `ultimo: null` — o front entra direto, como hoje.
@@ -31,6 +35,7 @@ const NOVO_MS = 30 * 60 * 1000;
 const FAIXA_TRANQUILO = 0.5;
 const FAIXA_MOVIMENTADO = 0.85;
 const MIN_FILL = 0.1;
+const HIST_MAX = 30;
 
 /** Situação pela ocupação da vaga pública. */
 function situacao(jogadores, vagaPublica) {
@@ -66,8 +71,12 @@ function recomendado(servers) {
  * Linhas de `mm_game_server` no ar → parte comum da resposta (sem dados de jogador).
  * `now` em ms (relógio do banco, para `novo` não depender do relógio do processo).
  */
+function noAr(r) {
+  return r.status === "on" && r.no_ar !== false;
+}
+
 function montarLista(rows, now) {
-  const servers = rows.filter((r) => r.status === "on");
+  const servers = rows.filter(noAr);
   const rec = recomendado(servers);
   const varios = servers.length > 1;
   return servers.map((s) => {
@@ -83,8 +92,20 @@ function montarLista(rows, now) {
   });
 }
 
-/** Junta a parte do jogador (amigos por servidor, último servidor). Projeção pública. */
-function projetar(lista, { amigos = {}, ultimo = null } = {}) {
+/** Linhas registradas que não estão no ar → `fora` (`draining` = desligando; o resto = `off`). */
+function montarFora(rows) {
+  return rows
+    .filter((r) => !noAr(r))
+    .map((r) => ({ id: r.id, nome: r.nome, status: r.status === "draining" ? "draining" : "off" }));
+}
+
+function iso(v) {
+  const t = new Date(v).getTime();
+  return Number.isFinite(t) ? new Date(t).toISOString() : null;
+}
+
+/** Junta a parte do jogador (amigos por servidor, último servidor, histórico). Projeção pública. */
+function projetar(lista, { amigos = {}, ultimo = null, fora = [], historico = [] } = {}) {
   const ids = new Set(lista.map((s) => s.id));
   const ult = ultimo && ids.has(ultimo) ? ultimo : null;
   const rec = lista.find((s) => s.recomendado);
@@ -101,24 +122,45 @@ function projetar(lista, { amigos = {}, ultimo = null } = {}) {
     })),
     recomendado: rec ? rec.id : null,
     ultimo: ult,
+    fora: fora.map((f) => ({ id: f.id, nome: f.nome, status: f.status })),
+    historico: historico
+      .slice()
+      .sort((a, b) => (new Date(b.em).getTime() || 0) - (new Date(a.em).getTime() || 0))
+      .slice(0, HIST_MAX)
+      .map((h) => {
+      const conhecido = lista.find((s) => s.id === h.server_id) || fora.find((f) => f.id === h.server_id);
+      return {
+        id: h.server_id,
+        nome: conhecido ? conhecido.nome : null,
+        ultimo_em: iso(h.em),
+        no_ar: ids.has(h.server_id),
+      };
+    }),
   };
 }
 
-const SQL_ONLINE = `
+// Todos os registrados; `no_ar` = ligado e com batimento recente (os outros vão para `fora`).
+const SQL_SERVIDORES = `
   SELECT id, nome, url_publica, status, jogadores, vaga_publica, criado_em,
+         (status = 'on' AND heartbeat_at IS NOT NULL AND heartbeat_at > now() - make_interval(secs => $1)) AS no_ar,
          (extract(epoch FROM now()) * 1000)::float8 AS agora
     FROM public.mm_game_server
-   WHERE status = 'on' AND heartbeat_at > now() - make_interval(secs => $1)
    ORDER BY id`;
 
 // Amigos (seguimento mútuo entre perfis pessoais) que estão em cada servidor no ar,
-// mais o último servidor do jogador. Uma ida ao banco.
+// mais o último servidor do jogador e o histórico. Uma ida ao banco.
 const SQL_JOGADOR = `
-  SELECT 'ultimo' AS k, ls.server_id, 0 AS n
+  SELECT 'ultimo' AS k, ls.server_id, 0 AS n, NULL::timestamptz AS em
     FROM public.mm_player_last_server ls
    WHERE ls.id_user = $1
   UNION ALL
-  SELECT 'amigos' AS k, ps.server_id, count(*)::int AS n
+  SELECT 'hist' AS k, h.server_id, 0 AS n, h.ultimo_em AS em
+    FROM (
+      SELECT server_id, ultimo_em FROM public.mm_player_server_history
+       WHERE id_user = $1 ORDER BY ultimo_em DESC, server_id LIMIT ${HIST_MAX}
+    ) h
+  UNION ALL
+  SELECT 'amigos' AS k, ps.server_id, count(*)::int AS n, NULL::timestamptz AS em
     FROM (
       SELECT DISTINCT p.id_user
         FROM public.tb_user_follow f
@@ -138,12 +180,12 @@ const SQL_JOGADOR = `
 let cache = { at: 0, value: null, loading: null };
 
 async function carregarComum(db) {
-  const { rows } = await db.query(SQL_ONLINE, [STALE_MS / 1000]);
+  const { rows } = await db.query(SQL_SERVIDORES, [STALE_MS / 1000]);
   const now = rows.length ? Number(rows[0].agora) : Date.now();
-  return montarLista(rows, now);
+  return { lista: montarLista(rows, now), fora: montarFora(rows) };
 }
 
-/** Parte comum, com cache de 3 s (pedidos simultâneos dividem a mesma consulta). */
+/** Parte comum (`{ lista, fora }`), com cache de 3 s (pedidos simultâneos dividem a mesma consulta). */
 function listaComum({ db = defaultDb(), clock = Date.now } = {}) {
   const t = clock();
   if (cache.value && t - cache.at < CACHE_MS) return Promise.resolve(cache.value);
@@ -162,16 +204,18 @@ function listaComum({ db = defaultDb(), clock = Date.now } = {}) {
 
 /** Resposta inteira de `GET /meu-mundo/servers` para o jogador `userId`. */
 async function listar(userId, { db = defaultDb(), clock = Date.now } = {}) {
-  const lista = await listaComum({ db, clock });
-  if (!lista.length) return projetar(lista);
+  const { lista, fora } = await listaComum({ db, clock });
+  // O histórico existe mesmo sem servidor no ar (servidor apagado/desligado): sempre 1 consulta.
   const { rows } = await db.query(SQL_JOGADOR, [userId, lista.map((s) => s.id)]);
   const amigos = {};
+  const historico = [];
   let ultimo = null;
   for (const r of rows) {
     if (r.k === "ultimo") ultimo = r.server_id;
+    else if (r.k === "hist") historico.push({ server_id: r.server_id, em: r.em });
     else amigos[r.server_id] = Number(r.n) || 0;
   }
-  return projetar(lista, { amigos, ultimo });
+  return projetar(lista, { amigos, ultimo, fora, historico });
 }
 
 /** Só para teste. */
@@ -186,6 +230,7 @@ module.exports = {
   situacao,
   recomendado,
   montarLista,
+  montarFora,
   projetar,
   listaComum,
   listar,

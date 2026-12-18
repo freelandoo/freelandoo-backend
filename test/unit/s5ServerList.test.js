@@ -64,9 +64,11 @@ test("projetar: campos públicos exatos; amigos só número; último só se est�
     ],
     recomendado: "a",
     ultimo: "b",
+    fora: [],
+    historico: [],
   });
   assert.strictEqual(svc.projetar(lista, { ultimo: "fora" }).ultimo, null);
-  assert.deepStrictEqual(svc.projetar([]), { servers: [], recomendado: null, ultimo: null });
+  assert.deepStrictEqual(svc.projetar([]), { servers: [], recomendado: null, ultimo: null, fora: [], historico: [] });
 });
 
 function fakeDb(online, jogador = []) {
@@ -81,11 +83,55 @@ function fakeDb(online, jogador = []) {
   };
 }
 
-test("listar: sem servidor no ar = lista vazia e nenhuma consulta do jogador", async () => {
+test("listar: sem servidor registrado = listas vazias (o histórico ainda é lido)", async () => {
   svc._resetCache();
   const db = fakeDb([]);
-  assert.deepStrictEqual(await svc.listar("u1", { db }), { servers: [], recomendado: null, ultimo: null });
-  assert.strictEqual(db.calls.length, 1);
+  assert.deepStrictEqual(await svc.listar("u1", { db }), { servers: [], recomendado: null, ultimo: null, fora: [], historico: [] });
+  assert.strictEqual(db.calls.length, 2);
+  assert.deepStrictEqual(db.calls[1].params, ["u1", []]);
+  svc._resetCache();
+});
+
+test("montarFora: desligado, sem batimento e desligando vão para fora; no ar não", () => {
+  const rows = [
+    srv("a", 10),
+    srv("b", 0, { status: "off" }),
+    srv("c", 5, { no_ar: false }), // ligado mas sem batimento
+    srv("d", 3, { status: "draining" }),
+  ];
+  assert.deepStrictEqual(svc.montarFora(rows), [
+    { id: "b", nome: "Servidor b", status: "off" },
+    { id: "c", nome: "Servidor c", status: "off" },
+    { id: "d", nome: "Servidor d", status: "draining" },
+  ]);
+  assert.deepStrictEqual(svc.montarLista(rows, NOW).map((s) => s.id), ["a"]);
+});
+
+test("listar: fora + histórico (mais recente primeiro, nome quando registrado, no_ar, apagado sem nome)", async () => {
+  svc._resetCache();
+  const db = fakeDb([srv("a", 300), srv("b", 0, { status: "off" })], [
+    { k: "ultimo", server_id: "b", n: 0, em: null },
+    { k: "hist", server_id: "velho", n: 0, em: ago(60 * 24 * 9) },
+    { k: "hist", server_id: "a", n: 0, em: ago(2) },
+    { k: "hist", server_id: "b", n: 0, em: ago(60) },
+  ]);
+  const r = await svc.listar("u1", { db });
+  assert.deepStrictEqual(r.servers.map((s) => s.id), ["a"]);
+  assert.strictEqual(r.ultimo, null); // o último (b) não está no ar
+  assert.deepStrictEqual(r.fora, [{ id: "b", nome: "Servidor b", status: "off" }]);
+  assert.deepStrictEqual(r.historico, [
+    { id: "a", nome: "Servidor a", ultimo_em: ago(2), no_ar: true },
+    { id: "b", nome: "Servidor b", ultimo_em: ago(60), no_ar: false },
+    { id: "velho", nome: null, ultimo_em: ago(60 * 24 * 9), no_ar: false },
+  ]);
+  svc._resetCache();
+});
+
+test("projetar: histórico vai até 30", () => {
+  const historico = Array.from({ length: 40 }, (_, i) => ({ server_id: `s${i}`, em: ago(i) }));
+  const r = svc.projetar([], { historico });
+  assert.strictEqual(r.historico.length, 30);
+  assert.strictEqual(r.historico[0].id, "s0");
 });
 
 test("listar: cache de 3 s na parte comum; a do jogador vai sempre ao banco", async () => {

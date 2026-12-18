@@ -103,6 +103,12 @@ const SQL_PLAYERS = `
     ON CONFLICT (id_user) DO UPDATE SET server_id = EXCLUDED.server_id, desde = now()
      WHERE mm_player_server.server_id <> EXCLUDED.server_id
     RETURNING id_user, server_id
+  ), hist AS (
+    -- histórico (migration 783): linha nova na 1ª vez; \`ultimo_em\` renovado no máx. a cada 5 min
+    INSERT INTO public.mm_player_server_history (id_user, server_id, primeiro_em, ultimo_em)
+    SELECT u.id_user, $1, now(), now() FROM public.tb_user u WHERE u.id_user = ANY($2::uuid[])
+    ON CONFLICT (id_user, server_id) DO UPDATE SET ultimo_em = now()
+     WHERE mm_player_server_history.ultimo_em < now() - interval '5 minutes'
   )
   INSERT INTO public.mm_player_last_server (id_user, server_id, em)
   SELECT id_user, server_id, now() FROM ins

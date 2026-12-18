@@ -55,6 +55,7 @@ test("batimento: grava servidor e jogadores (conta todos; tabela só com UUIDs, 
   // S12: CPU e eco do processo vão junto (número ou null, nunca erro)
   for (const v of pool.calls[0].params.slice(5)) assert.ok(v === null || Number.isFinite(v), String(v));
   assert.match(pool.calls[1].sql, /mm_player_server/);
+  assert.match(pool.calls[1].sql, /INSERT INTO public\.mm_player_server_history/);
   assert.deepStrictEqual(pool.calls[1].params, ["jogo-1", [U1, U2]]);
   await hb.stop();
   const tail = pool.calls.slice(-2).map((c) => c.sql);
