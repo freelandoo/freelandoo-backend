@@ -204,7 +204,7 @@ function createCharSaleCheckout(overrides = {}) {
           customer: { name: u.nome, email: u.email, cpfCnpj: buyer.docNumber },
           externalReference: intent.id_payment_intent,
           dueDate: brDate(now),
-          description: "Meu Mundo — compra de personagem",
+          description: "Fallen Tails — compra de personagem",
         },
       };
     });
