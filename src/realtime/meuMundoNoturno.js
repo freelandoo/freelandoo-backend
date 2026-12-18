@@ -26,6 +26,7 @@ const { createLogger } = require("../utils/logger");
 
 const log = createLogger("meuMundo.noturno");
 const { PracticeMeter, topHalfWinners } = require("./meuMundoPractice");
+const { isArcadeKey, lobbyMsFor, hurryUntil } = require("../utils/meuMundoArcade");
 
 const NOTURNO_ROOM = "noturno";
 const SEATS = 4; // no máximo 4 no rolê; vaga vazia vira computador (Alex, 2026-11-09)
@@ -88,6 +89,8 @@ const r3 = (v) => Math.round(v * 1000) / 1000;
 class NoturnoRoom extends Room {
   async onCreate(options) {
     this.centerRoomId = String(options.centerRoomId || "");
+    // Arcade (18/12): sala por código, fora do RPG (sem centro, energia, medidor nem recorde)
+    this.arcade = isArcadeKey(this.centerRoomId);
     // Rolê 2.0: a rota da largada (a sala só junta quem escolheu a mesma — filterBy)
     this.route = isRunPhase(options.phase) ? options.phase : "classica";
     this.maxClients = SEATS;
@@ -95,7 +98,7 @@ class NoturnoRoom extends Room {
     this.seatReservationTimeout = 15;
     this.setState(new NtState());
     this.state.phase = "lobby";
-    this.state.until = Date.now() + timing.lobbyMs;
+    this.state.until = Date.now() + lobbyMsFor(this.arcade, timing.lobbyMs);
     /** sessionId → { userId, slot, body, look, ride, run: {...}, bucket, ... } */
     this.seats = new Map();
     this.startedAt = 0;
@@ -112,13 +115,13 @@ class NoturnoRoom extends Room {
     const userId = options.userId;
     const here = userId ? presence.get(userId) : null;
     const admin = userId && (await AuthStorage.isAdmin(pool, userId));
-    const sameCenter = here && here.scene === "center" && here.id === this.centerRoomId;
+    const sameCenter = this.arcade || (here && here.scene === "center" && here.id === this.centerRoomId);
     if (!admin || !sameCenter || this.state.phase !== "lobby") {
       log.warn("noturno.join_denied", { roomId: this.roomId });
       throw new ServerError(CLOSE.FORBIDDEN, "acesso negado ao rolê");
     }
     // SPENT (03/12/2026): sem energia não entra em minijogo (só dormindo)
-    if (await require("../services/MeuMundoLifeService").playBlock(userId)) throw new ServerError(CLOSE.FORBIDDEN, "sem energia");
+    if (!this.arcade && (await require("../services/MeuMundoLifeService").playBlock(userId))) throw new ServerError(CLOSE.FORBIDDEN, "sem energia");
     const prev = byUser.get(userId);
     if (prev && !(prev.room === this && prev.sessionId === client.sessionId)) prev.room.replace(prev.sessionId);
     const body = MeuMundoStorage.BODIES.includes(options.body) ? options.body : "sergio";
@@ -141,6 +144,7 @@ class NoturnoRoom extends Room {
     });
     byUser.set(userId, { room: this, sessionId: client.sessionId });
     // left = ms até o fim da espera (o aparelho conta pelo relógio dele)
+    if (this.arcade && this.state.phase === "lobby") this.state.until = hurryUntil(this.state.until, this.seats.size);
     client.send("welcome", { slot, left: Math.max(0, this.state.until - Date.now()) });
     if (this.seats.size >= SEATS) this.start();
     log.info("noturno.join", { roomId: this.roomId, people: this.seats.size, slot });
@@ -298,7 +302,7 @@ class NoturnoRoom extends Room {
       .sort((a, b) => a.slot - b.slot);
     this.startedAt = Date.now();
     // mm3d-59: prática medida pela sala (morto não manda pose = não conta)
-    this.meter = new PracticeMeter("noturno", `noturno:${this.roomId}:${this.startedAt}`, log);
+    this.meter = this.arcade ? null : new PracticeMeter("noturno", `noturno:${this.roomId}:${this.startedAt}`, log);
     this.state.phase = "countdown";
     this.state.time = -COUNTDOWN_S;
     this.state.until = 0;

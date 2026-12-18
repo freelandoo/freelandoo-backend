@@ -34,6 +34,7 @@ const { createLogger } = require("../utils/logger");
 
 const log = createLogger("meuMundo.gincana");
 const { PracticeMeter, topHalfWinners } = require("./meuMundoPractice");
+const { isArcadeKey, lobbyMsFor, hurryUntil } = require("../utils/meuMundoArcade");
 
 const GINCANA_ROOM = "gincana";
 const SEATS = 8;
@@ -86,6 +87,8 @@ const r3 = (v) => Math.round(v * 1000) / 1000;
 class GincanaRoom extends Room {
   async onCreate(options) {
     this.centerRoomId = String(options.centerRoomId || "");
+    // Arcade (18/12): sala por código, fora do RPG (sem centro, energia, medidor nem recorde)
+    this.arcade = isArcadeKey(this.centerRoomId);
     this.phase = G.GINCANA_PHASES.includes(options.phase) ? options.phase : "cidade";
     this.course = G.courseOf(this.phase);
     this.maxClients = SEATS;
@@ -93,7 +96,7 @@ class GincanaRoom extends Room {
     this.seatReservationTimeout = 15;
     this.setState(new GnState());
     this.state.phase = "lobby";
-    this.state.until = Date.now() + timing.lobbyMs;
+    this.state.until = Date.now() + lobbyMsFor(this.arcade, timing.lobbyMs);
     /** sessionId → { userId, slot, body, look, at, bucket, ... } */
     this.seats = new Map();
     /** A prova (regra única) e os nomes das vagas. */
@@ -113,13 +116,13 @@ class GincanaRoom extends Room {
     const userId = options.userId;
     const here = userId ? presence.get(userId) : null;
     const admin = userId && (await AuthStorage.isAdmin(pool, userId));
-    const sameCenter = here && here.scene === "center" && here.id === this.centerRoomId;
+    const sameCenter = this.arcade || (here && here.scene === "center" && here.id === this.centerRoomId);
     if (!admin || !sameCenter || this.state.phase !== "lobby") {
       log.warn("gincana.join_denied", { roomId: this.roomId });
       throw new ServerError(CLOSE.FORBIDDEN, "acesso negado à gincana");
     }
     // SPENT (03/12/2026): sem energia não entra em minijogo (só dormindo)
-    if (await require("../services/MeuMundoLifeService").playBlock(userId)) throw new ServerError(CLOSE.FORBIDDEN, "sem energia");
+    if (!this.arcade && (await require("../services/MeuMundoLifeService").playBlock(userId))) throw new ServerError(CLOSE.FORBIDDEN, "sem energia");
     const prev = byUser.get(userId);
     if (prev && !(prev.room === this && prev.sessionId === client.sessionId)) prev.room.replace(prev.sessionId);
     const body = MeuMundoStorage.BODIES.includes(options.body) ? options.body : "sergio";
@@ -128,6 +131,7 @@ class GincanaRoom extends Room {
     this.state.players.set(client.sessionId, new GnPlayer({ slot, name: String(options.name || "jogador").slice(0, 24), online: true }));
     this.seats.set(client.sessionId, { userId, slot, body, look, at: 0, gone: false, bucket: MAX_MSG_PER_SEC, lastRefill: Date.now(), drops: 0, dropsSince: Date.now() });
     byUser.set(userId, { room: this, sessionId: client.sessionId });
+    if (this.arcade && this.state.phase === "lobby") this.state.until = hurryUntil(this.state.until, this.seats.size);
     client.send("welcome", { slot, left: Math.max(0, this.state.until - Date.now()) });
     if (this.seats.size >= SEATS) this.start();
     log.info("gincana.join", { roomId: this.roomId, people: this.seats.size, slot });
@@ -295,7 +299,7 @@ class GincanaRoom extends Room {
       seats.push({ slot, name, body: BOT_BODIES[slot % BOT_BODIES.length], look, bot: true });
     }
     // mm3d-59: a sala mede a prática de cada pessoa (tempo ativo de verdade)
-    this.meter = new PracticeMeter("gincana", `gincana:${this.roomId}:${Date.now()}`, log);
+    this.meter = this.arcade ? null : new PracticeMeter("gincana", `gincana:${this.roomId}:${Date.now()}`, log);
     this.race = new G.GincanaRace(
       seed,
       seats.map((s) => ({ slot: s.slot, ctl: s.bot ? "bot" : "remote" })),

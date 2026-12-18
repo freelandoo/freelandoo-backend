@@ -1,4 +1,5 @@
 const MeuMundoService = require("../services/MeuMundoService");
+const MeuMundoArcadeService = require("../services/MeuMundoArcadeService");
 const MeuMundoLifeService = require("../services/MeuMundoLifeService");
 const MeuMundoInboxService = require("../services/MeuMundoInboxService");
 const MeuMundoCharacterService = require("../services/MeuMundoCharacterService");
@@ -114,6 +115,11 @@ async function gincanaJoin(req, res) {
   const closed = await building().gate(req.user.id_user, "gincana");
   if (closed) return reply(res, closed);
   return reply(res, await MeuMundoService.joinGincana(req.user.id_user, { body: req.body?.body, phase: req.body?.phase }));
+}
+
+// Arcade (18/12): sala de minijogo por código, fora do RPG (sem centro, porta, energia nem prêmio).
+async function arcadeJoin(req, res) {
+  return reply(res, await MeuMundoArcadeService.join(req.user.id_user, req.body || {}));
 }
 
 async function visits(req, res) {
@@ -663,6 +669,7 @@ module.exports = {
   corridaJoin,
   noturnoJoin,
   gincanaJoin,
+  arcadeJoin,
   visits,
   candidates,
   invite,

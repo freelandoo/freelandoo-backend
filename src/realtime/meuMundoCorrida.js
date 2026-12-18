@@ -32,6 +32,7 @@ const { createLogger } = require("../utils/logger");
 
 const log = createLogger("meuMundo.corrida");
 const { PracticeMeter, topHalfWinners } = require("./meuMundoPractice");
+const { isArcadeKey, lobbyMsFor, hurryUntil } = require("../utils/meuMundoArcade");
 
 const CORRIDA_ROOM = "corrida";
 const CARS = 6;
@@ -83,6 +84,8 @@ const r3 = (v) => Math.round(v * 1000) / 1000;
 class CorridaRoom extends Room {
   async onCreate(options) {
     this.centerRoomId = String(options.centerRoomId || "");
+    // Arcade (18/12): sala por código, fora do RPG (sem centro, energia, medidor nem recorde)
+    this.arcade = isArcadeKey(this.centerRoomId);
     this.trackId = trackDefOf(options.track).id;
     this.track = trackOf(this.trackId);
     this.maxClients = CARS;
@@ -90,7 +93,7 @@ class CorridaRoom extends Room {
     this.seatReservationTimeout = 15;
     this.setState(new CrState());
     this.state.phase = "lobby";
-    this.state.until = Date.now() + timing.lobbyMs;
+    this.state.until = Date.now() + lobbyMsFor(this.arcade, timing.lobbyMs);
     /** sessionId → { userId, slot, car, bucket, ..., lastPoseAt } */
     this.seats = new Map();
     this.race = null;
@@ -110,13 +113,13 @@ class CorridaRoom extends Room {
     const userId = options.userId;
     const here = userId ? presence.get(userId) : null;
     const admin = userId && (await AuthStorage.isAdmin(pool, userId));
-    const sameCenter = here && here.scene === "center" && here.id === this.centerRoomId;
+    const sameCenter = this.arcade || (here && here.scene === "center" && here.id === this.centerRoomId);
     if (!admin || !sameCenter || this.state.phase !== "lobby") {
       log.warn("corrida.join_denied", { roomId: this.roomId });
       throw new ServerError(CLOSE.FORBIDDEN, "acesso negado à corrida");
     }
     // SPENT (03/12/2026): sem energia não entra em minijogo (só dormindo)
-    if (await require("../services/MeuMundoLifeService").playBlock(userId)) throw new ServerError(CLOSE.FORBIDDEN, "sem energia");
+    if (!this.arcade && (await require("../services/MeuMundoLifeService").playBlock(userId))) throw new ServerError(CLOSE.FORBIDDEN, "sem energia");
     const prev = byUser.get(userId);
     if (prev && !(prev.room === this && prev.sessionId === client.sessionId)) prev.room.replace(prev.sessionId);
     const slot = this.freeSlot();
@@ -124,6 +127,7 @@ class CorridaRoom extends Room {
     this.seats.set(client.sessionId, { userId, slot, car: -1, ship: shipOf(options.ship).id, bucket: MAX_MSG_PER_SEC, lastRefill: Date.now(), drops: 0, dropsSince: Date.now(), poseAt: 0 });
     byUser.set(userId, { room: this, sessionId: client.sessionId });
     // left = ms até o fim da espera (o aparelho conta pelo relógio dele)
+    if (this.arcade && this.state.phase === "lobby") this.state.until = hurryUntil(this.state.until, this.seats.size);
     client.send("welcome", { slot, until: this.state.until, left: Math.max(0, this.state.until - Date.now()) });
     if (this.seats.size >= CARS) this.start();
     log.info("corrida.join", { roomId: this.roomId, people: this.seats.size, slot });
@@ -273,7 +277,7 @@ class CorridaRoom extends Room {
     for (let i = 0; seats.length < CARS; i++) seats.push({ name: "", kind: "bot", ship: spare[i % spare.length] });
     this.race = new Race({ track: this.track, seats, me: -1, seed: (Date.now() & 0xffff) | 1 });
     // mm3d-59: prática medida pela sala
-    this.meter = new PracticeMeter("corrida", `corrida:${this.roomId}:${Date.now()}`, log);
+    this.meter = this.arcade ? null : new PracticeMeter("corrida", `corrida:${this.roomId}:${Date.now()}`, log);
     const pub = this.race.cars.map((c) => ({ name: c.name, human: c.kind !== "bot", ship: c.ship }));
     this.state.seats = JSON.stringify(pub);
     this.state.phase = "countdown";

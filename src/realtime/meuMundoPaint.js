@@ -39,6 +39,7 @@ const { createLogger } = require("../utils/logger");
 
 const log = createLogger("meuMundo.paint");
 const { PracticeMeter } = require("./meuMundoPractice");
+const { isArcadeKey, lobbyMsFor, hurryUntil } = require("../utils/meuMundoArcade");
 const MeuMundoPlaceService = require("../services/MeuMundoPlaceService");
 
 /**
@@ -176,6 +177,8 @@ class PaintRoom extends Room {
     const mode = Object.prototype.hasOwnProperty.call(PAINT_MODES, options.mode) ? options.mode : "solo";
     this.mode = mode;
     this.centerRoomId = String(options.centerRoomId || "");
+    // Arcade (18/12): sala por código, fora do RPG (sem centro, energia, medidor nem recorde)
+    this.arcade = isArcadeKey(this.centerRoomId);
     this.capacity = modeCapacity(mode);
     this.maxClients = this.capacity;
     this.patchRate = TICK_MS;
@@ -191,7 +194,7 @@ class PaintRoom extends Room {
     this.bots = new Map();
     this.botAcc = 0;
     // espera de 1 minuto (o treino continua largando na hora)
-    if (mode !== "solo") this.state.until = Date.now() + timing.lobbyMs;
+    if (mode !== "solo") this.state.until = Date.now() + lobbyMsFor(this.arcade, timing.lobbyMs);
     rooms.set(this.roomId, this);
     this.onMessage("p", (client, msg) => this.onPose(client, msg));
     this.onMessage("f", (client, msg) => this.onFire(client, msg));
@@ -209,14 +212,14 @@ class PaintRoom extends Room {
     const look = "";
     const here = userId ? presence.get(userId) : null;
     const admin = userId && (await AuthStorage.isAdmin(pool, userId));
-    const sameCenter = here && here.scene === "center" && here.id === this.centerRoomId;
+    const sameCenter = this.arcade || (here && here.scene === "center" && here.id === this.centerRoomId);
     const back = this.seatOf(userId);
     if (!admin || !sameCenter || (this.state.phase !== "lobby" && !back)) {
       log.warn("paint.join_denied", { roomId: this.roomId });
       throw new ServerError(CLOSE.FORBIDDEN, "acesso negado ao Paint");
     }
     // SPENT (03/12/2026): sem energia não entra em minijogo (só dormindo)
-    if (await require("../services/MeuMundoLifeService").playBlock(userId)) throw new ServerError(CLOSE.FORBIDDEN, "sem energia");
+    if (!this.arcade && (await require("../services/MeuMundoLifeService").playBlock(userId))) throw new ServerError(CLOSE.FORBIDDEN, "sem energia");
     const prev = byUser.get(userId);
     if (prev && !(prev.room === this && prev.sessionId === client.sessionId)) prev.room.replace(prev.sessionId, prev.room === this);
     let slot;
@@ -246,6 +249,7 @@ class PaintRoom extends Room {
     }
     this.seats.set(client.sessionId, { userId, slot, bucket: MAX_MSG_PER_SEC, lastRefill: Date.now(), drops: 0, dropsSince: Date.now() });
     byUser.set(userId, { room: this, sessionId: client.sessionId });
+    if (this.arcade && this.state.phase === "lobby") this.state.until = hurryUntil(this.state.until, this.seats.size);
     client.send("welcome", { slot, mode: this.mode, left: this.state.phase === "lobby" ? Math.max(0, this.state.until - Date.now()) : 0 });
     if (this.state.phase === "lobby" && this.state.players.size >= this.capacity) this.start();
     log.info("paint.join", { roomId: this.roomId, people: this.seats.size, slot, back: !!back });
@@ -417,7 +421,7 @@ class PaintRoom extends Room {
       void sid;
     }
     // mm3d-59: prática medida pela sala
-    this.meter = new PracticeMeter("paint", `paint:${this.roomId}:${Date.now()}`, log);
+    this.meter = this.arcade ? null : new PracticeMeter("paint", `paint:${this.roomId}:${Date.now()}`, log);
     this.state.phase = "countdown";
     this.state.bossHp = this.match.bossHp;
     void this.lock();
@@ -587,7 +591,7 @@ class PaintRoom extends Room {
       p.dmg = Math.round(mp.dmg);
       p.ko = mp.ko;
       p.boss = mp.inBoss;
-      if (mp.inBoss) markPaintTop(s);
+      if (mp.inBoss && !this.arcade) markPaintTop(s);
       p.out = !!mp.out;
     }
   }

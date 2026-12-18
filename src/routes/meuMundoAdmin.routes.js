@@ -65,6 +65,8 @@ router.post("/center/noturno", ...admin, asyncHandler(MeuMundoController.noturno
 // Gincana em grupo (mm3d-47): espera até 1 minuto; o computador completa as 8 vagas.
 router.post("/center/gincana", ...admin, asyncHandler(MeuMundoController.gincanaJoin));
 // Interior de um prédio do centro (mm3d-37): a planta, buscada ao entrar.
+// Arcade (18/12): minijogo com amigos por código de sala, fora do RPG.
+router.post("/arcade/join", ...admin, asyncHandler(MeuMundoController.arcadeJoin));
 router.get("/center/interiors/:id", ...admin, asyncHandler(MeuMundoController.centerInterior));
 // Convites e visitas (mig 293).
 router.get("/visits", ...admin, asyncHandler(MeuMundoController.visits));

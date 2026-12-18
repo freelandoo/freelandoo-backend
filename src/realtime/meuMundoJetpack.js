@@ -31,6 +31,7 @@ const MeuMundoStorage = require("../storages/MeuMundoStorage");
 const presence = require("./meuMundoPresence");
 const { createLogger } = require("../utils/logger");
 const { PracticeMeter, topHalfWinners } = require("./meuMundoPractice");
+const { isArcadeKey, lobbyMsFor, hurryUntil } = require("../utils/meuMundoArcade");
 
 const log = createLogger("meuMundo.jetpack");
 
@@ -103,6 +104,8 @@ const r3 = (v) => Math.round(v * 1000) / 1000;
 class JetpackRoom extends Room {
   async onCreate(options) {
     this.centerRoomId = String(options.centerRoomId || "");
+    // Arcade (18/12): sala por código, fora do RPG (sem centro, energia, medidor nem recorde)
+    this.arcade = isArcadeKey(this.centerRoomId);
     // 2026-11-08: não existe mais sala sozinho (o aparelho antigo que pedir cai na de grupo)
     this.solo = false;
     this.phase = phaseOf(options.phase);
@@ -111,7 +114,7 @@ class JetpackRoom extends Room {
     this.seatReservationTimeout = 15;
     this.setState(new JtState());
     this.state.phase = "lobby";
-    this.state.until = Date.now() + (this.solo ? 0 : timing.lobbyMs);
+    this.state.until = Date.now() + (this.solo ? 0 : lobbyMsFor(this.arcade, timing.lobbyMs));
     /** sessionId → { userId, slot, body, look, run, bucket, ... } */
     this.seats = new Map();
     this.startedAt = 0;
@@ -129,13 +132,13 @@ class JetpackRoom extends Room {
     const userId = options.userId;
     const here = userId ? presence.get(userId) : null;
     const admin = userId && (await AuthStorage.isAdmin(pool, userId));
-    const sameCenter = here && here.scene === "center" && here.id === this.centerRoomId;
+    const sameCenter = this.arcade || (here && here.scene === "center" && here.id === this.centerRoomId);
     if (!admin || !sameCenter || this.state.phase !== "lobby") {
       log.warn("jetpack.join_denied", { roomId: this.roomId });
       throw new ServerError(CLOSE.FORBIDDEN, "acesso negado ao jetpack");
     }
     // SPENT (03/12/2026): sem energia não entra em minijogo (só dormindo)
-    if (await require("../services/MeuMundoLifeService").playBlock(userId)) throw new ServerError(CLOSE.FORBIDDEN, "sem energia");
+    if (!this.arcade && (await require("../services/MeuMundoLifeService").playBlock(userId))) throw new ServerError(CLOSE.FORBIDDEN, "sem energia");
     const prev = byUser.get(userId);
     if (prev && !(prev.room === this && prev.sessionId === client.sessionId)) prev.room.replace(prev.sessionId);
     const body = MeuMundoStorage.BODIES.includes(options.body) ? options.body : "sergio";
@@ -145,6 +148,7 @@ class JetpackRoom extends Room {
     const k = speedFactor(options.speed);
     this.seats.set(client.sessionId, { userId, slot, body, look, k, run: null, bucket: MAX_MSG_PER_SEC, lastRefill: Date.now(), drops: 0, dropsSince: Date.now() });
     byUser.set(userId, { room: this, sessionId: client.sessionId });
+    if (this.arcade && this.state.phase === "lobby") this.state.until = hurryUntil(this.state.until, this.seats.size);
     client.send("welcome", { slot, left: Math.max(0, this.state.until - Date.now()) });
     if (this.solo || this.seats.size >= SEATS) this.start();
     log.info("jetpack.join", { roomId: this.roomId, people: this.seats.size, slot, solo: this.solo });
@@ -297,7 +301,7 @@ class JetpackRoom extends Room {
       .sort((a, b) => a.slot - b.slot);
     this.startedAt = Date.now();
     // prática medida pela sala (quem bateu não manda pose = não conta)
-    this.meter = new PracticeMeter("jetpack", `jetpack:${this.roomId}:${this.startedAt}`, log);
+    this.meter = this.arcade ? null : new PracticeMeter("jetpack", `jetpack:${this.roomId}:${this.startedAt}`, log);
     this.state.phase = "countdown";
     this.state.time = -COUNTDOWN_S;
     this.state.until = 0;
