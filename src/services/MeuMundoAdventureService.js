@@ -21,6 +21,7 @@ const Adv = require("../utils/meuMundoAdventure");
 const Chars = require("../utils/meuMundoCharacters");
 const FightSim = require("../utils/meuMundoFight");
 const TrainerService = require("./MeuMundoTrainerService");
+const Trainer = require("../utils/meuMundoTrainer");
 const Scores = require("../utils/meuMundoScores");
 const ScoreStore = require("../storages/MeuMundoScoreStorage");
 const Nectar = require("../utils/meuMundoNectar");
@@ -179,8 +180,11 @@ async function settleFight(s, ctx, idUser, fight, verdict) {
     if (fruit) drops.push(...(await GearService().deliver(c, idUser, [{ id: require("../utils/mmItems").FRUITS.fruitItemId(fruit), qty: 1, rarity: "legendary" }], ctx)));
   }
   const level = addXp(adv, xpGain);
-  // F2: o treinador (a conta) leva uma fração do XP da luta, com teto do dia
-  const trainer = await TrainerService.grant(c, idUser, "fight", level.xp, ctx.now);
+  // G1 (18/12): o treinador (a conta) leva um valor FIXO pela vitória conferida (elite/chefe/deus
+  // vale o dobro), com teto do dia — não cresce com o nível do monstro
+  const won = verdict.win && !verdict.abandoned && !godLoss;
+  const elite = !!setup.boss || origin === "god" || (origin === "mob" && RewardService().isElite(setup.level, setup.hero));
+  const trainer = await TrainerService.grant(c, idUser, "fight", Trainer.fightGain(won, elite), ctx.now);
   const day = Life.localParts(ctx.now).day;
   adv.losses = verdict.win ? 0 : streak + 1;
   adv.losses_day = day;

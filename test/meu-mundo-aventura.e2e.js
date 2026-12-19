@@ -255,13 +255,17 @@ async function main() {
   check("passo 'corpo' (treino) conferido", (await qa()).receipt);
   await ev("activity", { kind: "studying", hours: 1, place: "universidade" });
   check("passo 'mente' (estudo) conferido", (await qa()).receipt);
+  // G1 (18/12): arma + luta de treino são a missão do nível 4 (pr_arma/pr_treino); o capítulo 4 segue em 'noite'
   q = (await qget()).quest;
+  check("G1: depois de 'mente' o capítulo 4 vai direto para 'noite'", q.current && q.current.key === "noite", JSON.stringify(q.current));
+  const Bld = require("../src/services/MeuMundoBuildingService");
+  check("G1: a missão pr_arma já está pronta (a entrega dá a arma)", (await Bld.state(nu)).missions.find((x) => x.id === "pr_arma").ready);
+  const dArma = await Bld.deliver(nu, { id: "pr_arma" });
   const bagQ = (await Gear.get(nu)).bag;
-  check("passo 'arma' entrega o cajado da raposa, equipado", q.current.key === "arma" && bagQ.equipped.weapon === "cajado_aprendiz");
-  check("passo 'arma' entregue", (await qa()).receipt);
+  check("missão pr_arma entrega o cajado da raposa, equipado", dArma.receipt && bagQ.equipped.weapon === "cajado_aprendiz", JSON.stringify(dArma.error || bagQ.equipped));
   // luta de treino (de graça) com o kit de MAGA pela classe
   const tut = await Adv.fightStart(nu, { origin: "tutorial" });
-  check("luta de treino abre no passo dela, maga pela classe", tut.fight && tut.fight.setup.style === "mage", JSON.stringify(tut.error || tut.fight.setup));
+  check("luta de treino abre pela missão do nível 4, maga pela classe", tut.fight && tut.fight.setup.style === "mage", JSON.stringify(tut.error || tut.fight.setup));
   const fT = new F.Fight({ ...tut.fight.setup, style: "mage", gear: tut.fight.setup.gear || undefined });
   const framesT = [];
   for (let i = 0; i < 30000 && !fT.over; i++) {
@@ -273,15 +277,9 @@ async function main() {
   const doneT = await Adv.fightFinish(nu, { ticket: tut.fight.ticket, frames: framesT });
   check("luta de treino conferida", doneT.receipt && doneT.receipt.result.origin === "tutorial", JSON.stringify(doneT.error));
   check("treino sem custo de energia/estresse", doneT.receipt.deltas.cost.energy === 0 && doneT.receipt.deltas.cost.stress === 0);
-  check("passo 'pedra' (luta de treino) entregue", (await qa()).receipt);
-  const r8a = await qa();
-  check("passo 'armeiro' sem visitar o Armeiro = pendente", r8a.code === "pending");
-  await Quest.advance(nu, { action: "visit_armory" });
-  check("passo 'armeiro' (Armeiro + arma equipada)", (await qa()).receipt);
-  check("passo 'forja' sem receita = pendente", (await qa()).code === "pending");
+  check("missão pr_treino (luta de treino) entregue", (await Bld.deliver(nu, { id: "pr_treino" })).receipt);
+  check("depois de entregue, a luta de treino fecha", (await Adv.fightStart(nu, { origin: "tutorial" })).code === "tutorial");
   const AdvStore = require("../src/storages/MeuMundoAdventureStorage");
-  await AdvStore.insertReceipt(pool, { idUser: nu, idCharacter: chr, source: "forge", actionKey: "t-forja", rules: "R3", result: {}, deltas: {}, items: [] });
-  check("passo 'forja' conferido pelo recibo da Forja", (await qa()).receipt);
   // monstro da rua: luta de Arena com lobo não vale; só a da rua
   await AdvStore.insertReceipt(pool, { idUser: nu, idCharacter: chr, source: "fight", actionKey: "t-arena-lobo", rules: "R3", result: { origin: "laminas", kind: "wolf", win: true, abandoned: false }, deltas: {}, items: [] });
   check("passo 'noite': lobo da Arena não vale", (await qa()).code === "pending");

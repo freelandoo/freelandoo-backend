@@ -131,7 +131,9 @@ async function main() {
   // o teto vira no dia seguinte
   await pool.query(`UPDATE tb_mm_trainer SET gain_day = (gain_day - 1) WHERE id_user = $1`, [id]);
   const f3 = await playFight(pool, Adv, F, id, { origin: "laminas", kind: "cavaleiro", level: 1 });
-  check("teto: dia novo abre o teto de novo", f3.receipt && f3.receipt.deltas.trainer && f3.receipt.deltas.trainer.xp === T.shareOf("fight", f3.receipt.deltas.xp.xp), JSON.stringify(f3.receipt && f3.receipt.deltas));
+  // G1 (18/12): a luta dá valor FIXO ao treinador (10 na vitória, 0 na derrota), sem crescer com o monstro
+  const w3 = !!(f3.receipt && f3.receipt.result && f3.receipt.result.win);
+  check("teto: dia novo abre o teto de novo (luta = valor fixo)", f3.receipt && (w3 ? f3.receipt.deltas.trainer && f3.receipt.deltas.trainer.xp === T.fightGain(true) : !f3.receipt.deltas.trainer), JSON.stringify(f3.receipt && f3.receipt.deltas));
 
   // ── cuidar e treinar (pelo diário da vida) ──
   const cu = crypto.randomUUID();

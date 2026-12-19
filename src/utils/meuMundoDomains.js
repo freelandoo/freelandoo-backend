@@ -29,8 +29,8 @@ const SECTORS = 10;
 
 const DOMAINS = Object.freeze(
   [
-    { id: "floresta", god: "noctis", need: 5, power: [870, 8820], kit: "floresta" },
-    { id: "canion", god: "zephyra", need: 9, power: [9260, 11540], kit: "canion" },
+    { id: "floresta", god: "noctis", need: 7, power: [870, 8820], kit: "floresta" },
+    { id: "canion", god: "zephyra", need: 11, power: [9260, 11540], kit: "canion" },
     { id: "gelo", god: "maru", need: 13, power: [11800, 13900], kit: "gelo" },
     { id: "fabrica", god: "aeryn", need: 17, power: [14130, 15970], kit: "fabrica" },
     { id: "vulcao", god: "kragor", need: 21, power: [16140, 17860], kit: "forja" },

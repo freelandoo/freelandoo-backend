@@ -12,14 +12,14 @@ test("todo prédio do centro tem nível na tabela (e nada fora dela)", () => {
   assert.deepEqual(Object.keys(B.BUILDING_LEVELS).sort(), ids);
 });
 
-test("decisão do Alex: 1ª sessão; minijogos um a cada 2 níveis com o Paint por último; Hall e Laboratório completo no 10", () => {
-  for (const id of ["criolab", "supermercado", "pizzaria", "hamburgueria", "academia"]) assert.equal(B.minLevelOf(id), 1, id);
+test("G1 (Alex, 18/12): a sequência do treinador — Academia 2, Gincana 3, luta 4, Arsenal 6 … mercado 15", () => {
+  for (const id of ["criolab", "supermercado", "pizzaria", "hamburgueria", "hospital", "delegacia"]) assert.equal(B.minLevelOf(id), 1, id);
+  const want = { academia: 2, gincana: 3, jetpack: 5, arsenal: 6, corrida: 7, universidade: 8, escola: 8, biblioteca: 8, noturno: 9, forja: 10, boxe: 11, igreja: 11, laminas: 12, paint: 13 };
+  for (const [id, lv] of Object.entries(want)) assert.equal(B.minLevelOf(id), lv, id);
+  assert.deepEqual({ ...B.FEATURE_LEVELS }, { fight: 4, gacha: 7, lab_full: 12, accessory_2: 13, refine: 14, char_market: 15 });
   const games = C.PLACES.filter((x) => /^game:/.test(x.destination) && x.id !== "laminas").map((p) => B.minLevelOf(p.id)).sort((a, b) => a - b);
   assert.deepEqual(games, [3, 5, 7, 9, 11, 13]);
   assert.equal(B.minLevelOf("paint"), Math.max(...games));
-  assert.equal(B.minLevelOf("laminas"), 10);
-  assert.equal(B.featureLevelOf("lab_full"), 10);
-  assert.equal(B.featureLevelOf("char_market"), 10);
 });
 
 test("ninguém fica preso: casa/comida/Laboratório/hospital/delegacia sempre abertos", () => {
@@ -44,7 +44,7 @@ test("o capítulo de cada nível só pede prédios que abrem dentro da faixa del
 });
 
 test("missões de prédio: ids pr_*, lugar existe, abre junto com o prédio, check conhecido", () => {
-  const known = ["game", "games", "practice", "forge", "visit", "hallChallenge", "ack"];
+  const known = ["game", "games", "practice", "forge", "visit", "hallChallenge", "ack", "weapon", "tutorialFight", "armory"];
   for (const q of B.BUILDING_QUESTS) {
     assert.match(q.id, /^pr_[a-z_]+$/);
     assert.ok(C.PLACES.some((p) => p.id === q.place), q.place);
@@ -59,7 +59,7 @@ test("espelho do cliente: buildings.ts tem a mesma tabela", (t) => {
   if (!fs.existsSync(file)) return t.skip("frontend não está ao lado");
   const src = fs.readFileSync(file, "utf8");
   for (const [id, lv] of Object.entries(B.BUILDING_LEVELS)) assert.match(src, new RegExp(`\\n  ${id}: ${lv},`), id);
-  const front = [...src.matchAll(/\n {2}([a-z_]+): (\d+),/g)].map((m) => m[1]);
+  const front = [...src.matchAll(/\n {2}([a-z_0-9]+): (\d+),/g)].map((m) => m[1]);
   for (const [f, lv] of Object.entries(B.FEATURE_LEVELS)) assert.match(src, new RegExp(`\\n  ${f}: ${lv},`), f);
   assert.equal(front.length, Object.keys(B.BUILDING_LEVELS).length + Object.keys(B.FEATURE_LEVELS).length);
   assert.match(src, new RegExp(`export const ALWAYS_OPEN = \\[${B.ALWAYS_OPEN.map((x) => `"${x}"`).join(", ")}\\]`));

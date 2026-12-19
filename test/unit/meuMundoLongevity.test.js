@@ -201,8 +201,9 @@ test("S4 catálogo: 7 frutos fruto_<domínio>, material, não vende no NPC, bôn
     assert.ok(!it.retired, `${d} não é aposentado`);
     assert.equal(pct, L.LONGEVITY.FRUITS[d]);
     assert.equal(Items.FRUITS.FRUIT_OF_ITEM[`fruto_${d}`], d);
-    // bônus = 80 × need ÷ 119, arredondado a 0,5
-    const need = D.DOMAINS.find((x) => x.id === d).need;
+    // bônus = 80 × need ÷ 119, arredondado a 0,5 — need da tabela de quando o bônus nasceu (G1, 18/12/2026,
+    // mudou a trava da Floresta 5 → 7 e do Cânion 9 → 11 sem mexer no bônus do fruto)
+    const need = { floresta: 5, canion: 9 }[d] || D.DOMAINS.find((x) => x.id === d).need;
     assert.equal(pct, Math.round(((80 * need) / 119) * 2) / 2);
   }
 });

@@ -190,6 +190,8 @@ async function fightStart(req, res) {
   // luta no ringue do Boxe e na Arena das Lâminas: o prédio precisa estar aberto
   const origin = String(req.body?.origin || "");
   const place = origin === "boxe" || origin === "laminas" ? origin : null;
+  // G1 (18/12): monstro da rua e luta de treino só a partir do nível 4 do treinador (a arma inicial)
+  if (origin === "mob" || origin === "tutorial") return gatedFeature(req, res, "fight", async () => reply(res, await adventure().fightStart(req.user.id_user, req.body || {})));
   return gated(req, res, place, async () => reply(res, await adventure().fightStart(req.user.id_user, req.body || {})));
 }
 // trilha E16: preparo na tela de versus (ticket aberto)
@@ -268,13 +270,21 @@ async function gearGet(req, res) {
   return reply(res, await gear().get(req.user.id_user));
 }
 async function gearBuy(req, res) {
-  return reply(res, await gear().buy(req.user.id_user, req.body || {}));
+  // G1 (18/12): o Armeiro (prédio e aba da Loja) abre com o Arsenal, nível 6 do treinador
+  return gated(req, res, "arsenal", async () => reply(res, await gear().buy(req.user.id_user, req.body || {})));
 }
 async function gearEquip(req, res) {
+  // G1 (18/12): o 2º acessório (slot "relic"; o aparelho antigo manda "acc2") abre no nível 13 do treinador; tirar sempre pode
+  const slot = String(req.body?.slot || "");
+  const second = (slot === "relic" || slot === "acc2") && (req.body?.item || req.body?.instance);
+  if (second) return gatedFeature(req, res, "accessory_2", async () => reply(res, await gear().equip(req.user.id_user, req.body || {})));
   return reply(res, await gear().equip(req.user.id_user, req.body || {}));
 }
 async function gearForge(req, res) {
-  return gated(req, res, "forja", async () => reply(res, await gear().forge(req.user.id_user, req.body || {})));
+  // G1 (18/12): receita rara (a que pede uma receita aprendida) abre com o Refino, nível 14 do treinador
+  const rc = require("../utils/meuMundoGear").RECIPE_BY_ID.get(String(req.body?.recipe || ""));
+  const run = async () => reply(res, await gear().forge(req.user.id_user, req.body || {}));
+  return gated(req, res, "forja", async () => (rc && rc.recipe ? gatedFeature(req, res, "refine", run) : run()));
 }
 async function gearUpgrade(req, res) {
   return reply(res, await gear().upgrade(req.user.id_user, req.body || {}));
@@ -374,14 +384,15 @@ async function gachaGet(req, res) {
   return reply(res, await gacha().get(req.user.id_user));
 }
 async function gachaPull(req, res) {
-  return reply(res, await gacha().pull(req.user.id_user, req.body || {}));
+  // G1 (18/12): Convocações abrem no nível 7 do treinador
+  return gatedFeature(req, res, "gacha", async () => reply(res, await gacha().pull(req.user.id_user, req.body || {})));
 }
 async function gachaRecover(req, res) {
   return reply(res, await gacha().recover(req.user.id_user, req.params.key));
 }
 // 03/12/2026: o Doutor vendia Tickets de Faísca por Gold; D0 (10/12/2026): saiu (410, sem sorteio pago)
 async function gachaTickets(req, res) {
-  return reply(res, await gacha().buyTickets(req.user.id_user, req.body || {}));
+  return gatedFeature(req, res, "gacha", async () => reply(res, await gacha().buyTickets(req.user.id_user, req.body || {})));
 }
 async function gachaCollection(req, res) {
   return reply(res, await gacha().collection(req.user.id_user));
@@ -415,7 +426,8 @@ async function gachaHistory(req, res) {
   return reply(res, await gacha().history(req.user.id_user, req.query || {}));
 }
 async function gearWeaponRefine(req, res) {
-  return reply(res, await gear().refineWeapon(req.user.id_user, req.body || {}));
+  // G1 (18/12): refino abre no nível 14 do treinador
+  return gatedFeature(req, res, "refine", async () => reply(res, await gear().refineWeapon(req.user.id_user, req.body || {})));
 }
 // weapon-v2: aceitar/recusar o resultado do refino (também na bancada, sem prédio)
 async function gearWeaponDecide(req, res) {
@@ -445,7 +457,7 @@ const runeSocket = runeAction("socket");
 const runeUnsocket = runeAction("unsocket");
 const runeAutofill = runeAction("autofill");
 const runeLevel = runeAction("level");
-const runeRefine = runeAction("refine");
+const runeRefine = (req, res) => gatedFeature(req, res, "refine", () => runeAction("refine")(req, res));
 const runeAwaken = runeAction("awaken");
 const runeDissolve = runeAction("dissolve");
 const runeFuse = runeAction("fuse");

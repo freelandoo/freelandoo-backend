@@ -109,8 +109,10 @@ async function satisfied(c, idUser, idCharacter, s, step, row) {
       return yes(Object.keys(owned).some((id) => Gear.GEAR_BY_ID.get(id)?.category === "material"));
     }
     case "armory": {
+      // G1 (18/12): também a missão do Arsenal (pr_arsenal) — vale a visita marcada OU 1 compra no Armeiro
       const eq = await GearStore.equipped(c, idUser);
-      return yes(!!(row.data && row.data.armory) && !!eq.weapon);
+      const visited = !!(row.data && row.data.armory) || (await q1(`SELECT 1 FROM tb_mm_receipt WHERE id_user = $1 AND source = 'shop' AND created_at >= $2 LIMIT 1`, [idUser, since]));
+      return yes(visited && !!eq.weapon);
     }
     case "tutorialFight":
       return yes(
@@ -345,8 +347,16 @@ class MeuMundoQuestService {
     });
   }
 
-  /** O passo de agora é a luta de treino? (a luta "tutorial" só abre aí) */
+  /**
+   * A luta "tutorial" abre? G1 (18/12): é a missão do nível 4 do treinador (pr_treino), enquanto ela
+   * não foi entregue; o passo antigo do capítulo (aparelho velho/linha antiga) continua valendo.
+   */
   static async tutorialOpen(c, idUser) {
+    const pr = require("../utils/meuMundoBuildings").BUILDING_QUEST_BY_ID.get("pr_treino");
+    if (pr && (await trainerLevel(c, idUser)) >= pr.minLevel) {
+      const done = (await c.query(`SELECT 1 FROM tb_mm_quest WHERE id_user = $1 AND quest_id = 'pr_treino' AND done_at IS NOT NULL`, [idUser])).rows.length > 0;
+      if (!done) return true;
+    }
     const rows = await chapterRows(c, idUser);
     const ch = currentChapter(rows);
     if (!ch) return false;

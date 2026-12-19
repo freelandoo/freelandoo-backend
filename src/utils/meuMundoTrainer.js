@@ -10,21 +10,22 @@
 // Brasília, para a história andar no ritmo de "uma semana de jogo por capítulo"
 // e não disparar com uma tarde de lutas contra monstro de nível alto.
 //
-// Curva (proposta, aguardando o Alex): XP acumulado para CHEGAR ao nível L =
-// round(BASE × (L − 1)^EXP). Quase plana (~410 a ~490 por nível até o 30), sem
-// teto depois. Calibrada para: missões do capítulo + ~600 de jogo por semana
-// (5 dias no teto de 120) ⇒ capítulo k começa ~k semanas depois e o nível 30
-// chega no fim do capítulo 10. Tabela em trainerTable().
+// Curva (G1, decisão do Alex 18/12/2026): custo do nível n → n+1 = 120 + 60 × (n − 1)
+// (1→2 = 120, 2→3 = 180, 10→11 = 660, 20→21 = 1260). Acumulado para CHEGAR ao nível L =
+// 120(L − 1) + 30(L − 1)(L − 2). Cada nível abre UMA coisa nova (utils/meuMundoBuildings.js);
+// a luta rende um valor FIXO ao treinador (não cresce com o nível do monstro), então
+// a subida fica mais lenta a cada nível. Migração da curva antiga (BASE 400, EXP 1,05):
+// mig 784 — ninguém perde nível nem prédio já aberto. Tabela em trainerTable().
 "use strict";
 
 const Life = require("./meuMundoLife");
 
-const CURVE = Object.freeze({ BASE: 400, EXP: 1.05 });
+const CURVE = Object.freeze({ FIRST: 120, STEP: 60 });
 
 /** XP acumulado para chegar ao nível `level` (1 = 0). */
 function xpForLevel(level) {
   const L = Math.max(1, Math.floor(Number(level) || 1));
-  return L <= 1 ? 0 : Math.round(CURVE.BASE * Math.pow(L - 1, CURVE.EXP));
+  return CURVE.FIRST * (L - 1) + (CURVE.STEP / 2) * (L - 1) * (L - 2);
 }
 
 /** Nível pelo XP total: { level, into, need, total } (need = custo do nível atual ao próximo). */
@@ -40,8 +41,10 @@ function trainerLevelOf(total) {
 const GAIN = Object.freeze({
   /** Missão: o XP do passo inteiro (sem teto). */
   quest: 1,
-  /** Fração do XP de aventura que a atividade deu ao personagem. */
-  share: Object.freeze({ minigame: 1, fight: 0.25, domain: 0.25 }),
+  /** Fração do XP de aventura que a atividade deu ao personagem (luta e Domínio são fixos: `fight`). */
+  share: Object.freeze({ minigame: 1 }),
+  /** Luta conferida (rua, treino, Lâminas, Boxe, Hall, Domínio, deus): valor FIXO por vitória; elite/chefe vale o dobro. */
+  fight: Object.freeze({ win: 10, elite: 20 }),
   /** Cuidar: XP por refeição feita no dia (até `careMeals`). */
   carePerMeal: 5,
   careMeals: 3,
@@ -64,6 +67,12 @@ function shareOf(source, charXp) {
   return Math.max(0, Math.round(k * Math.max(0, Number(charXp) || 0)));
 }
 
+/** XP do treinador de uma luta, ANTES do teto: 0 na derrota/abandono, fixo na vitória. */
+function fightGain(win, elite = false) {
+  if (!win) return 0;
+  return elite ? GAIN.fight.elite : GAIN.fight.win;
+}
+
 /** Unidades de cuidar/treinar de um dia do diário da vida (só inteiras e até o limite). */
 function dayUnits(dayAcc) {
   const hours = (dayAcc && dayAcc.hours) || {};
@@ -84,4 +93,4 @@ function trainerTable(upTo = 30) {
   return out;
 }
 
-module.exports = { CURVE, GAIN, xpForLevel, trainerLevelOf, capRoom, shareOf, dayUnits, trainerTable };
+module.exports = { CURVE, GAIN, xpForLevel, trainerLevelOf, capRoom, shareOf, fightGain, dayUnits, trainerTable };

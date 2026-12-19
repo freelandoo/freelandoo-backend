@@ -10,14 +10,14 @@ const { resolveCircle } = require("../../src/utils/meuMundoMotion");
 
 test("os sete Domínios na ordem da travessia, com o nível do treinador da tabela", () => {
   assert.deepEqual(D.DOMAIN_IDS, ["floresta", "canion", "gelo", "fabrica", "vulcao", "orbital", "vermelha"]);
-  assert.deepEqual(D.DOMAINS.map((d) => d.need), [5, 9, 13, 17, 21, 25, 29]);
+  assert.deepEqual(D.DOMAINS.map((d) => d.need), [7, 11, 13, 17, 21, 25, 29]);
   assert.deepEqual(D.DOMAINS.map((d) => d.god), ["noctis", "zephyra", "maru", "aeryn", "kragor", "iris", "varkos"]);
   assert.equal(D.SECTORS, 10);
 });
 
 test("trava: nível do treinador no primeiro Domínio", () => {
-  assert.deepEqual(D.lockOf("floresta", 4, {}), { code: "trainer", level: 5 });
-  assert.equal(D.lockOf("floresta", 5, {}), null);
+  assert.deepEqual(D.lockOf("floresta", 6, {}), { code: "trainer", level: 7 });
+  assert.equal(D.lockOf("floresta", 7, {}), null);
   assert.equal(D.lockOf("floresta", 1, {}, true), null, "admin passa direto");
 });
 
@@ -25,7 +25,7 @@ test("trava: travessia — o próximo só abre com o setor 10 do anterior vencid
   assert.deepEqual(D.lockOf("canion", 30, { floresta: 9 }), { code: "crossing", from: "floresta" });
   assert.equal(D.lockOf("canion", 30, { floresta: 10 }), null);
   // atravessou mas não tem o nível: a travessia não basta
-  assert.deepEqual(D.lockOf("canion", 8, { floresta: 10 }), { code: "trainer", level: 9 });
+  assert.deepEqual(D.lockOf("canion", 10, { floresta: 10 }), { code: "trainer", level: 11 });
   // pular um Domínio não vale, mesmo com nível
   assert.deepEqual(D.lockOf("gelo", 30, { floresta: 10 }), { code: "crossing", from: "canion" });
   assert.equal(D.lockOf("gelo", 30, { floresta: 10, canion: 10 }), null);
@@ -35,14 +35,14 @@ test("trava: travessia — o próximo só abre com o setor 10 do anterior vencid
 });
 
 test("setores em ordem: o 1 abre com o Domínio, o N depois do N−1; vencidos ficam livres", () => {
-  assert.equal(D.sectorOpen("floresta", 1, 5, {}), true);
-  assert.equal(D.sectorOpen("floresta", 2, 5, {}), false);
-  assert.equal(D.sectorOpen("floresta", 4, 5, { floresta: 3 }), true);
-  assert.equal(D.sectorOpen("floresta", 5, 5, { floresta: 3 }), false);
-  assert.equal(D.sectorOpen("floresta", 2, 5, { floresta: 3 }), true, "setor vencido segue aberto para farmar");
+  assert.equal(D.sectorOpen("floresta", 1, 7, {}), true);
+  assert.equal(D.sectorOpen("floresta", 2, 7, {}), false);
+  assert.equal(D.sectorOpen("floresta", 4, 7, { floresta: 3 }), true);
+  assert.equal(D.sectorOpen("floresta", 5, 7, { floresta: 3 }), false);
+  assert.equal(D.sectorOpen("floresta", 2, 7, { floresta: 3 }), true, "setor vencido segue aberto para farmar");
   assert.equal(D.sectorOpen("floresta", 1, 4, {}), false, "Domínio fechado fecha os setores");
-  assert.equal(D.sectorOpen("floresta", 11, 5, { floresta: 10 }), false);
-  assert.equal(D.sectorOpen("floresta", 0, 5, {}), false);
+  assert.equal(D.sectorOpen("floresta", 11, 7, { floresta: 10 }), false);
+  assert.equal(D.sectorOpen("floresta", 0, 7, {}), false);
   assert.equal(D.sectorOpen("floresta", 7, 1, {}, true), true, "admin passa direto");
 });
 
@@ -85,7 +85,7 @@ test("S14: Poder recomendado = o Poder do herói do dia-alvo (Floresta 870 → 8
 test("S14: os deuses são o muro de meses (Noctis 97, Zéphyra 135, Marú 192, Aeryn 221, Kragor 242, Íris 289, Varkos 366); Floresta pela tabela medida", () => {
   assert.deepEqual(D.DOMAIN_IDS.map((id) => D.sectorLevel(id, 10)), [97, 135, 192, 221, 242, 289, 366]);
   assert.deepEqual([...D.LEVELS_BY_DOMAIN.floresta], [6, 9, 15, 20, 23, 30, 44, 60, 66, 97]);
-  assert.deepEqual(D.DOMAINS.map((d) => d.need), [5, 9, 13, 17, 21, 25, 29], "a trava de treinador fica");
+  assert.deepEqual(D.DOMAINS.map((d) => d.need), [7, 11, 13, 17, 21, 25, 29], "a trava de treinador fica");
 });
 
 test("três palcos de luta por Domínio: entrada, setores fundos, palácio", () => {
@@ -93,7 +93,7 @@ test("três palcos de luta por Domínio: entrada, setores fundos, palácio", () 
 });
 
 test("a tela: aberto/fechado, setores vencidos e a passagem depois do setor 10", () => {
-  const v = D.view(9, { floresta: 10, canion: 2 });
+  const v = D.view(11, { floresta: 10, canion: 2 });
   const fl = v.find((d) => d.id === "floresta");
   const ca = v.find((d) => d.id === "canion");
   const ge = v.find((d) => d.id === "gelo");
@@ -157,7 +157,7 @@ test("D2: níveis da Floresta calibrados com robô (sobem, nunca descem; o deus 
   for (let s = 1; s < 10; s++) assert.ok(L[s] >= L[s - 1], `setor ${s + 1}`);
   assert.ok(L[0] >= 2, "a régua do B7 deixava tudo no nv. 1 (o robô vencia 100%)");
   assert.equal(Math.max(...L), L[9], "o deus é o mais forte");
-  assert.equal(D.view(5, {})[0].sectors[9].level, L[9], "a tela mostra o nível calibrado");
+  assert.equal(D.view(7, {})[0].sectors[9].level, L[9], "a tela mostra o nível calibrado");
 });
 
 test("S14: robô com o herói do dia-alvo vence quase sempre o setor 1 e cerca de metade contra Noctis", () => {
@@ -171,7 +171,7 @@ test("S14: robô com o herói do dia-alvo vence quase sempre o setor 1 e cerca d
 });
 
 test("D2: Pedraverde é um lugar da cena da Floresta (ao lado do setor 6), mandado pela tela", () => {
-  const fl = D.view(5, {})[0];
+  const fl = D.view(7, {})[0];
   assert.deepEqual(fl.places, [{ id: "pedraverde", sector: 6, spots: ["golem"] }]);
   assert.deepEqual(D.view(30, {}, true)[1].places, [], "o Cânion não tem lugar ao lado do caminho");
   assert.equal(fl.sectors[5].foe.id, "sonambulo");

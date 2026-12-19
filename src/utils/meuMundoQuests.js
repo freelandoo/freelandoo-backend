@@ -83,12 +83,10 @@ const CHAPTERS = Object.freeze([
     n: 4,
     minTrainerLevel: 8,
     steps: [
+      // G1 (18/12): arma + luta de treino viraram a missão do nível 4 (pr_arma/pr_treino), o Armeiro
+      // a do Arsenal (pr_arsenal, nível 6) e a Forja foi para o capítulo 5 (mig 784 acerta o passo salvo)
       step("corpo", "practice:training", 50, "academia"),
       step("mente", "practice:studying", 50, "universidade"),
-      step("arma", "weapon", 40, "mochila", { grant: "starter" }),
-      step("pedra", "tutorialFight", 60, "arena"),
-      step("armeiro", "armory", 50, "arsenal"),
-      step("forja", "forge", 70, "forja"),
       step("noite", "nightKill:wolf", 150, "rua_noite"),
     ],
   },
@@ -102,6 +100,8 @@ const CHAPTERS = Object.freeze([
       step("bastor", "paintTop", 150, "paint"),
       step("matilha", "nightKill:wolf", 200, "rua_noite", { count: 3 }),
       step("numeros", "talk:nivea", 100, "laboratorio"),
+      // G1 (18/12): veio do capítulo 4 (a Forja abre no nível 10, antes do capítulo 5)
+      step("forja", "forge", 70, "forja"),
     ],
   },
   {

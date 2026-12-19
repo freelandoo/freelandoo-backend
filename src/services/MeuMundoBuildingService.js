@@ -55,7 +55,8 @@ async function missionsView(c, idUser, level) {
     const row = rows.get(q.id);
     const state = !row ? "locked" : row.done_at ? "done" : "current";
     let ready = false;
-    if (state === "current" && ch) ready = (await Quest.satisfied(c, idUser, ch.id_character, {}, { key: q.id, check: q.check, xp: q.xp }, row)).ok;
+    // G1: a missão que ENTREGA a arma inicial (pr_arma) está sempre pronta — a entrega põe a arma na mochila
+    if (state === "current" && ch) ready = q.grant === "starter" || (await Quest.satisfied(c, idUser, ch.id_character, {}, { key: q.id, check: q.check, xp: q.xp }, row)).ok;
     out.push({ id: q.id, place: q.place, minLevel: q.minLevel, check: q.check, xp: q.xp, state, ready });
   }
   return out;
@@ -112,6 +113,8 @@ class MeuMundoBuildingService {
       const same = await AdvStore.findReceipt(c, ctx.row.id_character, "quest", key);
       if (same) return { receipt: same, replay: true, ...(await MeuMundoBuildingService.state(idUser, c)) };
       if (row.done_at) return fail("done");
+      // G1: a arma inicial vai para a mochila na entrega (o mesmo do passo antigo do capítulo 4)
+      if (q.grant === "starter") await require("./MeuMundoGearService").grantStarter(idUser, ctx);
       if (!(await Quest.satisfied(c, idUser, ctx.row.id_character, s, { key: id, check: q.check, xp: q.xp }, row)).ok) return fail("pending");
       const adv = await AdvStore.lockAdventure(c, idUser);
       const lv = addXp(adv, q.xp);

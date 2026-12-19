@@ -98,12 +98,13 @@ async function main() {
   // ── conta nova: nível 1 ──
   const nu = await user("mmp_novo");
   check("conta nova está no nível 1 do treinador", (await Bld.state(nu)).trainer === 1);
-  for (const p of ["criolab", "supermercado", "pizzaria", "hamburgueria", "academia", "hospital", "delegacia"]) check(`nível 1: ${p} aberto`, (await Bld.gate(nu, p)) === null);
+  for (const p of ["criolab", "supermercado", "pizzaria", "hamburgueria", "hospital", "delegacia"]) check(`nível 1: ${p} aberto`, (await Bld.gate(nu, p)) === null);
+  check("G1 nível 1: Academia abre no 2", (await Bld.gate(nu, "academia")).level === 2);
   let g = await Bld.gate(nu, "jetpack");
   check("nível 1: minijogo fechado, abre no 5", g && g.code === "closed" && g.level === 5 && g.statusCode === 403, JSON.stringify(g));
-  check("nível 1: Arena/Hall fechado, abre no 10", (await Bld.gate(nu, "laminas")).level === 10);
+  check("nível 1: Arena/Hall fechado, abre no 12", (await Bld.gate(nu, "laminas")).level === 12);
   check("nível 1: universidade abre no 8", (await Bld.gate(nu, "universidade")).level === 8);
-  check("nível 1: Laboratório completo fechado (10)", (await Bld.gateFeature(nu, "lab_full")).level === 10);
+  check("nível 1: Laboratório completo fechado (12)", (await Bld.gateFeature(nu, "lab_full")).level === 12);
 
   // rotas: o servidor recusa
   let r = await call("centerInterior", nu, { params: { id: "universidade" } });
@@ -119,16 +120,26 @@ async function main() {
   check("luta no ringue do Boxe no nível 1 → 403 (abre no 11)", r.status === 403 && r.body.level === 11);
   check("nível 1: Gincana abre no 3 e Paint por último, no 13", (await Bld.gate(nu, "gincana")).level === 3 && (await Bld.gate(nu, "paint")).level === 13);
   r = await call("fightStart", nu, { body: { origin: "laminas", kind: "stone" } });
-  check("luta na Arena no nível 1 → 403 (10)", r.status === 403 && r.body.level === 10);
+  check("luta na Arena no nível 1 → 403 (12)", r.status === 403 && r.body.level === 12);
   r = await call("fightStart", nu, { body: { origin: "tutorial" } });
-  check("luta de treino não é prédio: não leva a trava", r.body?.code !== "closed");
+  check("G1: luta de treino no nível 1 → 403 (abre no 4, com a arma)", r.status === 403 && r.body.level === 4, JSON.stringify(r.body));
+  r = await call("fightStart", nu, { body: { origin: "mob", mobId: 1 } });
+  check("G1: monstro da rua no nível 1 → 403 (abre no 4)", r.status === 403 && r.body.level === 4);
+  r = await call("gearBuy", nu, { body: { item: "x" } });
+  check("G1: Armeiro (compra de equipamento) no nível 1 → 403 (abre no 6)", r.status === 403 && r.body.level === 6, JSON.stringify(r.body));
+  r = await call("gachaPull", nu, { body: {} });
+  check("G1: Convocações no nível 1 → 403 (abre no 7)", r.status === 403 && r.body.level === 7, JSON.stringify(r.body));
+  r = await call("gearWeaponRefine", nu, { body: {} });
+  check("G1: refino no nível 1 → 403 (abre no 14)", r.status === 403 && r.body.level === 14, JSON.stringify(r.body));
+  r = await call("gearEquip", nu, { body: { slot: "relic", item: "x" } });
+  check("G1: 2º acessório no nível 1 → 403 (abre no 13)", r.status === 403 && r.body.level === 13, JSON.stringify(r.body));
   check("Hall (quadro) no nível 1 → 403", (await call("hallBoard", nu)).status === 403);
   check("Forja no nível 1 → 403", (await call("gearForge", nu, { body: { recipe: "x" } })).status === 403);
   check("loja de fragmentos no nível 1 → 403", (await call("characterFragmentsBuy", nu, { body: {} })).status === 403);
   r = await call("lifeActivity", nu, { body: { activity: "studying", hours: 1, place: "universidade" } });
   check("estudar na universidade no nível 1 → 403", r.status === 403 && r.body.level === 8);
   r = await call("lifeActivity", nu, { body: { activity: "training", hours: 1, place: "academia" } });
-  check("treinar na academia no nível 1 não leva a trava", r.body?.code !== "closed", JSON.stringify(r.body && r.body.error));
+  check("G1: treinar na academia no nível 1 → 403 (abre no 2)", r.status === 403 && r.body.level === 2, JSON.stringify(r.body && r.body.error));
   const st = await Bld.state(nu);
   check("missões de prédio: todas trancadas no nível 1", st.missions.every((m) => m.state === "locked"));
 
@@ -168,10 +179,12 @@ async function main() {
   check("ler o capítulo não apaga a missão de prédio", (await pool.query(`SELECT 1 FROM tb_mm_quest WHERE id_user = $1 AND quest_id = 'pr_jetpack'`, [nu])).rows.length === 1);
   check("e a missão de prédio não vira 'acompanhada' (o card é do capítulo)", (await pool.query(`SELECT tracked FROM tb_mm_quest WHERE id_user = $1 AND quest_id = 'pr_jetpack'`, [nu])).rows[0].tracked === false);
 
-  // ── nível 10 ──
+  // ── nível 10 e 12 ──
   await setLevel(nu, 10);
-  check("nível 10: Arena/Hall e Laboratório completo abrem", (await Bld.gate(nu, "laminas")) === null && (await Bld.gateFeature(nu, "lab_full")) === null);
-  check("nível 10: Boxe e Paint ainda fechados", (await Bld.gate(nu, "boxe")).level === 11 && (await Bld.gate(nu, "paint")).level === 13);
+  check("nível 10: a Forja abre; Boxe (11) e Hall (12) ainda fechados", (await Bld.gate(nu, "forja")) === null && (await Bld.gate(nu, "boxe")).level === 11 && (await Bld.gate(nu, "laminas")).level === 12);
+  await setLevel(nu, 12);
+  check("nível 12: Arena/Hall e Laboratório completo abrem", (await Bld.gate(nu, "laminas")) === null && (await Bld.gateFeature(nu, "lab_full")) === null);
+  check("nível 12: Paint ainda fechado", (await Bld.gate(nu, "paint")).level === 13);
   await setLevel(nu, 13);
   check("nível 13: o Paint abre por último e todas as missões estão abertas", (await Bld.gate(nu, "paint")) === null && (await Bld.state(nu)).missions.every((x) => x.state !== "locked"));
 
@@ -181,7 +194,7 @@ async function main() {
   await Quest.get(old);
   check("conta antiga: prólogo antigo sai, capítulo 1 abre", (await pool.query(`SELECT quest_id FROM tb_mm_quest WHERE id_user = $1 ORDER BY quest_id`, [old])).rows.map((x) => x.quest_id).join() === "cap1");
   check("conta antiga recomeça no nível 1", (await Bld.state(old)).trainer === 1);
-  for (const p of ["criolab", "supermercado", "pizzaria", "hamburgueria", "academia"]) check(`conta antiga: ${p} aberto`, (await Bld.gate(old, p)) === null);
+  for (const p of ["criolab", "supermercado", "pizzaria", "hamburgueria"]) check(`conta antiga: ${p} aberto`, (await Bld.gate(old, p)) === null);
 
   // ── administrador passa direto ──
   const adm = await user("mmp_admin");
@@ -191,7 +204,7 @@ async function main() {
   check("GET /buildings diz que o admin passa direto", sa.bypass === true && sa.trainer === 1);
   check("…mas as missões seguem o nível de verdade", sa.missions.every((x) => x.state === "locked"));
   process.env.MM_ADMIN_LOCKS = "1";
-  check("MM_ADMIN_LOCKS=1: admin vê a trava (teste)", (await Bld.gate(adm, "laminas")).level === 10 && (await Bld.state(adm)).bypass === false);
+  check("MM_ADMIN_LOCKS=1: admin vê a trava (teste)", (await Bld.gate(adm, "laminas")).level === 12 && (await Bld.state(adm)).bypass === false);
   delete process.env.MM_ADMIN_LOCKS;
 
   console.log(`\n${PASS} ok, ${FAIL} falhas`);

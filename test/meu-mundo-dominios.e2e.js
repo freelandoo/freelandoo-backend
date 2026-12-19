@@ -160,12 +160,12 @@ async function main() {
   const nu = await user("mmd_novo");
   let st = await Dom.state(nu);
   check("GET /domains: os seis na ordem da travessia", st.domains.map((d) => d.id).join() === D.DOMAIN_IDS.join(), JSON.stringify(st.domains.map((d) => d.id)));
-  check("nível 1: Floresta fechada pelo treinador (abre no 5)", !st.domains[0].open && st.domains[0].lock.code === "trainer" && st.domains[0].lock.level === 5, JSON.stringify(st.domains[0].lock));
+  check("nível 1: Floresta fechada pelo treinador (abre no 7)", !st.domains[0].open && st.domains[0].lock.code === "trainer" && st.domains[0].lock.level === 7, JSON.stringify(st.domains[0].lock));
   check("nível 1: Cânion fechado pela travessia", st.domains[1].lock.code === "crossing" && st.domains[1].lock.from === "floresta");
   let r = await call("domainsGet", nu);
   check("rota GET /domains responde 200 com o treinador", r.status === 200 && r.body.trainer === 1 && r.body.bypass === false && r.body.sectors === 10);
   r = await call("domainsEnter", nu, { body: { domain: "floresta" } });
-  check("POST /domains/enter no nível 1 → 403 com o nível que abre", r.status === 403 && r.body.code === "closed" && r.body.level === 5, JSON.stringify(r));
+  check("POST /domains/enter no nível 1 → 403 com o nível que abre", r.status === 403 && r.body.code === "closed" && r.body.level === 7, JSON.stringify(r));
   r = await call("domainsEnter", nu, { body: { domain: "atlantida" } });
   check("Domínio desconhecido → 404", r.status === 404 && r.body.code === "domain");
   r = await call("fightStart", nu, { body: { origin: "domain", domain: "floresta", sector: 1 } });
@@ -174,7 +174,7 @@ async function main() {
   // ── DV1: 3 cenas de mundo aberto; a passagem abre com o chefe da cena anterior ──
   {
     const cu = await user("mmd_cenas");
-    await setLevel(cu, 5);
+    await setLevel(cu, 7);
     let q = await call("domainsEnter", cu, { body: { domain: "floresta" } });
     check("DV1: entrar sem cena = cena 1 (floresta-1, setores 1–3, chefe 3)", q.status === 200 && q.body.scene && q.body.scene.name === "floresta-1" && q.body.scene.boss === 3 && q.body.scene.sectors.join() === "1,2,3", JSON.stringify(q.body.scene));
     check("DV1: a tela manda as 3 cenas e a cena de cada setor", q.body.domain.scenes.map((c) => c.name).join() === "floresta-1,floresta-2,floresta-3" && q.body.domain.sectors.map((x) => x.scene).join() === "1,1,1,2,2,2,2,3,3,3");
@@ -196,7 +196,7 @@ async function main() {
   }
 
   // ── nível 5: a Floresta abre, só o setor 1 ──
-  await setLevel(nu, 5);
+  await setLevel(nu, 7);
   r = await call("domainsEnter", nu, { body: { domain: "floresta" } });
   check("nível 5: entra na Floresta", r.status === 200 && r.body.domain.id === "floresta" && r.body.domain.sectors[0].open && !r.body.domain.sectors[1].open);
   {
@@ -223,7 +223,7 @@ async function main() {
     check("C5: Pedraverde não é lugar do Cânion → 404", r.status === 404 && r.body.code === "place");
     const lone = await user("mmd_pedra_n1");
     r = await call("domainsPlace", lone, { body: { domain: "floresta", place: "pedraverde" } });
-    check("C5: nível 1 → 403 com o nível que abre", r.status === 403 && r.body.code === "closed" && r.body.level === 5);
+    check("C5: nível 1 → 403 com o nível que abre", r.status === 403 && r.body.code === "closed" && r.body.level === 7);
 
     await setBest(nu, "floresta", 5);
     r = await call("domainsPlace", nu, { body: { domain: "floresta", place: "pedraverde", spot: "golem" } });
@@ -369,7 +369,7 @@ async function main() {
     check("D4: GET /domains mostra o pacto de pé", st.pacts.length === 1 && st.pacts[0].clan === "raposa" && st.pacts[0].game === "noturno", JSON.stringify(st.pacts));
     // outra Raposa vence enquanto o pacto está de pé: não estica
     const r2 = await user("mmd_raposa2");
-    await setLevel(r2, 5);
+    await setLevel(r2, 7);
     await strong(r2);
     await setBest(r2, "floresta", 9);
     await pool.query(`INSERT INTO tb_mm_clan (id_user, clan, sex) VALUES ($1, 'raposa', 'f')`, [r2]);
@@ -377,7 +377,7 @@ async function main() {
     check("D4: outra vitória do mesmo povo com pacto de pé não estica", q2.win && q2.done.receipt.pact && q2.done.receipt.pact.fresh === false && q2.done.receipt.pact.endsAt === pact.endsAt, JSON.stringify(q2.done.receipt.pact));
     // um Vampiro vence: o outro povo ganha o seu pacto
     const v = await user("mmd_vamp");
-    await setLevel(v, 5);
+    await setLevel(v, 7);
     await strong(v);
     await setBest(v, "floresta", 9);
     await pool.query(`INSERT INTO tb_mm_clan (id_user, clan, sex) VALUES ($1, 'vampiro', 'm')`, [v]);
@@ -386,15 +386,15 @@ async function main() {
     check("D4: dois pactos gravados (um por povo)", Number((await pool.query(`SELECT COUNT(*) FROM tb_mm_domain_pact`)).rows[0].count) === 2);
     // derrota contra o chefão não abre pacto; setor que não é o 10 também não
     const sem = await user("mmd_semclan");
-    await setLevel(sem, 5);
+    await setLevel(sem, 7);
     await strong(sem);
     await setBest(sem, "floresta", 9);
     const qs = await playBoss(sem);
     check("D4: conta sem povo vence e não abre pacto", qs.win && !qs.done.receipt.pact, JSON.stringify({ win: qs.win, pact: qs.done.receipt && qs.done.receipt.pact, clan: (await pool.query(`SELECT clan FROM tb_mm_clan WHERE id_user = $1`, [sem])).rows }));
   }
   st = await Dom.state(nu);
-  check("nível 5 atravessou: a passagem existe, mas o Cânion pede o nível 9", st.domains[0].passage && st.domains[0].passage.to === "canion" && st.domains[0].passage.open === false && st.domains[1].lock.code === "trainer" && st.domains[1].lock.level === 9, JSON.stringify(st.domains[1].lock));
-  await setLevel(nu, 9);
+  check("nível 7 atravessou: a passagem existe, mas o Cânion pede o nível 11", st.domains[0].passage && st.domains[0].passage.to === "canion" && st.domains[0].passage.open === false && st.domains[1].lock.code === "trainer" && st.domains[1].lock.level === 11, JSON.stringify(st.domains[1].lock));
+  await setLevel(nu, 11);
   r = await call("domainsEnter", nu, { body: { domain: "canion" } });
   check("nível 9 e Floresta atravessada: entra no Cânion", r.status === 200 && r.body.domain.id === "canion");
   r = await call("domainsEnter", nu, { body: { domain: "floresta" } });
@@ -457,7 +457,7 @@ async function main() {
   check("admin luta com o Varkos no setor 10 da Floresta Vermelha", r.status === 200 && r.body.fight.setup.level === D.sectorLevel("vermelha", 10) && r.body.fight.setup.boss === "varkos", JSON.stringify(r.body && r.body.fight && r.body.fight.setup));
   process.env.MM_ADMIN_LOCKS = "1";
   r = await call("domainsEnter", adm, { body: { domain: "floresta" } });
-  check("MM_ADMIN_LOCKS=1: o admin vê a trava", r.status === 403 && r.body.level === 5);
+  check("MM_ADMIN_LOCKS=1: o admin vê a trava", r.status === 403 && r.body.level === 7);
   delete process.env.MM_ADMIN_LOCKS;
 
   // ── as outras lutas seguem iguais ──

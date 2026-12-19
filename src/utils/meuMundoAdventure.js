@@ -40,13 +40,12 @@ function levelOf(total) {
   return { level, into: xp, need: xpToNext(level), total: Math.max(0, Math.floor(Number(total) || 0)) };
 }
 
-/** O que cada nível destrava (só informação; quem confere é cada serviço). */
-const UNLOCKS = Object.freeze({
-  2: ["armeiro"],
-  3: ["forja"],
-  4: ["acessorio_2"],
-  5: ["receitas_raras"],
-});
+/**
+ * G1 (18/12/2026, decisão do Alex): o nível de AVENTURA não abre mais nada (só força/atributos);
+ * quem abre prédios e funções é o nível do treinador (utils/meuMundoBuildings.js). Fica vazio
+ * para o aparelho antigo, que ainda lê `unlocks`.
+ */
+const UNLOCKS = Object.freeze({});
 
 // ═══ ATIVIDADES ═══ — atributo principal e secundário (tabela do Alex).
 // São sete minijogos (Corrida e Antigravidade são o mesmo jogo) + academia e

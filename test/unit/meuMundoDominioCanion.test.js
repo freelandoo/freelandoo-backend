@@ -34,7 +34,7 @@ test("D5: níveis do Cânion calibrados com robô (sobem, nunca descem; acima da
   for (let s = 1; s < 10; s++) assert.ok(L[s] >= L[s - 1], `setor ${s + 1}`);
   assert.ok(L[0] >= D.sectorLevel("floresta", 10) * 0.75, "quem atravessou a Floresta não volta lá embaixo");
   assert.equal(Math.max(...L), L[9]);
-  const view = D.view(9, { floresta: 10 })[1];
+  const view = D.view(11, { floresta: 10 })[1];
   assert.equal(view.id, "canion");
   assert.equal(view.open, true);
   assert.equal(view.sectors[9].level, L[9]);

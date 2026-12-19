@@ -35,12 +35,14 @@ function addTo(row, xp, { capped, now }) {
 class MeuMundoTrainerService {
   /**
    * XP do treinador por uma atividade, dentro do withLife. `source` = "quest" (XP do
-   * passo inteiro, sem teto) ou "minigame" | "fight" | "domain" (fração do XP de
-   * aventura `charXp`, com teto do dia). Devolve o delta para o recibo, ou undefined.
+   * passo inteiro, sem teto), "minigame" (fração do XP de aventura `charXp`, com teto
+   * do dia) ou "fight" (G1: `charXp` já é o valor FIXO de Trainer.fightGain, com teto do
+   * dia). Devolve o delta para o recibo, ou undefined.
    */
   static async grant(c, idUser, source, charXp, now) {
     const quest = source === "quest";
-    const xp = quest ? Math.round(Trainer.GAIN.quest * Math.max(0, Number(charXp) || 0)) : Trainer.shareOf(source, charXp);
+    const amount = Math.max(0, Number(charXp) || 0);
+    const xp = quest ? Math.round(Trainer.GAIN.quest * amount) : source === "fight" ? Math.round(amount) : Trainer.shareOf(source, amount);
     if (xp <= 0) return undefined;
     const row = await Store.lock(c, idUser);
     const delta = addTo(row, xp, { capped: !quest, now });
