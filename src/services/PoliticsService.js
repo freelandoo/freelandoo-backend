@@ -1,11 +1,11 @@
 // src/services/PoliticsService.js
-// A PLATAFORMA POLÍTICA (migs 474/475). Spec:
+// BRASIL DE TODOS (migs 474/475/787; nasceu plataforma Política). Spec:
 // docs/superpowers/specs/2026-11-30-politica-design.md.
 //
 // O feed, a vitrine (Serviços/Produtos), curtida, comentário e denúncia são a
 // máquina de comunidade de sempre — aqui só mora o que é DA Política:
-// residência, observatório (Status da Cidade), ranking de indicadores, a área
-// do simulador e o varredor que importa os dados oficiais.
+// residência, observatório (Status da Cidade), ranking de indicadores
+// e o varredor que importa os dados oficiais.
 
 const pool = require("../databases");
 const PlatformStorage = require("../storages/PlatformStorage");

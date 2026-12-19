@@ -224,34 +224,4 @@ async function fetchCity(cod, { now = new Date(), fetchImpl, yearsBack = 3 } = {
   return null;
 }
 
-/**
- * Simulador (A11): o mesmo exercício para um ESTADO (código IBGE da UF) ou
- * para a UNIÃO (1), do SICONFI do próprio ente — nunca a soma de municípios.
- * RGF com co_esfera E (estado/DF) ou U (União). `null` = nada entregue.
- */
-async function fetchEnte(cod, { now = new Date(), fetchImpl, yearsBack = 3 } = {}) {
-  const esfera = Number(cod) === 1 ? "U" : "E";
-  const first = now.getUTCFullYear() - 1;
-  for (let year = first; year > first - yearsBack; year--) {
-    const ic = await getItems(dcaUrl(year, "I-C", cod), fetchImpl);
-    if (!ic.length) continue;
-    const [id, ie] = await Promise.all([
-      getItems(dcaUrl(year, "I-D", cod), fetchImpl),
-      getItems(dcaUrl(year, "I-E", cod), fetchImpl),
-    ]);
-    let rgf = await getItems(rgfUrl(year, "Q", 3, cod, "RGF", esfera), fetchImpl);
-    if (!rgf.length) rgf = await getItems(rgfUrl(year, "S", 2, cod, "RGF", esfera), fetchImpl);
-    const ref = dcaUrl(year, "I-C", cod);
-    return { year, observations: deriveFiscal({ ic, id, ie, rgf }).map((o) => ({ ...o, year, source_ref: ref })) };
-  }
-  return null;
-}
-
-/** Cadastro de entes do SICONFI: população oficial (IBGE) de cada UF e da União. */
-async function fetchEntes({ fetchImpl } = {}) {
-  const items = await getItems(`${BASE}/entes?`, fetchImpl);
-  return items.filter((i) => ["E", "D", "U"].includes(i.esfera))
-    .map((i) => ({ cod: Number(i.cod_ibge), esfera: i.esfera, nome: i.ente, populacao: i.populacao == null ? null : Number(i.populacao), year: i.exercicio ?? null }));
-}
-
-module.exports = { deriveFiscal, fetchCity, fetchEnte, fetchEntes, sumFunction, sumNature, dcaUrl, rgfUrl, BASE };
+module.exports = { deriveFiscal, fetchCity, sumFunction, sumNature, dcaUrl, rgfUrl, BASE };
