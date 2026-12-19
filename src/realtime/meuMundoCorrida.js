@@ -32,7 +32,7 @@ const { createLogger } = require("../utils/logger");
 
 const log = createLogger("meuMundo.corrida");
 const { PracticeMeter, topHalfWinners } = require("./meuMundoPractice");
-const { isArcadeKey, lobbyMsFor, hurryUntil } = require("../utils/meuMundoArcade");
+const { isArcadeKey, lobbyMsFor, arcadeHurry, seatIn, guestPass, arcadeStart, arcadeFinish } = require("../utils/meuMundoArcade");
 
 const CORRIDA_ROOM = "corrida";
 const CARS = 6;
@@ -112,7 +112,7 @@ class CorridaRoom extends Room {
   async onJoin(client, options) {
     const userId = options.userId;
     const here = userId ? presence.get(userId) : null;
-    const admin = userId && (await AuthStorage.isAdmin(pool, userId));
+    const admin = userId && (guestPass(this, options) || (await AuthStorage.isAdmin(pool, userId)));
     const sameCenter = this.arcade || (here && here.scene === "center" && here.id === this.centerRoomId);
     if (!admin || !sameCenter || this.state.phase !== "lobby") {
       log.warn("corrida.join_denied", { roomId: this.roomId });
@@ -127,7 +127,7 @@ class CorridaRoom extends Room {
     this.seats.set(client.sessionId, { userId, slot, car: -1, ship: shipOf(options.ship).id, bucket: MAX_MSG_PER_SEC, lastRefill: Date.now(), drops: 0, dropsSince: Date.now(), poseAt: 0 });
     byUser.set(userId, { room: this, sessionId: client.sessionId });
     // left = ms até o fim da espera (o aparelho conta pelo relógio dele)
-    if (this.arcade && this.state.phase === "lobby") this.state.until = hurryUntil(this.state.until, this.seats.size);
+    if (this.arcade) arcadeHurry(this, client);
     client.send("welcome", { slot, until: this.state.until, left: Math.max(0, this.state.until - Date.now()) });
     if (this.seats.size >= CARS) this.start();
     log.info("corrida.join", { roomId: this.roomId, people: this.seats.size, slot });
@@ -278,6 +278,7 @@ class CorridaRoom extends Room {
     this.race = new Race({ track: this.track, seats, me: -1, seed: (Date.now() & 0xffff) | 1 });
     // mm3d-59: prática medida pela sala
     this.meter = this.arcade ? null : new PracticeMeter("corrida", `corrida:${this.roomId}:${Date.now()}`, log);
+    if (this.arcade) arcadeStart(this);
     const pub = this.race.cars.map((c) => ({ name: c.name, human: c.kind !== "bot", ship: c.ship }));
     this.state.seats = JSON.stringify(pub);
     this.state.phase = "countdown";
@@ -339,6 +340,7 @@ class CorridaRoom extends Room {
     this.state.phase = "end";
     this.state.until = Date.now() + timing.closeMs;
     log.info("corrida.end", { roomId: this.roomId, winnerHuman: !!(rows[0] && rows[0].human) });
+    if (this.arcade) arcadeFinish(this, "corrida", rows.filter((r) => r.human && !r.gone).map((r) => ([...this.seats.values()].find((s) => s.car === r.car) || {}).userId), { log });
     if (this.meter) {
       // R9: vence a metade de cima da chegada (computadores ocupam lugar), se for pessoa e não saiu
       const seatOf = (car) => [...this.seats.values()].find((s) => s.car === car);
@@ -364,13 +366,13 @@ function define(gameServer) {
 }
 
 /** Reserva o lugar numa largada do centro em que a pessoa está (quem chama já conferiu papel, centro e porta). */
-async function reserveCorridaSeat({ userId, name, centerRoomId, ship, track }) {
+async function reserveCorridaSeat({ userId, name, centerRoomId, ship, track, guestRoom = null }) {
   if (!ready) throw Object.assign(new Error("multiplayer indisponível"), { statusCode: 503 });
   const options = { centerRoomId, userId, name, ship: shipOf(ship).id, track: trackDefOf(track).id };
   let last = null;
   for (let i = 0; i < 4; i++) {
     try {
-      return await matchMaker.joinOrCreate(CORRIDA_ROOM, options);
+      return await seatIn(matchMaker, CORRIDA_ROOM, options, guestRoom);
     } catch (err) {
       last = err;
       if (!/full|SeatReservation|locked/i.test(String(err && err.name + err.message))) throw err;

@@ -26,7 +26,7 @@ const { createLogger } = require("../utils/logger");
 
 const log = createLogger("meuMundo.noturno");
 const { PracticeMeter, topHalfWinners } = require("./meuMundoPractice");
-const { isArcadeKey, lobbyMsFor, hurryUntil } = require("../utils/meuMundoArcade");
+const { isArcadeKey, lobbyMsFor, arcadeHurry, seatIn, guestPass, arcadeStart, arcadeFinish } = require("../utils/meuMundoArcade");
 
 const NOTURNO_ROOM = "noturno";
 const SEATS = 4; // no máximo 4 no rolê; vaga vazia vira computador (Alex, 2026-11-09)
@@ -114,7 +114,7 @@ class NoturnoRoom extends Room {
   async onJoin(client, options) {
     const userId = options.userId;
     const here = userId ? presence.get(userId) : null;
-    const admin = userId && (await AuthStorage.isAdmin(pool, userId));
+    const admin = userId && (guestPass(this, options) || (await AuthStorage.isAdmin(pool, userId)));
     const sameCenter = this.arcade || (here && here.scene === "center" && here.id === this.centerRoomId);
     if (!admin || !sameCenter || this.state.phase !== "lobby") {
       log.warn("noturno.join_denied", { roomId: this.roomId });
@@ -144,7 +144,7 @@ class NoturnoRoom extends Room {
     });
     byUser.set(userId, { room: this, sessionId: client.sessionId });
     // left = ms até o fim da espera (o aparelho conta pelo relógio dele)
-    if (this.arcade && this.state.phase === "lobby") this.state.until = hurryUntil(this.state.until, this.seats.size);
+    if (this.arcade) arcadeHurry(this, client);
     client.send("welcome", { slot, left: Math.max(0, this.state.until - Date.now()) });
     if (this.seats.size >= SEATS) this.start();
     log.info("noturno.join", { roomId: this.roomId, people: this.seats.size, slot });
@@ -303,6 +303,7 @@ class NoturnoRoom extends Room {
     this.startedAt = Date.now();
     // mm3d-59: prática medida pela sala (morto não manda pose = não conta)
     this.meter = this.arcade ? null : new PracticeMeter("noturno", `noturno:${this.roomId}:${this.startedAt}`, log);
+    if (this.arcade) arcadeStart(this);
     this.state.phase = "countdown";
     this.state.time = -COUNTDOWN_S;
     this.state.until = 0;
@@ -355,6 +356,7 @@ class NoturnoRoom extends Room {
   }
 
   finish() {
+    if (this.arcade) arcadeFinish(this, "noturno", [...this.seats.values()].filter((s) => s.run && !s.run.gone).sort((a, b) => b.run.score - a.run.score || b.run.z - a.run.z).map((s) => s.userId), { log });
     if (this.meter) {
       // R9: vence a metade de cima da pontuação (com os computadores), se for pessoa
       const all = [...this.seats.values(), ...(this.bots || [])].filter((s) => s.run).sort((a, b) => b.run.score - a.run.score);
@@ -399,13 +401,13 @@ function define(gameServer) {
 }
 
 /** Reserva o lugar na próxima largada do centro em que a pessoa está (quem chama já conferiu papel, centro e porta). */
-async function reserveNoturnoSeat({ userId, name, centerRoomId, ride, body, phase }) {
+async function reserveNoturnoSeat({ userId, name, centerRoomId, ride, body, phase, guestRoom = null }) {
   if (!ready) throw Object.assign(new Error("multiplayer indisponível"), { statusCode: 503 });
   const options = { centerRoomId, userId, name, ride, body, phase: isRunPhase(phase) ? phase : "classica" };
   let last = null;
   for (let i = 0; i < 4; i++) {
     try {
-      return await matchMaker.joinOrCreate(NOTURNO_ROOM, options);
+      return await seatIn(matchMaker, NOTURNO_ROOM, options, guestRoom);
     } catch (err) {
       last = err;
       if (!/full|SeatReservation|locked/i.test(String(err && err.name + err.message))) throw err;

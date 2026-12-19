@@ -133,6 +133,20 @@ const checkout = makeLimiter({
   max: 30,
 });
 
+// Arcade em dupla (mig 786), portas SEM LOGIN. Entrar: 20/min por IP (errar o código algumas
+// vezes sim, varrer códigos não). Acompanhar: o aparelho pergunta 1x por segundo enquanto
+// espera; 400/min cobre várias pessoas na mesma rede.
+const arcadeEnter = makeLimiter({
+  name: "arcade-enter",
+  windowMs: 60 * 1000,
+  max: 20,
+});
+const arcadeGuest = makeLimiter({
+  name: "arcade-guest",
+  windowMs: 60 * 1000,
+  max: 400,
+});
+
 // Teto GLOBAL por IP (A3/A4.6), por baixo dos limitadores acima: segura a
 // enxurrada de UMA máquina sem tocar no uso normal. Folgado de propósito —
 // parte das chamadas chega pelo proxy da Vercel (`app/api/*`), e aí o IP é o
@@ -153,4 +167,4 @@ const global = rateLimit({
   skip: (req) => isDev || req.method === "OPTIONS" || req.path === "/health",
 });
 
-module.exports = { auth, lookup, upload, chat, checkout, mmItems, politics, events, eventsWrite, productLink, global };
+module.exports = { auth, lookup, upload, chat, checkout, mmItems, politics, events, eventsWrite, productLink, arcadeEnter, arcadeGuest, global };

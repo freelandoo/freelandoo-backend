@@ -34,7 +34,7 @@ const { createLogger } = require("../utils/logger");
 
 const log = createLogger("meuMundo.gincana");
 const { PracticeMeter, topHalfWinners } = require("./meuMundoPractice");
-const { isArcadeKey, lobbyMsFor, hurryUntil } = require("../utils/meuMundoArcade");
+const { isArcadeKey, lobbyMsFor, arcadeHurry, seatIn, guestPass, arcadeStart, arcadeFinish } = require("../utils/meuMundoArcade");
 
 const GINCANA_ROOM = "gincana";
 const SEATS = 8;
@@ -115,7 +115,7 @@ class GincanaRoom extends Room {
   async onJoin(client, options) {
     const userId = options.userId;
     const here = userId ? presence.get(userId) : null;
-    const admin = userId && (await AuthStorage.isAdmin(pool, userId));
+    const admin = userId && (guestPass(this, options) || (await AuthStorage.isAdmin(pool, userId)));
     const sameCenter = this.arcade || (here && here.scene === "center" && here.id === this.centerRoomId);
     if (!admin || !sameCenter || this.state.phase !== "lobby") {
       log.warn("gincana.join_denied", { roomId: this.roomId });
@@ -131,7 +131,7 @@ class GincanaRoom extends Room {
     this.state.players.set(client.sessionId, new GnPlayer({ slot, name: String(options.name || "jogador").slice(0, 24), online: true }));
     this.seats.set(client.sessionId, { userId, slot, body, look, at: 0, gone: false, bucket: MAX_MSG_PER_SEC, lastRefill: Date.now(), drops: 0, dropsSince: Date.now() });
     byUser.set(userId, { room: this, sessionId: client.sessionId });
-    if (this.arcade && this.state.phase === "lobby") this.state.until = hurryUntil(this.state.until, this.seats.size);
+    if (this.arcade) arcadeHurry(this, client);
     client.send("welcome", { slot, left: Math.max(0, this.state.until - Date.now()) });
     if (this.seats.size >= SEATS) this.start();
     log.info("gincana.join", { roomId: this.roomId, people: this.seats.size, slot });
@@ -300,6 +300,7 @@ class GincanaRoom extends Room {
     }
     // mm3d-59: a sala mede a prática de cada pessoa (tempo ativo de verdade)
     this.meter = this.arcade ? null : new PracticeMeter("gincana", `gincana:${this.roomId}:${Date.now()}`, log);
+    if (this.arcade) arcadeStart(this);
     this.race = new G.GincanaRace(
       seed,
       seats.map((s) => ({ slot: s.slot, ctl: s.bot ? "bot" : "remote" })),
@@ -369,6 +370,7 @@ class GincanaRoom extends Room {
     this.state.until = Date.now() + timing.closeMs;
     log.info("gincana.end", { roomId: this.roomId, phase: this.phase, people: this.seats.size, first: rows[0] ? rows[0].slot : -1 });
     // prática de quem jogou (vitória = chegou em 1º)
+    if (this.arcade) arcadeFinish(this, "gincana", rows.filter((r) => !r.bot && !r.gone).map((r) => ([...this.seats.values()].find((s) => s.slot === r.slot) || {}).userId), { log });
     if (this.meter) {
       // R9: vence a metade de cima da classificação, classificado (corrida: chegou; sobrevivência: em pé;
       // coleta/zona: com ponto), pessoa e sem ter saído
@@ -395,13 +397,13 @@ function define(gameServer) {
 }
 
 /** Reserva o lugar na próxima largada do centro em que a pessoa está (quem chama já conferiu papel, centro e porta). */
-async function reserveGincanaSeat({ userId, name, centerRoomId, body, phase }) {
+async function reserveGincanaSeat({ userId, name, centerRoomId, body, phase, guestRoom = null }) {
   if (!ready) throw Object.assign(new Error("multiplayer indisponível"), { statusCode: 503 });
   const options = { centerRoomId, userId, name, body, phase: G.GINCANA_PHASES.includes(phase) ? phase : "cidade" };
   let last = null;
   for (let i = 0; i < 4; i++) {
     try {
-      return await matchMaker.joinOrCreate(GINCANA_ROOM, options);
+      return await seatIn(matchMaker, GINCANA_ROOM, options, guestRoom);
     } catch (err) {
       last = err;
       if (!/full|SeatReservation|locked/i.test(String(err && err.name + err.message))) throw err;

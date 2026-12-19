@@ -31,7 +31,7 @@ const MeuMundoStorage = require("../storages/MeuMundoStorage");
 const presence = require("./meuMundoPresence");
 const { createLogger } = require("../utils/logger");
 const { PracticeMeter, topHalfWinners } = require("./meuMundoPractice");
-const { isArcadeKey, lobbyMsFor, hurryUntil } = require("../utils/meuMundoArcade");
+const { isArcadeKey, lobbyMsFor, arcadeHurry, seatIn, guestPass, arcadeStart, arcadeFinish } = require("../utils/meuMundoArcade");
 
 const log = createLogger("meuMundo.jetpack");
 
@@ -131,7 +131,7 @@ class JetpackRoom extends Room {
   async onJoin(client, options) {
     const userId = options.userId;
     const here = userId ? presence.get(userId) : null;
-    const admin = userId && (await AuthStorage.isAdmin(pool, userId));
+    const admin = userId && (guestPass(this, options) || (await AuthStorage.isAdmin(pool, userId)));
     const sameCenter = this.arcade || (here && here.scene === "center" && here.id === this.centerRoomId);
     if (!admin || !sameCenter || this.state.phase !== "lobby") {
       log.warn("jetpack.join_denied", { roomId: this.roomId });
@@ -148,7 +148,7 @@ class JetpackRoom extends Room {
     const k = speedFactor(options.speed);
     this.seats.set(client.sessionId, { userId, slot, body, look, k, run: null, bucket: MAX_MSG_PER_SEC, lastRefill: Date.now(), drops: 0, dropsSince: Date.now() });
     byUser.set(userId, { room: this, sessionId: client.sessionId });
-    if (this.arcade && this.state.phase === "lobby") this.state.until = hurryUntil(this.state.until, this.seats.size);
+    if (this.arcade) arcadeHurry(this, client);
     client.send("welcome", { slot, left: Math.max(0, this.state.until - Date.now()) });
     if (this.solo || this.seats.size >= SEATS) this.start();
     log.info("jetpack.join", { roomId: this.roomId, people: this.seats.size, slot, solo: this.solo });
@@ -302,6 +302,7 @@ class JetpackRoom extends Room {
     this.startedAt = Date.now();
     // prática medida pela sala (quem bateu não manda pose = não conta)
     this.meter = this.arcade ? null : new PracticeMeter("jetpack", `jetpack:${this.roomId}:${this.startedAt}`, log);
+    if (this.arcade) arcadeStart(this);
     this.state.phase = "countdown";
     this.state.time = -COUNTDOWN_S;
     this.state.until = 0;
@@ -352,6 +353,7 @@ class JetpackRoom extends Room {
   }
 
   finish() {
+    if (this.arcade) arcadeFinish(this, "jetpack", [...this.seats.values()].filter((s) => s.run && !s.run.gone).sort((a, b) => b.run.z - a.run.z || b.run.score - a.run.score).map((s) => s.userId), { log });
     if (this.meter) {
       // R9: vence a metade de cima de quem foi mais longe no túnel (contando os computadores): no de 4, os dois primeiros
       const order = [...this.seats.values(), ...(this.bots || [])].filter((s) => s.run).sort((a, b) => b.run.z - a.run.z);
@@ -384,7 +386,7 @@ function define(gameServer) {
 }
 
 /** Reserva o lugar (quem chama já conferiu papel, centro e porta). `solo` = sala só da pessoa, larga na hora; `phase` = a fase. */
-async function reserveJetpackSeat({ userId, name, body, centerRoomId, solo = false, speed = 0, phase }) {
+async function reserveJetpackSeat({ userId, name, body, centerRoomId, solo = false, speed = 0, phase, guestRoom = null }) {
   if (!ready) throw Object.assign(new Error("multiplayer indisponível"), { statusCode: 503 });
   // 2026-11-08: sem sala sozinho — todo mundo na largada em grupo da fase (computadores completam)
   void solo;
@@ -392,7 +394,7 @@ async function reserveJetpackSeat({ userId, name, body, centerRoomId, solo = fal
   let last = null;
   for (let i = 0; i < 4; i++) {
     try {
-      return await matchMaker.joinOrCreate(JETPACK_ROOM, options);
+      return await seatIn(matchMaker, JETPACK_ROOM, options, guestRoom);
     } catch (err) {
       last = err;
       if (!/full|SeatReservation|locked/i.test(String(err && err.name + err.message))) throw err;

@@ -1,5 +1,6 @@
 const MeuMundoService = require("../services/MeuMundoService");
 const MeuMundoArcadeService = require("../services/MeuMundoArcadeService");
+const MeuMundoArcadePartyService = require("../services/MeuMundoArcadePartyService");
 const MeuMundoLifeService = require("../services/MeuMundoLifeService");
 const MeuMundoInboxService = require("../services/MeuMundoInboxService");
 const MeuMundoCharacterService = require("../services/MeuMundoCharacterService");
@@ -120,6 +121,19 @@ async function gincanaJoin(req, res) {
 // Arcade (18/12): sala de minijogo por código, fora do RPG (sem centro, porta, energia nem prêmio).
 async function arcadeJoin(req, res) {
   return reply(res, await MeuMundoArcadeService.join(req.user.id_user, req.body || {}));
+}
+
+// Dupla do Arcade (mig 786): o lado do anfitrião
+async function arcadePartyOpen(req, res) {
+  return reply(res, await MeuMundoArcadePartyService.open(req.user.id_user, req.body || {}));
+}
+
+async function arcadePartyState(req, res) {
+  return reply(res, await MeuMundoArcadePartyService.hostState(req.user.id_user));
+}
+
+async function arcadePartyCancel(req, res) {
+  return reply(res, await MeuMundoArcadePartyService.cancel(req.user.id_user, req.body || {}));
 }
 
 async function visits(req, res) {
@@ -691,6 +705,9 @@ module.exports = {
   noturnoJoin,
   gincanaJoin,
   arcadeJoin,
+  arcadePartyOpen,
+  arcadePartyState,
+  arcadePartyCancel,
   visits,
   candidates,
   invite,

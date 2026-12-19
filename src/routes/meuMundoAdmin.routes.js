@@ -67,6 +67,10 @@ router.post("/center/gincana", ...admin, asyncHandler(MeuMundoController.gincana
 // Interior de um prédio do centro (mm3d-37): a planta, buscada ao entrar.
 // Arcade (18/12): minijogo com amigos por código de sala, fora do RPG.
 router.post("/arcade/join", ...admin, asyncHandler(MeuMundoController.arcadeJoin));
+// Dupla (mig 786): o anfitrião abre, acompanha e cancela. O convidado usa /meu-mundo/arcade (sem conta).
+router.post("/arcade/party", ...admin, asyncHandler(MeuMundoController.arcadePartyOpen));
+router.get("/arcade/party", ...admin, asyncHandler(MeuMundoController.arcadePartyState));
+router.post("/arcade/party/cancel", ...admin, asyncHandler(MeuMundoController.arcadePartyCancel));
 router.get("/center/interiors/:id", ...admin, asyncHandler(MeuMundoController.centerInterior));
 // Convites e visitas (mig 293).
 router.get("/visits", ...admin, asyncHandler(MeuMundoController.visits));

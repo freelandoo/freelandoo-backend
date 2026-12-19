@@ -63,6 +63,12 @@ function endpoint(path = "") {
   return publicUrl ? toWsEndpoint(publicUrl, path) : null;
 }
 
+/** `{ id, url }` deste servidor do jogo (para mandar outra pessoa para cá), ou `null`. */
+function publicRef(env = process.env) {
+  const cfg = readConfig(env);
+  return cfg && !cfg.invalid && publicUrl ? { id: cfg.id, url: publicUrl } : null;
+}
+
 /** Só para teste. */
 function _setPublicUrl(url) {
   publicUrl = url || null;
@@ -238,4 +244,4 @@ function start({ pool, config, listUsers, onRow = null, intervalMs = HEARTBEAT_M
   return { beat, stop, first };
 }
 
-module.exports = { HEARTBEAT_MS, STALE_MS, readConfig, isOnline, listOnline, start, createHealthSampler, toWsEndpoint, endpoint, _setPublicUrl };
+module.exports = { HEARTBEAT_MS, STALE_MS, readConfig, isOnline, listOnline, start, createHealthSampler, toWsEndpoint, endpoint, publicRef, _setPublicUrl };

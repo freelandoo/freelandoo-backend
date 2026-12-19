@@ -31,7 +31,7 @@ function deps() {
   const calls = [];
   const seats = {};
   for (const g of A.ARCADE_GAMES) seats[g] = async (o) => (calls.push([g, o]), { roomId: "r1", sessionId: "s1" });
-  return { calls, deps: { seats, getName: async () => "Alex", multiplayerFor: (r) => ({ wsPath: "/mm-ws", reservation: r }) } };
+  return { calls, deps: { seats, party: { launch: async (u, l) => (calls.launch = l, 3) }, getName: async () => "Alex", multiplayerFor: (r) => ({ wsPath: "/mm-ws", reservation: r }) } };
 }
 
 test("join: recusa jogo, código e corpo fora da lista", async () => {
@@ -72,4 +72,31 @@ test("join: sala que não abre = 503", async () => {
     throw new Error("cheio");
   };
   assert.equal((await Arcade.join(1, { game: "gincana", code: "ABCD12", body: "vampiro" }, d)).statusCode, 503);
+});
+
+test("join do anfitrião abre a partida da dupla; volta de queda não abre outra", async () => {
+  const { deps: d, calls } = deps();
+  const r = await Arcade.join(1, { game: "noturno", code: "ABCD12", body: "raposa", ride: "bike", phase: "canion" }, d);
+  assert.equal(r.launch, 3);
+  assert.deepEqual({ code: calls.launch.code, game: calls.launch.game, roomId: calls.launch.roomId }, { code: "ABCD12", game: "noturno", roomId: "r1" });
+  assert.equal(calls.launch.extra.ride, "bike");
+  calls.launch = null;
+  const b = await Arcade.join(1, { game: "paint", code: "ABCD12", body: "raposa", roomId: "r1" }, d);
+  assert.equal(b.launch, undefined);
+  assert.equal(calls.launch, null);
+});
+
+test("vaga: convidado só na sala do anfitrião; o passe só vale em sala de Arcade", async () => {
+  const seen = [];
+  const mm = { joinById: async (id, o) => seen.push(["id", id, o]), joinOrCreate: async (n, o) => seen.push(["any", n, o]) };
+  await A.seatIn(mm, "jetpack", { userId: "g" }, "sala1");
+  await A.seatIn(mm, "jetpack", { userId: "h" });
+  assert.deepEqual(seen, [["id", "sala1", { userId: "g", arcadeGuest: true }], ["any", "jetpack", { userId: "h" }]]);
+  assert.equal(A.guestPass({ arcade: true }, { arcadeGuest: true }), true);
+  assert.equal(A.guestPass({ arcade: false }, { arcadeGuest: true }), false);
+  assert.equal(A.guestPass({ arcade: true }, {}), false);
+});
+
+test("código novo: 6 letras que o próprio servidor aceita", () => {
+  for (let i = 0; i < 50; i++) assert.equal(A.normalizeCode(A.newCode()).length, 6);
 });

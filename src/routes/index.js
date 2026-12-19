@@ -74,6 +74,7 @@ const polenRoutes = require("./polen.routes");
 const adminPolenRoutes = require("./adminPolen.routes");
 const meuMundoAdminRoutes = require("./meuMundoAdmin.routes");
 const meuMundoPublicRoutes = require("./meuMundoPublic.routes");
+const meuMundoArcadeRoutes = require("./meuMundoArcade.routes");
 const meuMundoServersRoutes = require("./meuMundoServers.routes");
 const meuMundoServersAdminRoutes = require("./meuMundoServersAdmin.routes");
 const adminWhatsappRoutes = require("./adminWhatsapp.routes");
@@ -266,6 +267,8 @@ const mountRoutes = (app, { role = "all", env = process.env } = {}) => {
   // Lista de servidores do jogo (S5): em todos os papéis — a tela vem antes de o
   // jogador escolher um servidor, então o site também responde.
   app.use("/meu-mundo/servers", meuMundoServersRoutes);
+  // Convidado do Arcade (mig 786): também em todos — ele chega só com o código, sem servidor.
+  app.use("/meu-mundo/arcade", meuMundoArcadeRoutes);
 
   // Processo só do jogo: `/health`, `/ready` e as rotas do Meu Mundo; nada do site.
   if (!runsSite(role)) {

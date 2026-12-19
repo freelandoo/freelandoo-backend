@@ -8,6 +8,12 @@
 // Numa sala de Arcade: não precisa estar no centro nem perto da porta, não confere
 // energia, NÃO cria o medidor de prática (é por ele que passam todos os prêmios:
 // aventura, atributo, recibo, placar) e o Paint não grava recorde do lugar.
+//
+// 19/12 — DUPLA (mig 786, MeuMundoArcadePartyService): o convidado entra sem conta. A vaga
+// dele é reservada pelo SERVIDOR com `arcadeGuest`, só na sala que o anfitrião abriu
+// (`seatIn`), e a sala conta no fim quem venceu (`arcadeFinish`).
+
+const crypto = require("crypto");
 
 const ARCADE_PREFIX = "arcade:";
 /** Minijogos do Arcade (os que têm sala em grupo). */
@@ -27,6 +33,11 @@ function normalizeCode(raw) {
   return CODE_RE.test(c) ? c : null;
 }
 
+// sem 0/O/1/I (lido em voz alta ou digitado no celular sem confusão)
+const ALPHA = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+/** Código novo de 6 letras. */
+const newCode = () => Array.from({ length: 6 }, () => ALPHA[crypto.randomInt(ALPHA.length)]).join("");
+
 const arcadeKey = (code) => ARCADE_PREFIX + code;
 const isArcadeKey = (centerRoomId) => typeof centerRoomId === "string" && centerRoomId.startsWith(ARCADE_PREFIX) && !!normalizeCode(centerRoomId.slice(ARCADE_PREFIX.length));
 const lobbyMsFor = (arcade, normalMs) => (arcade ? ARCADE_LOBBY_MS : normalMs);
@@ -35,6 +46,49 @@ const lobbyMsFor = (arcade, normalMs) => (arcade ? ARCADE_LOBBY_MS : normalMs);
 function hurryUntil(until, humans, now = Date.now()) {
   if (humans < 2) return until;
   return Math.min(until, now + ARCADE_GO_MS);
+}
+
+/** Vaga na sala: o convidado SÓ na do anfitrião (`guestRoom`), nunca abre uma; os demais, a do código. */
+function seatIn(matchMaker, roomName, options, guestRoom = null) {
+  return guestRoom ? matchMaker.joinById(guestRoom, { ...options, arcadeGuest: true }) : matchMaker.joinOrCreate(roomName, options);
+}
+
+/**
+ * O convidado da dupla entra sem ser admin. `options` vem da reserva feita pelo servidor
+ * (o navegador só usa a reserva pronta), então não dá para se declarar convidado de fora.
+ */
+const guestPass = (room, options) => room.arcade === true && options.arcadeGuest === true;
+
+/** Chegou mais alguém na espera: larga logo, e o relógio de quem já estava acompanha (`welcome` de novo). */
+function arcadeHurry(room, joined) {
+  if (room.state.phase !== "lobby") return;
+  const until = hurryUntil(room.state.until, room.seats.size);
+  if (until === room.state.until) return;
+  room.state.until = until;
+  for (const c of room.clients) {
+    const s = c === joined ? null : room.seats.get(c.sessionId);
+    if (s) c.send("welcome", { slot: s.slot, until, left: Math.max(0, until - Date.now()), ...(room.mode ? { mode: room.mode } : {}) });
+  }
+}
+
+/** Largou: quem são as pessoas desta partida (quem sair no meio continua contando como adversário). */
+function arcadeStart(room) {
+  room.arcadeRoster = [...room.seats.values()].map((s) => s.userId).filter(Boolean);
+}
+
+/**
+ * Fim da partida de Arcade: vence a pessoa mais bem colocada (`ranked` = ids das pessoas que
+ * não saíram, do melhor ao pior). `all` = todos de `ranked` venceram (time do Paint). Sozinho
+ * contra computadores não conta. Fora do laço da sala: erro só registrado.
+ */
+function arcadeFinish(room, game, ranked, { all = false, log } = {}) {
+  const players = room.arcadeRoster || [];
+  if (players.length < 2) return;
+  const ids = ranked.filter(Boolean);
+  const code = room.centerRoomId.slice(ARCADE_PREFIX.length);
+  require("../services/MeuMundoArcadePartyService")
+    .settle({ code, roomId: room.roomId, game, players, winners: all ? ids : ids.slice(0, 1) })
+    .catch((err) => log && log.warn("arcade.settle_fail", { game, message: err.message }));
 }
 
 module.exports = {
@@ -48,4 +102,10 @@ module.exports = {
   isArcadeKey,
   lobbyMsFor,
   hurryUntil,
+  newCode,
+  seatIn,
+  guestPass,
+  arcadeHurry,
+  arcadeStart,
+  arcadeFinish,
 };

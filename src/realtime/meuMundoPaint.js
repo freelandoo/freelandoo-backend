@@ -39,7 +39,7 @@ const { createLogger } = require("../utils/logger");
 
 const log = createLogger("meuMundo.paint");
 const { PracticeMeter } = require("./meuMundoPractice");
-const { isArcadeKey, lobbyMsFor, hurryUntil } = require("../utils/meuMundoArcade");
+const { isArcadeKey, lobbyMsFor, arcadeHurry, seatIn, guestPass, arcadeStart, arcadeFinish } = require("../utils/meuMundoArcade");
 const MeuMundoPlaceService = require("../services/MeuMundoPlaceService");
 
 /**
@@ -211,7 +211,7 @@ class PaintRoom extends Room {
     // Cores (mm3d-36): lidas do banco pela conta; falha = textura original.
     const look = "";
     const here = userId ? presence.get(userId) : null;
-    const admin = userId && (await AuthStorage.isAdmin(pool, userId));
+    const admin = userId && (guestPass(this, options) || (await AuthStorage.isAdmin(pool, userId)));
     const sameCenter = this.arcade || (here && here.scene === "center" && here.id === this.centerRoomId);
     const back = this.seatOf(userId);
     if (!admin || !sameCenter || (this.state.phase !== "lobby" && !back)) {
@@ -249,7 +249,7 @@ class PaintRoom extends Room {
     }
     this.seats.set(client.sessionId, { userId, slot, bucket: MAX_MSG_PER_SEC, lastRefill: Date.now(), drops: 0, dropsSince: Date.now() });
     byUser.set(userId, { room: this, sessionId: client.sessionId });
-    if (this.arcade && this.state.phase === "lobby") this.state.until = hurryUntil(this.state.until, this.seats.size);
+    if (this.arcade) arcadeHurry(this, client);
     client.send("welcome", { slot, mode: this.mode, left: this.state.phase === "lobby" ? Math.max(0, this.state.until - Date.now()) : 0 });
     if (this.state.phase === "lobby" && this.state.players.size >= this.capacity) this.start();
     log.info("paint.join", { roomId: this.roomId, people: this.seats.size, slot, back: !!back });
@@ -422,6 +422,7 @@ class PaintRoom extends Room {
     }
     // mm3d-59: prática medida pela sala
     this.meter = this.arcade ? null : new PracticeMeter("paint", `paint:${this.roomId}:${Date.now()}`, log);
+    if (this.arcade) arcadeStart(this);
     this.state.phase = "countdown";
     this.state.bossHp = this.match.bossHp;
     void this.lock();
@@ -599,6 +600,12 @@ class PaintRoom extends Room {
   finish() {
     this.state.phase = "end";
     this.state.result = JSON.stringify(this.match.result);
+    if (this.arcade) {
+      // empate = ninguém venceu
+      const wt = this.match.result && this.match.result.winnerTeam;
+      const won = wt == null ? [] : [...this.seats].filter(([sid, s]) => s.userId && (this.state.players.get(sid) || {}).team === wt && this.state.players.get(sid).online).map(([, s]) => s.userId);
+      arcadeFinish(this, "paint", won, { all: true, log });
+    }
     if (this.meter) {
       // vitória = estar no time vencedor
       const wt = this.match.result && this.match.result.winnerTeam;
@@ -637,14 +644,14 @@ function define(gameServer) {
  * pedido. Quem chama já conferiu papel, centro e porta. `roomId` = estava
  * numa sala há pouco (reconexão): volta para o MESMO jogador, se existir.
  */
-async function reservePaintSeat({ userId, name, body, centerRoomId, mode, map, roomId = null }) {
+async function reservePaintSeat({ userId, name, body, centerRoomId, mode, map, roomId = null, guestRoom = null }) {
   if (!ready) throw Object.assign(new Error("multiplayer indisponível"), { statusCode: 503 });
   // mm3d-76: `map` = o voto de quem entra (a sala é do modo; o mapa sai da votação)
   const options = { centerRoomId, mode, userId, name, body, map: paintMapId(map) };
   if (roomId) {
     const room = rooms.get(roomId);
     if (room && room.seatOf(userId)) {
-      const seat = await room.reserveBack(options);
+      const seat = await room.reserveBack(guestRoom ? { ...options, arcadeGuest: true } : options);
       if (seat) return seat;
     }
   }
@@ -653,7 +660,7 @@ async function reservePaintSeat({ userId, name, body, centerRoomId, mode, map, r
   let last = null;
   for (let i = 0; i < 4; i++) {
     try {
-      return await matchMaker.joinOrCreate(PAINT_ROOM, options);
+      return await seatIn(matchMaker, PAINT_ROOM, options, guestRoom);
     } catch (err) {
       last = err;
       if (!/full|SeatReservation|locked/i.test(String(err && err.name + err.message))) throw err;
