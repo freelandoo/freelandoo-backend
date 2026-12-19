@@ -132,11 +132,8 @@ const server = app.listen(PORT, () => {
     // cidade a cidade), recalcula retratos e aplica a janela de 5 anos. Sem
     // esta linha a página do município ainda busca sob demanda, mas o ranking
     // fica parado. POLITICS_SWEEPER=off desliga. PF5b: 1×/semana por padrão
-    // (`POLITICS_SWEEPER_EVERY_MS`); o relógio do simulador, 1×/dia (00:05 SP).
+    // (`POLITICS_SWEEPER_EVERY_MS`).
     require("./src/services/PoliticsService").startSweeper();
-    // Relógio do Simulador de Governo (mig 751): avança as sessões e fecha a
-    // temporada que acabou. POLITICS_SIM_CLOCK=off desliga.
-    require("./src/services/PoliticsSimulatorService").startClock();
   }
 
   // Fitness (PF3): só no processo que serve o módulo — `all`/`site` sem
@@ -262,7 +259,7 @@ const server = app.listen(PORT, () => {
   const CompanyWorker = require("./src/services/CompanyWorker");
   CompanyWorker.start();
 
-  // (Política: sweeper e relógio do simulador sobem mais acima, no processo que
+  // (Política: o sweeper sobe mais acima, no processo que
   // serve o módulo — PF2.)
   // Eventos (mig 763): puxa as fontes abertas (Mapas Culturais) no intervalo
   // de cada uma. EVENTS_SWEEPER=off desliga.

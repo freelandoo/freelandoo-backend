@@ -148,8 +148,6 @@ async function main() {
     await check("cidade que não existe na UF = null (sem chute)", async () => {
       await setProfileCity(bia, "SP", "Rio de Janeiro");
       assert.strictEqual((await PoliticsService.getResidence(bia)).residence, null);
-      const sim = await PoliticsService.simulator(bia);
-      assert.strictEqual(sim.starting_municipio, null);
     });
 
     console.log("━━━ feed: tema e cidade ━━━");
@@ -228,89 +226,14 @@ async function main() {
       const uf = await PoliticsService.searchMunicipios({ uf: "AC", limit: 50 });
       assert.ok(uf.items.length > 10 && uf.items.every((i) => i.uf === "AC"));
     });
-    await check("simulador: cidade inicial = residência; fontes listadas", async () => {
-      const s = await PoliticsService.simulator(ana);
-      assert.strictEqual(s.starting_municipio.cod_municipio, SP);
-      assert.strictEqual(s.levels.length, 5);
+    await check("fontes listadas", async () => {
       const src = await PoliticsService.sources();
       assert.strictEqual(src.sources.find((x) => x.key === "portal_transparencia").status, "needs_key");
     });
-    await check("simulador: inscrição na residência, relógio preguiçoso e decisões (mig 751)", async () => {
-      const Sim = require("../src/services/PoliticsSimulatorService");
-      const { seasonOf } = require("../src/politics/simulator/season");
-      const day1 = seasonOf(new Date()).startsAt;
-      const at = (days) => new Date(day1.getTime() + days * 86400000);
-      // cidade sem receita no dublê = não monta orçamento; sem cidade = não inscreve
-      const noMoney = await Sim.enroll(bia, { now: at(1) });
-      assert.strictEqual(noMoney.code, "sem_dados_fiscais");
-      await setProfileCity(bia, "SP", "Rio de Janeiro");
-      const noCity = await Sim.enroll(bia, { now: at(1) });
-      assert.strictEqual(noCity.code, "sem_cidade");
-      // inscrição no dia 1 (≈ mês 1) e 2ª chamada devolve a mesma sessão
-      const a = await Sim.enroll(ana, { now: at(1) });
-      assert.ok(!a.error, a.error);
-      assert.strictEqual(a.session.cod_municipio, SP);
-      const b = await Sim.enroll(ana, { now: at(1) });
-      assert.strictEqual(b.session.id, a.session.id);
-      const n = await db.query(`SELECT COUNT(*)::int AS n FROM tb_pol_sim_session WHERE id_user=$1`, [ana.id_user]);
-      assert.strictEqual(n.rows[0].n, 1);
-      // nunca escreve no observatório
-      const obsBefore = await db.query(`SELECT COUNT(*)::int AS n FROM tb_pol_observation`);
-      // decisão inválida recusa; válida grava e vale dali para a frente
-      const bad = await Sim.decide(ana, { shares: { educacao: 99 } }, { now: at(1) });
-      assert.ok(bad.error);
-      const edu = a.session.budget.educacao.share + 2;
-      const ok = await Sim.decide(ana, { shares: { educacao: edu }, programs: ["saude_familia"] }, { now: at(1) });
-      assert.ok(!ok.error, ok.error);
-      assert.strictEqual(ok.session.decisions.shares.educacao, edu);
-      // 10 dias depois o relógio alcança o mês-alvo ao ler; ler de novo não anda
-      const m1 = await Sim.me(ana, { now: at(10) });
-      assert.strictEqual(m1.session.month, m1.session.target_month);
-      assert.ok(m1.session.month >= 14 && m1.session.month <= 16, `mês ${m1.session.month}`);
-      assert.ok(m1.session.programs.saude_familia, "programa ligado");
-      const m2 = await Sim.me(ana, { now: at(10) });
-      assert.deepStrictEqual(m2.session.result, m1.session.result);
-      const row = await db.query(`SELECT month, score, audit_hash FROM tb_pol_sim_session WHERE id=$1`, [a.session.id]);
-      assert.strictEqual(row.rows[0].month, m1.session.month);
-      assert.strictEqual(row.rows[0].audit_hash, m1.session.result.auditHash);
-      const obsAfter = await db.query(`SELECT COUNT(*)::int AS n FROM tb_pol_observation`);
-      assert.strictEqual(obsAfter.rows[0].n, obsBefore.rows[0].n);
-      // último minuto da temporada: 47 de 48 meses (o 48º fecha na virada)
-      const lastMinute = new Date(seasonOf(new Date()).endsAt.getTime() - 60000);
-      const end = await Sim.me(ana, { now: lastMinute });
-      assert.strictEqual(end.session.month, 47);
-      assert.strictEqual(Sim.model().programs.length, 8);
-    });
-    await check("simulador: o relógio empurra quem não abre e fecha a temporada encerrada", async () => {
-      const Sim = require("../src/services/PoliticsSimulatorService");
-      const { seasonOf } = require("../src/politics/simulator/season");
-      const day1 = seasonOf(new Date()).startsAt;
-      const at = (days) => new Date(day1.getTime() + days * 86400000);
-      const caio = await mkUser("caio");
-      await setProfileCity(caio, "SP", "São Paulo");
-      const e = await Sim.enroll(caio, { now: at(1) });
-      assert.ok(!e.error, e.error);
-      const m0 = e.session.month;
-      // a sessão da Ana vira de uma temporada passada, parada no mês 47
-      await db.query(`INSERT INTO tb_pol_sim_season (id, starts_at, ends_at, model_version)
-                      VALUES ('2000-01', '2000-01-01T03:00Z', '2000-02-01T03:00Z', '2027.1') ON CONFLICT DO NOTHING`);
-      await db.query(`UPDATE tb_pol_sim_session SET season_id='2000-01' WHERE id_user=$1`, [ana.id_user]);
-      const t = await Sim.tick({ now: at(10) });
-      assert.ok(t.advanced >= 1 && t.closed >= 1, JSON.stringify(t));
-      const rows = await db.query(
-        `SELECT id_user, season_id, month, score, audit_hash, (state->>'month')::int AS sm FROM tb_pol_sim_session WHERE id_user = ANY($1::uuid[])`,
-        [[ana.id_user, caio.id_user]]
-      );
-      const byUser = Object.fromEntries(rows.rows.map((r) => [r.id_user, r]));
-      assert.strictEqual(byUser[ana.id_user].month, 48, "temporada encerrada fecha nos 48 meses");
-      assert.strictEqual(byUser[ana.id_user].sm, 48);
-      assert.ok(byUser[ana.id_user].audit_hash);
-      assert.ok(byUser[caio.id_user].month > m0 && byUser[caio.id_user].month >= 14, `caio no mês ${byUser[caio.id_user].month}`);
-      // o mesmo tique de novo não anda nada
-      const again = await Sim.tick({ now: at(10) });
-      assert.strictEqual(again.advanced + again.closed, 0, JSON.stringify(again));
-      await db.query(`DELETE FROM tb_pol_sim_session WHERE season_id='2000-01'`);
-      await db.query(`DELETE FROM tb_pol_sim_season WHERE id='2000-01'`);
+    await check("a plataforma se chama Brasil de Todos e mantém o slug (mig 787)", async () => {
+      const r = await db.query(`SELECT display_name, sub_profile_slug FROM tb_profile WHERE community_kind='politics' AND deleted_at IS NULL`);
+      assert.strictEqual(r.rows[0].display_name, "Brasil de Todos");
+      assert.strictEqual(r.rows[0].sub_profile_slug, "politica");
     });
   } finally {
     if (users.length) {

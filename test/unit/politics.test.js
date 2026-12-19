@@ -8,7 +8,6 @@ const { parseSidra } = require("../../src/integrations/politics/sidra");
 const T = require("../../src/integrations/politics/transparencia");
 const { canChangeResidence, parseIbge, CHANGE_COOLDOWN_DAYS } = require("../../src/utils/politicsResidence");
 const { parseTopic } = require("../../src/utils/politicsTopics");
-const { canExecute, LEVELS } = require("../../src/politics/simulator/contracts");
 const Catalog = require("../../src/utils/politicsCatalog");
 
 const REC = "Receitas Brutas Realizadas";
@@ -263,13 +262,6 @@ test("parseIbge e temas", () => {
   assert.equal(parseIbge("35503O8"), null);
   assert.equal(parseTopic("SAUDE"), "saude");
   assert.equal(parseTopic("partido_x"), null);
-});
-
-test("simulador: competência fora do nível é recusada", () => {
-  assert.equal(LEVELS.length, 5);
-  assert.equal(canExecute(1, { minLevel: 1, competence: "iptu_iss_taxas" }), true);
-  assert.equal(canExecute(1, { minLevel: 3, competence: "icms_ipva" }), false);
-  assert.equal(canExecute(3, { minLevel: 3, competence: "iptu_iss_taxas" }), false);
 });
 
 test("catálogo: toda fonte citada existe; regra só em indicador com direção", () => {

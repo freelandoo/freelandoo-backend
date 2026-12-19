@@ -8,11 +8,7 @@
  *  - repasses/baixas das mensalidades de academia (`academy_fees`): 1×/semana
  *    (`ACADEMY_FEES_EVERY_MS`; `ACADEMY_FEES_SWEEP=off` desliga). Não fica
  *    desligado de vez porque libera dinheiro devido às academias;
- *  - varredor de dados oficiais da Política: 1×/semana (`POLITICS_SWEEPER_EVERY_MS`);
- *  - relógio do Simulador de Governo: 1×/dia, à 00:05 de São Paulo (é o dia do
- *    jogo; mais raro quebraria a temporada), com nova tentativa em 10 min só
- *    enquanto o lote do dia não fecha. `POLITICS_SIM_CLOCK=interval` volta aos
- *    10 min de antes.
+ *  - varredor de dados oficiais da Política: 1×/semana (`POLITICS_SWEEPER_EVERY_MS`).
  */
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 const MIN_MS = 60 * 1000;
@@ -35,9 +31,4 @@ function academyFeesEnabled(env = process.env) {
   return String(env.ACADEMY_FEES_SWEEP || "").trim().toLowerCase() !== "off";
 }
 
-/** Modo do relógio do simulador: `daily` (padrão) | `interval` (10 min, o de antes). */
-function simClockMode(env = process.env) {
-  return String(env.POLITICS_SIM_CLOCK || "").trim().toLowerCase() === "interval" ? "interval" : "daily";
-}
-
-module.exports = { WEEK_MS, envMs, academySyncAuto, academyFeesEnabled, simClockMode };
+module.exports = { WEEK_MS, envMs, academySyncAuto, academyFeesEnabled };

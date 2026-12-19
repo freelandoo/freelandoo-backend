@@ -300,7 +300,7 @@ const mountRoutes = (app, { role = "all", env = process.env } = {}) => {
   // Plataforma Política (migs 474/475). CEDO pelo mesmo motivo: o academyRoutes
   // em "/" interceptaria /politics com a flag fitness_academias desligada.
   // O feed é a máquina de comunidade; aqui moram residência, observatório,
-  // ranking de indicadores e o simulador.
+  // e o ranking de indicadores.
   mountPolitics(app, role, env);
   // Eventos (mig 763): cedo pelo mesmo motivo da Política.
   app.use("/events", eventsRoutes);

@@ -62,16 +62,13 @@ test("SPLIT_OUT=fitness não tira a Política; valor desconhecido é ignorado", 
   assert.strictEqual(politicsHandler(mounted("all", { SPLIT_OUT: "politca" })), politics);
 });
 
-test("index.js: sweeper e relógio da Política atrás de runsModule; aviso de SPLIT_OUT", () => {
+test("index.js: sweeper da Política atrás de runsModule; aviso de SPLIT_OUT", () => {
   const src = fs.readFileSync(path.join(__dirname, "../../index.js"), "utf8");
   const gate = src.indexOf('runsModule(processRole, "politica")');
   const siteOnly = src.indexOf("if (!processRoleUtil.runsSite(processRole)) return;");
   assert.ok(gate > 0 && siteOnly > gate, "bloco da Política antes do corte do site");
   const sweeper = src.indexOf('require("./src/services/PoliticsService").startSweeper()');
-  const clock = src.indexOf('require("./src/services/PoliticsSimulatorService").startClock()');
   assert.ok(sweeper > gate && sweeper < siteOnly, "sweeper dentro do bloco");
-  assert.ok(clock > gate && clock < siteOnly, "relógio dentro do bloco");
   assert.strictEqual(src.split("PoliticsService\").startSweeper()").length, 2, "uma chamada só");
-  assert.strictEqual(src.split("startClock()").length, 2, "uma chamada só");
   assert.ok(src.includes('"split_out.unknown"'));
 });

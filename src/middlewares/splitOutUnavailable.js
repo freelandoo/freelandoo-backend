@@ -7,7 +7,7 @@
 // `splitOutProxy` (PF4) encaminha antes e este handler não é alcançado.
 
 const MODULE_LABEL = Object.freeze({
-  politica: "Política",
+  politica: "Brasil de Todos",
   fitness: "Fitness",
 });
 

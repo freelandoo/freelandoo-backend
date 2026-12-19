@@ -14,7 +14,6 @@ const TOPICS = Object.freeze([
   { key: "seguranca", label: "Segurança" },
   { key: "transparencia", label: "Transparência pública" },
   { key: "politicas_publicas", label: "Políticas públicas" },
-  { key: "simulador", label: "Simulador" },
 ]);
 
 const KEYS = new Set(TOPICS.map((t) => t.key));

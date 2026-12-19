@@ -55,10 +55,10 @@ const PLATFORM_SEED = Object.freeze({
     bio: "A plataforma de esportes da Freelandoo. Todo mundo lê, todo mundo publica.",
   },
   [POLITICS_KIND]: {
-    // Mig 474.
+    // Mig 474; desde a 787 a plataforma se chama Brasil de Todos (o slug fica).
     slug: "politica",
-    name: "Política",
-    bio: "A plataforma de política da Freelandoo: discussão, dados públicos e transparência. Todo mundo lê, todo mundo publica.",
+    name: "Brasil de Todos",
+    bio: "Diferentes histórias. Um país em comum.",
   },
   [EVENTS_KIND]: {
     // Mig 763.

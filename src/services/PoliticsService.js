@@ -19,9 +19,6 @@ const siconfi = require("../integrations/politics/siconfi");
 const transparencia = require("../integrations/politics/transparencia");
 const aps = require("../integrations/politics/aps");
 const segurancaEstadual = require("../integrations/politics/segurancaEstadual");
-const Simulator = require("../politics/simulator/contracts");
-const SimEngine = require("../politics/simulator/engine");
-const SimModel = require("../politics/simulator/model");
 const { createLogger, runWithLogs } = require("../utils/logger");
 
 const log = createLogger("PoliticsService");
@@ -283,7 +280,7 @@ class PoliticsService {
     return { status: "started", year };
   }
 
-  // ─── Ranking, fontes, simulador ────────────────────────────────────────────
+  // ─── Ranking e fontes ────────────────────────────────────────────
   static async ranking(query) {
     const limit = Math.min(Math.max(Number(query?.limit) || 50, 1), 100);
     const offset = Math.min(Math.max(Number(query?.offset) || 0, 0), 6000);
@@ -307,58 +304,6 @@ class PoliticsService {
       indicators: Catalog.INDICATORS.map((i) => ({ ...i, active_rule: rules[i.key] || null })),
       spending: Catalog.SPENDING,
     };
-  }
-
-  static async simulator(user) {
-    const residence = user?.id_user ? (await PoliticsStorage.cityOfUser(pool, user.id_user)).residence : null;
-    return {
-      status: "em_preparacao",
-      name: "Freelandoo — Simulador de Governo",
-      season: Simulator.SEASON,
-      levels: Simulator.LEVELS,
-      promotion: Simulator.PROMOTION,
-      score_components: Simulator.SCORE_COMPONENTS,
-      model_version: SimModel.VERSION,
-      starting_municipio: residence,
-      rules: [
-        "Todo jogador começa no município onde mora.",
-        "Cada jogador administra uma cópia independente da cidade.",
-        "As condições iniciais vêm dos indicadores oficiais mais recentes.",
-        "Uma temporada dura um mês real e representa quatro anos de gestão.",
-        "O jogo nunca altera os dados oficiais do observatório.",
-        "A classificação do jogo não comprova competência na gestão pública real.",
-      ],
-    };
-  }
-
-  /**
-   * Prévia do motor: 48 meses de uma cidade real "sem mexer em nada" (o
-   * orçamento do retrato). Só leitura: não grava nada, nem no observatório.
-   */
-  static async simulatorPreview(rawCod) {
-    return runWithLogs(log, "simulatorPreview", () => ({ cod: rawCod }), async () => {
-      const status = await this.getMunicipio(rawCod);
-      if (status.error) return status;
-      const snapshot = SimEngine.snapshotFromStatus(status);
-      if (snapshot.error) return { error: snapshot.error, statusCode: 422 };
-      const seed = SimEngine.seedFor("preview", snapshot.cod);
-      const run = SimEngine.simulate(snapshot, { seed });
-      if (run.error) return { error: run.error, statusCode: 500 };
-      const indicators = Object.entries(snapshot.indicators).map(([key, i]) => ({
-        key, start: i.value, end: run.state.values[key], color: i.color, direction: i.direction,
-      }));
-      return {
-        model_version: SimModel.VERSION,
-        municipio: status.municipio,
-        months: run.state.month,
-        budget: snapshot.base,
-        indicators,
-        events: run.state.events,
-        penalties: run.state.penalties,
-        result: run.result,
-        notice: "Prévia sem decisões do jogador: o orçamento do retrato mantido por 4 anos simulados. Não é previsão da cidade real.",
-      };
-    });
   }
 
   // ─── Admin ─────────────────────────────────────────────────────────────────
