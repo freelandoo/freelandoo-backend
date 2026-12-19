@@ -2,7 +2,7 @@
 // Quem entrega é `MeuMundoRewardService.grant` (porta única, com recibo); aqui só se decide o quê.
 "use strict";
 
-const { TABLES } = require("../catalog/loot");
+const { TABLES, familyStart } = require("../catalog/loot");
 const { DOMAIN_NAME } = require("../catalog/lines");
 
 /** Quantidade de uma linha. `R` só é chamado quando há faixa de verdade (a ordem dos sorteios importa). */
@@ -20,10 +20,19 @@ function qtyOf(q, { win, activeMs }, R) {
   return 0;
 }
 
+/** A linha entra? `minLevel` (nível do monstro, legend-v1) e o começo da família pelo nível do treinador (G2). */
+function levelGate(ctx) {
+  const tl = ctx.trainerLevel;
+  const gated = typeof tl === "number" && !Number.isNaN(tl);
+  return (e) => (!e.minLevel || Number(ctx.level) >= e.minLevel) && (!gated || tl >= familyStart(e.id));
+}
+
 /**
  * Sorteia a tabela: [{ id, qty, rarity }] (mesmo id somado, na ordem em que apareceu).
  * `ctx` = { win, activeMs, level, first }; `level` não muda a quantidade (I: saque não depende do nível).
  * legend-v1: a linha com `minLevel` (o que é Lendário na rua e nas Lâminas) só entra com `level` (o do monstro) ≥ ele.
+ * G2: com `trainerLevel` (número), a linha cuja família ainda não começou (catalog/loot.js FAMILY_START) é pulada
+ * do mesmo jeito (sem sortear). Sem `trainerLevel` (Domínio, baú, teste antigo) nada muda.
  * `rarityOf(id)` vem do catálogo (o index injeta).
  */
 function rollTable(tableId, ctx, R, rarityOf) {
@@ -32,7 +41,7 @@ function rollTable(tableId, ctx, R, rarityOf) {
   const win = !!ctx.win;
   const out = new Map();
   const add = (id, n) => id && n > 0 && out.set(id, (out.get(id) || 0) + n);
-  const lv = (e) => !e.minLevel || Number(ctx.level) >= e.minLevel;
+  const lv = levelGate(ctx);
   for (const e of t.sure || []) if (!(e.win && !win) && lv(e)) add(e.id, qtyOf(e.qty, ctx, R));
   for (const e of t.chance || []) {
     if ((e.win && !win) || !lv(e)) continue;
@@ -67,7 +76,7 @@ function expectation(tableId, ctx) {
     if (p >= 1) o.min += a;
     o.max += b;
   };
-  const lv = (e) => !e.minLevel || Number(ctx.level) >= e.minLevel;
+  const lv = levelGate(ctx);
   for (const e of t.sure || []) if (!(e.win && !win) && lv(e)) put(e.id, 1, rangeOf(e.qty, ctx));
   for (const e of t.chance || []) if (!(e.win && !win) && lv(e)) put(e.id, e.p, rangeOf(e.qty, ctx));
   if (win && ctx.first) for (const e of t.first || []) if (lv(e)) put(e.id, 1, rangeOf(e.qty, ctx));

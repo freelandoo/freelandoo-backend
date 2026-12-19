@@ -604,6 +604,15 @@ async function buildingsMission(req, res) {
   return reply(res, await building().deliver(req.user.id_user, req.body || {}));
 }
 
+// G2: progresso das lições do guia (Lição travada) e famílias de drop já recebidas.
+const lessons = () => require("../services/MeuMundoLessonService");
+async function lessonsGet(req, res) {
+  return reply(res, await lessons().state(req.user.id_user));
+}
+async function lessonsMark(req, res) {
+  return reply(res, await lessons().mark(req.user.id_user, req.body || {}));
+}
+
 // Lore v2 D1: os Domínios (portal da praça). A luta do setor é o POST /fight/start com origin "domain".
 const domains = () => require("../services/MeuMundoDomainService");
 async function domainsGet(req, res) {
@@ -752,6 +761,8 @@ module.exports = {
   archiveGet,
   buildingsGet,
   buildingsMission,
+  lessonsGet,
+  lessonsMark,
   domainsGet,
   domainsEnter,
   domainsPlace,

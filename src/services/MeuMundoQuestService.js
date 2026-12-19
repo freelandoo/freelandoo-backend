@@ -23,6 +23,7 @@ const PlaceService = require("./MeuMundoPlaceService");
 const StatueStore = require("../storages/MeuMundoStatueStorage");
 const Places = require("../utils/meuMundoPlaces");
 const GearService = () => require("./MeuMundoGearService");
+const RewardService = () => require("./MeuMundoRewardService");
 
 const ACTIONS = Object.freeze(["ack", "visit_armory"]);
 const ERRORS = {
@@ -259,9 +260,17 @@ async function snapshot(c, idUser, idCharacter, s, ctx) {
   const step = ch.steps[row.step];
   // passo da arma: a arma já vai para a mochila quando o passo abre
   if (!row.done_at && step && step.grant === "starter") await GearService().grantStarter(idUser, ctx);
+  // G2: passo da comida fraca — 1 unidade na geladeira, uma vez só (marca em tb_mm_quest.data)
+  let gift = null;
+  if (!row.done_at && step && step.grant === "weak_food" && !(row.data || {}).weakFood && ctx && ctx.pantry) {
+    gift = RewardService().giveWeakFood(ctx, 1);
+    row.data = { ...(row.data || {}), weakFood: true };
+    await c.query(`UPDATE tb_mm_quest SET data = $3 WHERE id_user = $1 AND quest_id = $2`, [idUser, ch.id, JSON.stringify(row.data)]);
+    if (gift) await RewardService().markFamilies(c, idUser, [gift], "quest");
+  }
   const ready = !row.done_at && step ? await satisfied(c, idUser, idCharacter, s, step, row) : null;
   rows.set(ch.id, row);
-  return { quest: view(ch, row, ready, { trainer }), chapters: chapterList(rows, ch, trainer), trainer, clan };
+  return { quest: view(ch, row, ready, { trainer }), chapters: chapterList(rows, ch, trainer), trainer, clan, ...(gift ? { gift } : {}) };
 }
 
 class MeuMundoQuestService {

@@ -559,7 +559,8 @@ test("VS5: todo prato da Raposa tem um par de sangue com os MESMOS números", ()
     assert.equal(L.slotOf(sangue), carne);
     assert.equal(L.slotOf(carne), carne);
   }
-  assert.equal(L.ITEMS.length, 62);
+  // G2 (18/12/2026): + a comida fraca (Carne seca, Sangue velho, Migalhas do banquete)
+  assert.equal(L.ITEMS.length, 65);
   for (const id of ["agua_coco", "cafe", "albumina", "calmante", "anabolizante"]) assert.equal(L.ITEM_BY_ID.get(id).diet, null, id);
   assert.equal(L.ITEM_BY_ID.get("bolsa_sangue").name, "Bolsa de sangue fresco");
 });

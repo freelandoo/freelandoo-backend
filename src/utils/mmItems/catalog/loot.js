@@ -219,4 +219,34 @@ const FAMILY_TABLE = Object.freeze({
   rolamento: "minigame:noturno",
 });
 
-module.exports = { OLD_DOMAIN_MATS, TABLES, ACTIVITY_TABLE, LOOT, FAMILY_TABLE, DOMAIN_SECTORS, DOMAIN_MATS, DOMAIN_ORDER, DOMAIN_FRAG, ELITE_FACTOR, domainCommonQty, domainRareChance, domainTableId };
+/**
+ * G2 (18/12/2026, decisão do Alex): cada FAMÍLIA de drop começa a cair num nível do TREINADOR — 1 nível antes
+ * do lugar que a usa abrir. `rules/loot.js` pula a linha (sem sortear, como o `minLevel`) quando o contexto traz
+ * `trainerLevel` abaixo do começo. Domínios e baús ficam como antes (quem chama não manda `trainerLevel`).
+ * A comida fraca (Carne seca / Sangue velho) não é item da mochila: vai para a geladeira (meuMundoLife.js).
+ */
+const FAMILY_START = Object.freeze({ food: 1, tokens: 3, fragments: 9, powders: 13 });
+/** Comida fraca que cai (id da Raposa; o par do Vampiro/deus vem de Life.forDiet). */
+const WEAK_FOOD_IDS = Object.freeze(["carne_seca", "sangue_velho", "migalhas_banquete"]);
+/** Chance da comida fraca em toda vitória na rua e nos minijogos. */
+const WEAK_FOOD_CHANCE = 0.5;
+/**
+ * Família de um item (para o começo por nível e para a marca "primeira vez" do recibo) ou null.
+ * amulet/character/god/spark só caem nos Domínios (sem trava por nível; a marca serve à lição).
+ */
+function familyOf(id) {
+  const s = String(id || "");
+  if (WEAK_FOOD_IDS.includes(s)) return "food";
+  if (s.startsWith("ficha_")) return "tokens";
+  if (s.startsWith("po_ref_")) return "powders";
+  if (s === "faisca_eter") return "spark";
+  if (s.startsWith("frag_amuleto_")) return "amulet";
+  if (s.startsWith("frag_personagem_")) return "character";
+  if (s.startsWith("frag_deus_")) return "god";
+  if (s.startsWith("frag_")) return "fragments";
+  return null;
+}
+/** Nível do treinador em que o item começa a cair (1 = sempre). */
+const familyStart = (id) => FAMILY_START[familyOf(id)] || 1;
+
+module.exports = { FAMILY_START, WEAK_FOOD_IDS, WEAK_FOOD_CHANCE, familyOf, familyStart, OLD_DOMAIN_MATS, TABLES, ACTIVITY_TABLE, LOOT, FAMILY_TABLE, DOMAIN_SECTORS, DOMAIN_MATS, DOMAIN_ORDER, DOMAIN_FRAG, ELITE_FACTOR, domainCommonQty, domainRareChance, domainTableId };

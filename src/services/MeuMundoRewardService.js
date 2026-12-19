@@ -13,6 +13,7 @@ const GearService = () => require("./MeuMundoGearService");
 const EventService = () => require("./MeuMundoEventService");
 const Events = require("../utils/mmItems/catalog/events");
 const LootRule = require("../utils/mmItems/rules/loot");
+const LootCatalog = require("../utils/mmItems/catalog/loot");
 
 class MeuMundoRewardService {
   /**
@@ -43,6 +44,53 @@ class MeuMundoRewardService {
       [idUser, table, idFight],
     );
     return r.rowCount > 0;
+  }
+
+  /**
+   * G2: nível do treinador que decide o que já cai (catalog/loot.js FAMILY_START). Administrador vê tudo
+   * aberto (Infinity) salvo MM_ADMIN_LOCKS=1 — a mesma passagem das travas de prédio.
+   */
+  static async trainerLevelFor(c, idUser) {
+    return require("./MeuMundoBuildingService").trainerLevelFor(idUser, c);
+  }
+
+  /**
+   * G2: a COMIDA FRACA (Carne seca / Sangue velho, na dieta de quem joga) com 50% de chance, direto na
+   * geladeira (`ctx.pantry`, gravada pelo withLife). Sorteia DEPOIS do saque (os sorteios de antes não mudam).
+   * Devolve a linha do recibo ({ id, qty, rarity, where: "fridge" }) ou null.
+   */
+  static weakFood(ctx, R) {
+    if (!ctx || !ctx.pantry) return null;
+    if (!(R() < LootCatalog.WEAK_FOOD_CHANCE)) return null;
+    return MeuMundoRewardService.giveWeakFood(ctx, 1);
+  }
+
+  /** Põe `qty` de comida fraca na geladeira (respeita o teto da pilha). Linha do recibo ou null. */
+  static giveWeakFood(ctx, qty = 1) {
+    const Life = require("../utils/meuMundoLife");
+    const id = Life.forDiet(LootCatalog.WEAK_FOOD_IDS[0], ctx.diet);
+    const have = Number(ctx.pantry[id]) || 0;
+    const n = Math.min(qty, Life.FRIDGE.MAX_STACK - have);
+    if (n <= 0) return null;
+    ctx.pantry[id] = have + n;
+    return { id, qty: n, rarity: "common", where: "fridge" };
+  }
+
+  /**
+   * G2: marca a PRIMEIRA VEZ de cada família (comida fraca, fichas, fragmentos, pós…) que a conta recebeu
+   * (tb_mm_loot_family, mig 785), na transação do recibo. Devolve as famílias novas, na ordem dos itens —
+   * vão no recibo (`result.firstFamilies`) e o front começa a lição de cada uma.
+   */
+  static async markFamilies(c, idUser, items, source = null) {
+    const fams = [...new Set((items || []).map((d) => LootCatalog.familyOf(d && d.id)).filter(Boolean))];
+    if (!fams.length) return [];
+    const r = await c.query(
+      `INSERT INTO tb_mm_loot_family (id_user, family, source) SELECT $1, unnest($2::text[]), $3
+       ON CONFLICT (id_user, family) DO NOTHING RETURNING family`,
+      [idUser, fams, source],
+    );
+    const got = new Set(r.rows.map((x) => x.family));
+    return fams.filter((f) => got.has(f));
   }
 
   /** E12: tabela do setor do Domínio (`domain:<id>:<setor>`) ou null. */

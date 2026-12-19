@@ -47,7 +47,8 @@ const CHAPTERS = Object.freeze([
     steps: [
       step("degelo", "ack", 20, "laboratorio"),
       step("sol_ou_lua", "clan", 30, "laboratorio"),
-      step("fome", "ate", 30, "comida"),
+      // G2: o passo DÁ 1 comida fraca (Carne seca / Sangue velho) na geladeira quando abre; a lição leva até casa para comer
+      step("fome", "ate", 30, "comida", { grant: "weak_food" }),
       step("praca", "visit:praca", 30, "centro"),
       step("pedra", "visit:estatua_morkhan", 50, "praca"),
       step("retorno", "talk:nivea", 60, "laboratorio"),

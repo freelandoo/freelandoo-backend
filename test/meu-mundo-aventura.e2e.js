@@ -138,7 +138,8 @@ async function main() {
 
   const get = await Adv.get(id);
   check("GET /adventure traz nível e recibos", get.adventure.level >= 1 && get.receipts.length >= 3);
-  check("drop garantido na luta vencida", rec.items.length >= 1 && rec.items[0].id === "po_ref_d", JSON.stringify(rec.items));
+  // G2 (18/12/2026): no nível 1 do treinador ainda não cai pó nem fragmento (pó no 13, fragmento no 9)
+  check("G2: treinador nv 1 — a luta das Lâminas não dá pó nem fragmento", !rec.items.some((i) => /^(po_ref_|frag_)/.test(i.id)), JSON.stringify(rec.items));
 
   // ── slice 3: equipamento ──
   const Gear = require("../src/services/MeuMundoGearService");
@@ -308,7 +309,9 @@ async function main() {
   check("minijogo: derrota multiplayer tira 1 ou 2 de cada", [-1, -2].includes(lost.deltas.attrs.strength) && [-1, -2].includes(lost.deltas.attrs.vigor), JSON.stringify(lost.deltas.attrs));
   const solo = (await Adv.creditMinigame(nu, { activity: "gincana", actionKey: "gincana:r1c:1", segments: segs, win: true, players: 1 })).receipt;
   check("minijogo: partida solo não mexe em status", Object.keys(solo.deltas.attrs || {}).length === 0, JSON.stringify(solo.deltas.attrs));
-  check("minijogo: pó de refino garantido (weapon-v1)", mr.items.some((i) => i.id === "po_ref_d"), JSON.stringify(mr.items));
+  // G2: treinador nv 8 — ficha sim (abre no 3), pó ainda não (13); a comida fraca, se cair, vai para a geladeira
+  check("G2: minijogo no nv 8 dá ficha e não dá pó", mr.items.some((i) => i.id === "ficha_gincana") && !mr.items.some((i) => /^po_ref_/.test(i.id)), JSON.stringify(mr.items));
+  check("G2: comida fraca do minijogo vai para a geladeira", mr.items.filter((i) => i.where === "fridge").every((i) => ["carne_seca", "sangue_velho", "migalhas_banquete"].includes(i.id) && i.qty === 1), JSON.stringify(mr.items));
   check("minijogo: dropa moedas", mr.deltas.coins > 0, JSON.stringify(mr.deltas));
   const afk = await Adv.creditMinigame(nu, { activity: "paint", actionKey: "paint:r2:1", segments: [] });
   check("minijogo sem tempo ativo não gera recibo", afk.receipt === null);

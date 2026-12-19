@@ -468,7 +468,7 @@ class MeuMundoLifeService {
     const dietNow = Life.dietOf(speciesOf((ctx.newRow || row).species, clan0.clan));
     const fridgeEmpty =
       state.status === "alive" &&
-      !Object.entries(pantry).some(([id, n]) => n > 0 && Soul.FOODS.includes(Life.slotOf(id)) && Life.canEat(Life.ITEM_BY_ID.get(id), dietNow));
+      !Object.entries(pantry).some(([id, n]) => n > 0 && (Soul.FOODS.includes(Life.slotOf(id)) || (Life.ITEM_BY_ID.get(id) || {}).weak) && Life.canEat(Life.ITEM_BY_ID.get(id), dietNow));
     const needsNow = fridgeEmpty ? [...needs0, { id: "fridge_empty", level: 4 }].sort((x, y) => x.level - y.level) : needs0;
     const notices = await recordNotices(c, idUser, row.id_character, needsNow, [
       ...events,
@@ -631,7 +631,8 @@ class MeuMundoLifeService {
   static async consume(idUser, rawItem) {
     const itemId = String(rawItem || "");
     const item = Life.ITEM_BY_ID.get(itemId);
-    if (!item) return fail("item");
+    // G2: a comida fraca (`shop: false`) só cai — não se compra nem se pede no balcão
+    if (!item || item.shop === false) return fail("item");
     if (item.currency === "polens") return fail("currency");
     return MeuMundoLifeService.withLife(idUser, (s, ctx) => {
       if (ctx.coins < item.price) return fail("coins");
@@ -686,7 +687,7 @@ class MeuMundoLifeService {
    */
   static async buy(idUser, rawItem, rawQty = 1, rawKey = null) {
     const item = Life.ITEM_BY_ID.get(String(rawItem || ""));
-    if (!item) return fail("item");
+    if (!item || item.shop === false) return fail("item");
     // Só no supermercado do centro (mm3d-37c), segundo a sala do centro.
     if (!require("../realtime/meuMundo").atCenterPlace(idUser, Life.MARKET_PLACE)) return fail("market");
     const qty = Number(rawQty);

@@ -171,9 +171,16 @@ async function settleFight(s, ctx, idUser, fight, verdict) {
   const lootTable = (domainWin && RewardService().domainTableOf(setup.domain, setup.sector)) || RewardService().fightTableOf(origin, setup) || RewardService().tableOf(activity);
   const lootGiven = !(verdict.abandoned || godLoss || (!verdict.win && practice.activeMs < LOOT_MIN_ACTIVE_MS));
   const lootFirst = lootGiven && verdict.win ? await RewardService().claimFirst(c, idUser, lootTable, fight.id_fight) : false;
+  // G2: fora do Domínio, a família que ainda não abriu pelo nível do treinador não cai (catalog/loot.js FAMILY_START)
+  const trainerLevel = lootGiven && !domainWin ? await RewardService().trainerLevelFor(c, idUser) : undefined;
   const drops = lootGiven
-    ? await RewardService().grant(c, idUser, { table: lootTable, ctx, R: GearService().R, roll: { win: verdict.win, activeMs: practice.activeMs, level: setup.level, first: lootFirst } })
+    ? await RewardService().grant(c, idUser, { table: lootTable, ctx, R: GearService().R, roll: { win: verdict.win, activeMs: practice.activeMs, level: setup.level, first: lootFirst, trainerLevel } })
     : [];
+  // G2: comida fraca (50%) em toda vitória na rua, na geladeira — sorteada depois do saque
+  if (lootGiven && origin === "mob" && verdict.win && !verdict.abandoned) {
+    const food = RewardService().weakFood(ctx, GearService().R);
+    if (food) drops.push(food);
+  }
   // STATUS PREMIUM S4: fruto ancestral no setor 10 (garantido na 1ª vitória do personagem, 2% depois), no fim do saque
   if (domainWin && lootGiven && Number(setup.sector) === require("../utils/meuMundoDomains").SECTORS) {
     const fruit = Life.fruitDrop(s, setup.domain, GearService().R);
@@ -194,6 +201,8 @@ async function settleFight(s, ctx, idUser, fight, verdict) {
   const stolen = Nectar.theftApplies(origin, verdict.win && !verdict.abandoned)
     ? await NectarStore.steal(c, { idUser, idFight: fight.id_fight, origin, kind: setup.kind }, Nectar.theftMl)
     : null;
+  // G2: primeira vez de cada família de drop (o front começa a lição dela)
+  const firstFamilies = await RewardService().markFamilies(c, idUser, drops, "fight");
   const rec = await Store.insertReceipt(c, {
     idUser,
     idCharacter: ctx.row.id_character,
@@ -217,6 +226,7 @@ async function settleFight(s, ctx, idUser, fight, verdict) {
       god: setup.god ?? undefined,
       loot: lootGiven ? lootTable : undefined,
       lootFirst: lootFirst || undefined,
+      firstFamilies: firstFamilies.length ? firstFamilies : undefined,
       gainMult: mult,
       condition: Adv.conditionFactor(before.energy, before.stress),
       dropCondition: Adv.dropCondition(before.health, before.vitality, before.stress),
@@ -347,10 +357,17 @@ class MeuMundoAdventureService {
       await Store.saveAdventure(c, idUser, { xp: adv.xp, level: adv.level, losses: adv.losses, lossesDay: adv.losses_day });
       // F2: o treinador (a conta) leva uma fração do XP do minijogo, com teto do dia
       const trainer = await TrainerService.grant(c, idUser, "minigame", level.xp, ctx.now);
-      const drops =
-        practice.activeMs >= MINIGAME_LOOT_MIN_MS
-          ? await RewardService().grant(c, idUser, { table: RewardService().tableOf(activity), ctx, R: GearService().R, roll: { win, activeMs: practice.activeMs } })
-          : [];
+      // G2: a família que ainda não abriu pelo nível do treinador não cai; vitória = 50% de comida fraca
+      const lootOk = practice.activeMs >= MINIGAME_LOOT_MIN_MS;
+      const trainerLevel = lootOk ? await RewardService().trainerLevelFor(c, idUser) : undefined;
+      const drops = lootOk
+        ? await RewardService().grant(c, idUser, { table: RewardService().tableOf(activity), ctx, R: GearService().R, roll: { win, activeMs: practice.activeMs, trainerLevel } })
+        : [];
+      if (lootOk && win) {
+        const food = RewardService().weakFood(ctx, GearService().R);
+        if (food) drops.push(food);
+      }
+      const firstFamilies = await RewardService().markFamilies(c, idUser, drops, "minigame");
       // mm3d-60k: o minijogo também DROPA moedas (pelo tempo ativo conferido)
       const coins = Adv.minigameCoins(practice.activeMs, win, GearService().R);
       ctx.coins += coins;
@@ -361,7 +378,7 @@ class MeuMundoAdventureService {
         actionKey: String(actionKey),
         rules: Adv.RULES_VERSION,
         activeMs: practice.activeMs,
-        result: { activity, win: !!win, decided: !!decided && multi, condition, players: Math.max(1, Number(players) || 1), ...(score != null && Number.isFinite(Number(score)) ? { score: Number(score) } : {}) },
+        result: { activity, win: !!win, decided: !!decided && multi, condition, players: Math.max(1, Number(players) || 1), ...(firstFamilies.length ? { firstFamilies } : {}), ...(score != null && Number.isFinite(Number(score)) ? { score: Number(score) } : {}) },
         deltas: { xp: level, trainer, attrs: practice.attrs, cost, coins: coins + drops.reduce((a, d) => a + (d.overflowCoins || 0), 0) || undefined },
         items: drops,
       });

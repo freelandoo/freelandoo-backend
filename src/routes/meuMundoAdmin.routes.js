@@ -211,6 +211,9 @@ router.get("/archive", ...admin, asyncHandler(MeuMundoController.archiveGet));
 // Lore v2 F6: prédios por nível do treinador (a trava em si mora em cada rota de prédio)
 router.get("/buildings", ...admin, asyncHandler(MeuMundoController.buildingsGet));
 router.post("/buildings/mission", ...admin, asyncHandler(MeuMundoController.buildingsMission));
+// G2: progresso das lições do guia no servidor (a ação de cada lição é conferida na rota dela)
+router.get("/lessons", ...admin, asyncHandler(MeuMundoController.lessonsGet));
+router.post("/lessons", ...admin, asyncHandler(MeuMundoController.lessonsMark));
 // Lore v2 D1: Domínios — a tela do portal e a entrada na cena (travas: treinador + travessia)
 router.get("/domains", ...admin, asyncHandler(MeuMundoController.domainsGet));
 router.post("/domains/enter", ...admin, asyncHandler(MeuMundoController.domainsEnter));

@@ -457,6 +457,10 @@ const BASE_ITEMS = [
   I("estimulante", "stimulant", "Pó de Faísca", 40, { energy: 35, tox: 22, stress: 5, effect: ["stim", 8] }),
   // Anabolizante
   I("anabolizante", "anabolic", "Elixir de Ferro", 120, { tox: 15, mood: 4, effect: ["anabolic", 7 * 24] }),
+  // G2 (18/12/2026, decisão do Alex): COMIDA FRACA que cai (50% em toda vitória na rua e nos minijogos; o passo
+  // "fome" do capítulo 1 dá 1). ~15 de saciedade (o prato normal dá 40–50), sem humor nem cura; nenhuma loja vende
+  // (`shop: false`: o servidor recusa comprar/pedir). Vai direto para a geladeira (catalog/loot.js WEAK_FOOD_IDS).
+  I("carne_seca", "food", "Carne seca", 0, { diet: "carne", meal: 0.3, kcal: 200, sat: 15, sodium: 4, protein: 8, shop: false, weak: true }),
 ];
 /** id da Raposa → [id do Vampiro, nome]. O par herda todos os números. */
 const VAMPIRE_PAIRS = Object.freeze({
@@ -477,6 +481,7 @@ const VAMPIRE_PAIRS = Object.freeze({
   salgadinho: ["lascas_sangue", "Lascas de sangue seco"],
   biscoito_recheado: ["biscoito_sangue", "Biscoito de sangue doce"],
   refrigerante: ["soda_sangue", "Sangue gaseificado"],
+  carne_seca: ["sangue_velho", "Sangue velho"],
 });
 /** 03/12/2026: id da Raposa → [id do deus, nome]. O banquete do Céu; o par herda todos os números. */
 const GOD_PAIRS = Object.freeze({
@@ -497,6 +502,7 @@ const GOD_PAIRS = Object.freeze({
   salgadinho: ["lascas_ouro", "Lascas de pão de ouro"],
   biscoito_recheado: ["biscoito_estrela", "Biscoito de estrela"],
   refrigerante: ["espumante_uva_ouro", "Espumante de uva dourada"],
+  carne_seca: ["migalhas_banquete", "Migalhas do banquete"],
 });
 /** Pares por dieta: id da Raposa → [id do par, nome]. */
 const DIET_PAIRS = Object.freeze({ sangue: VAMPIRE_PAIRS, deus: GOD_PAIRS });
@@ -511,6 +517,7 @@ const FOOD_RANK = Object.freeze({
   frango_salada: "B", bowl_frutas: "B", creatina: "B", calmante: "B", estimulante: "B",
   salmao_legumes: "A", whey: "A",
   anabolizante: "S",
+  carne_seca: "E",
 });
 const ITEMS = Object.freeze(
   BASE_ITEMS.flatMap((base) => {

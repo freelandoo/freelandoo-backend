@@ -63,6 +63,12 @@ async function missionsView(c, idUser, level) {
 }
 
 class MeuMundoBuildingService {
+  /** G2: nível do treinador para o que já cai no saque; admin (sem MM_ADMIN_LOCKS=1) = Infinity. */
+  static async trainerLevelFor(idUser, db = pool) {
+    if (await bypassOf(db, idUser)) return Infinity;
+    return levelOf(db, idUser);
+  }
+
   /** Recusa se o prédio está fechado para a pessoa (null = pode). */
   static async gate(idUser, placeId, db = pool) {
     const need = B.minLevelOf(placeId);
